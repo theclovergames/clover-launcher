@@ -30,7 +30,7 @@ function LoginLink({ url, opened }: { url: string; opened: boolean }) {
         {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
         {copied ? "Lien copié" : "Copier le lien"}
       </button>
-      {copied === false && <p className="w-full truncate rounded-md border border-border bg-sunken px-3 py-2 font-mono select-text">{url}</p>}
+      {copied === false && <p className="max-h-24 w-full overflow-y-auto rounded-md border border-border bg-sunken px-3 py-2 text-left font-mono break-all select-all">{url}</p>}
     </div>
   );
 }

@@ -938,6 +938,10 @@ async fn play(
         (None, None) => mode.map_or(game::Destination::Menu, game::Destination::Mode),
     };
     let settings = stored.settings;
+    // Réglages enregistrés avant que ces arguments soient refusés : vérifiés aussi au lancement.
+    for arguments in [settings.java_args.as_str(), instance.java_args.as_deref().unwrap_or_default()] {
+        game::launch::validate_java_args(arguments).map_err(|reason| game::GameError::Refused(format!("{reason} Retire-le dans les réglages Java.")))?;
+    }
     let options = game::LaunchOptions {
         memory_mb: instance.memory_mb.or_else(|| (!settings.memory_auto).then(|| u64::from(settings.memory_gb) * 1024)),
         java_args: game::launch::java_arguments(instance.optimized_java.unwrap_or(settings.optimized_java), &settings.java_args, instance.java_args.as_deref().unwrap_or_default()),

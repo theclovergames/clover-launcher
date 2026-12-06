@@ -9,25 +9,24 @@ signature, ou fait signer un paquet par la CI, atteint tous les joueurs. Ce docu
 - Actions tierces épinglées par SHA (`ci.yml`, `release.yml`). Mise à jour : `git ls-remote
   https://github.com/<action> 'refs/tags/<vN>*'`, puis remplacer le SHA et le commentaire de version.
 - Pas de cache Rust dans la release (un cache empoisonné produirait un binaire signé).
-- Job `autorisation` : le tag doit pointer un commit de `main` (`git merge-base --is-ancestor`) et
-  l'environnement `production` doit être approuvé avant la construction signée.
-- Job `publish` : même environnement, avant l'envoi sur R2.
+- Job `autorisation` : le tag doit pointer un commit de `main` (`git merge-base --is-ancestor`).
+- Jobs `build` (les trois systèmes, approuvés d'un seul clic) et `publish` : environnement
+  `production`, approuvé avant la construction signée puis avant l'envoi sur R2.
+- Workflow `Manifeste` : même environnement avant la signature du manifeste.
 - `release.mjs index` vérifie chaque `.sig` (minisign, y compris la signature globale) avec la clé
   publique de `src-tauri/tauri.conf.json` et le fichier réel. Une signature d'une autre clé ou d'un
   paquet modifié arrête la release avant R2.
 
 ## À faire par Kaysuto (réglages GitHub)
 
-1. Dépôt → Settings → Environments → créer `production` : *Required reviewers* = Kaysuto, *Deployment
-   branches and tags* = tags `v*`.
-2. Déplacer `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `R2_ACCOUNT_ID`,
-   `R2_ACCESS_KEY_ID` et `R2_SECRET_ACCESS_KEY` des secrets du dépôt vers les secrets de
-   l'environnement `production`. Sans cela, un workflow sur une autre branche lit encore les secrets
-   et l'approbation ne protège rien.
-3. Le job `build` utilise la clé de signature mais n'a pas `environment:` (trois approbations, une par
-   système). Si les secrets passent dans l'environnement, ajouter `environment: production` à `build`
-   et accepter les trois validations, ou isoler la signature dans un job unique.
-4. Règle de protection des tags `v*` (Settings → Rules → Rulesets) : seuls les administrateurs créent
+1. Environnement `production` : *Required reviewers* = Kaysuto, *Deployment branches and tags* =
+   tags `v*` (releases) et branche `main` (workflow `Manifeste`).
+2. Déplacer `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `CLOVER_MANIFEST_KEY`,
+   `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` et `R2_SECRET_ACCESS_KEY` des secrets du dépôt vers les secrets
+   de l'environnement `production`, puis supprimer les secrets du dépôt. Sans cela, un workflow sur
+   une autre branche lit encore les secrets et l'approbation ne protège rien. Les valeurs viennent de
+   `Sécurités/` : à faire à la main (Settings → Environments → production → Add secret).
+3. Règle de protection des tags `v*` (Settings → Rules → Rulesets) : seuls les administrateurs créent
    ces tags.
 
 ## Mot de passe sur la clé de l'updater

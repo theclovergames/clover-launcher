@@ -73,17 +73,43 @@ pub fn java_arguments(optimized: bool, launcher: &str, instance: &str) -> Vec<St
     optimized.iter().copied().map(str::to_owned).chain(chosen).collect()
 }
 
-/// Options de la JVM qui lancent un autre programme ou chargent du code natif : refusées dans les
-/// arguments saisis par le joueur (réglages du launcher et des instances).
-const FORBIDDEN_JAVA_ARGS: &[&str] = &["-xx:onerror", "-xx:onoutofmemoryerror", "-javaagent", "-agentpath", "-agentlib"];
+/// Options de la JVM qui lancent un autre programme, chargent du code (agent, bibliothèque native,
+/// classes avant celles du jeu) ou lisent d'autres options dans un fichier (`@fichier`,
+/// `-XX:VMOptionsFile`, `-XX:Flags`) : refusées dans les arguments saisis par le joueur (réglages
+/// du launcher et des instances). Comparées en minuscules, au début de chaque argument.
+const FORBIDDEN_JAVA_ARGS: &[&str] = &[
+    "@",
+    "-xx:onerror",
+    "-xx:onoutofmemoryerror",
+    "-xx:vmoptionsfile",
+    "-xx:flags",
+    "-javaagent",
+    "-agentpath",
+    "-agentlib",
+    "-xrun",
+    "-xbootclasspath",
+    "--class-path",
+    "--module-path",
+    "--upgrade-module-path",
+    "--patch-module",
+    "-djava.system.class.loader",
+    "-djava.library.path",
+    "-dorg.lwjgl.librarypath",
+];
+/// Options courtes qui remplacent le classpath ou le programme lancé : refusées telles quelles.
+const FORBIDDEN_EXACT_JAVA_ARGS: &[&str] = &["-cp", "-classpath", "-p", "-jar"];
 
-/// Vérifie des arguments Java saisis par le joueur avant de les enregistrer.
+/// Vérifie des arguments Java saisis par le joueur, à l'enregistrement et au lancement.
 pub fn validate_java_args(arguments: &str) -> std::result::Result<(), String> {
     if arguments.len() > 2000 {
         return Err("Arguments Java trop longs (2000 caractères au plus).".into());
     }
-    match split_arguments(arguments).iter().find(|argument| FORBIDDEN_JAVA_ARGS.iter().any(|forbidden| argument.to_ascii_lowercase().starts_with(forbidden))) {
-        Some(argument) => Err(format!("Argument Java refusé : {argument}")),
+    let forbidden = |argument: &String| {
+        let argument = argument.to_ascii_lowercase();
+        FORBIDDEN_EXACT_JAVA_ARGS.contains(&argument.as_str()) || FORBIDDEN_JAVA_ARGS.iter().any(|forbidden| argument.starts_with(forbidden))
+    };
+    match split_arguments(arguments).iter().find(|argument| forbidden(argument)) {
+        Some(argument) => Err(format!("Argument Java refusé : {argument}.")),
         None => Ok(()),
     }
 }
@@ -312,7 +338,29 @@ mod tests {
     fn refuses_dangerous_java_arguments() {
         assert!(validate_java_args("-Xmx4G -XX:+UseZGC -Dfoo=\"a b\"").is_ok());
         assert!(validate_java_args("").is_ok());
-        for bad in ["-XX:OnError=calc.exe", "-xx:onoutofmemoryerror=\"cmd /c x\"", "-javaagent:a.jar", "-AgentPath:x.dll", "-agentlib:jdwp=y", "-Xmx2G \"-XX:OnError=x y\""] {
+        assert!(validate_java_args("-Dfml.ignoreInvalidMinecraftCertificates=true -XX:+UnlockExperimentalVMOptions -Xss2M -Dpath.custom=x").is_ok());
+        for bad in [
+            "-XX:OnError=calc.exe",
+            "-xx:onoutofmemoryerror=\"cmd /c x\"",
+            "-javaagent:a.jar",
+            "-AgentPath:x.dll",
+            "-agentlib:jdwp=y",
+            "-Xmx2G \"-XX:OnError=x y\"",
+            "@C:\\args.txt",
+            "-XX:VMOptionsFile=x.txt",
+            "-XX:Flags=.hotspotrc",
+            "-Xrunjdwp:transport=dt_socket",
+            "-Xbootclasspath/a:evil.jar",
+            "-Djava.system.class.loader=Evil",
+            "-Djava.library.path=C:\\dll",
+            "-Dorg.lwjgl.librarypath=/tmp",
+            "-cp evil.jar",
+            "-CLASSPATH evil.jar",
+            "--class-path=evil.jar",
+            "--module-path x",
+            "--patch-module java.base=x.jar",
+            "-jar evil.jar",
+        ] {
             assert!(validate_java_args(bad).is_err(), "{bad}");
         }
         assert!(validate_java_args(&"a".repeat(2001)).is_err());

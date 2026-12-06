@@ -3,8 +3,9 @@
 # figées par manifest.mjs pin). Canal `beta` : manifest/beta.json, lu par les testeurs du canal bêta (sinon prod).
 # Le journal liste la version retenue pour chaque mod : à relire avant de relancer les joueurs.
 #
-# Secrets : CLOVER_MANIFEST_KEY (contenu de Sécurités/clover-launcher-manifest.pem),
-# R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
+# Secrets de l'environnement production (approbation requise avant la signature) :
+# CLOVER_MANIFEST_KEY (contenu de Sécurités/clover-launcher-manifest.pem), R2_ACCOUNT_ID,
+# R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY.
 name: Manifeste
 
 on:
@@ -26,6 +27,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
