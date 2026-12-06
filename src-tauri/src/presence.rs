@@ -55,8 +55,10 @@ pub enum Place {
     Menu,
     /// Sur Clover Games (`play.clovergames.fr` ou un de ses modes).
     Clover,
-    /// Sur un autre serveur, par son adresse.
+    /// Sur un autre serveur, par son nom de domaine public.
     Server(String),
+    /// Sur un autre serveur, sans son adresse : IP (souvent celle d'un particulier) ou nom local.
+    PrivateServer,
     World,
     Realms,
 }
@@ -168,7 +170,13 @@ impl Inner {
 impl Place {
     /// Lieu d'une partie sur ce serveur.
     pub fn server(address: &str) -> Self {
-        if is_clover_address(address) { Self::Clover } else { Self::Server(address.chars().take(MAX_ADDRESS).collect()) }
+        if is_clover_address(address) {
+            Self::Clover
+        } else if is_public_name(address) {
+            Self::Server(address.chars().take(MAX_ADDRESS).collect())
+        } else {
+            Self::PrivateServer
+        }
     }
 
     /// Lieu qui suit celui-ci, d'après la fenêtre du jeu (`in_world` : une partie y est ouverte,
@@ -191,8 +199,21 @@ impl Place {
 /// Adresse d'un serveur Clover Games : `play.clovergames.fr` ou un mode
 /// (`bedwars.play.clovergames.fr`), avec ou sans port.
 fn is_clover_address(address: &str) -> bool {
-    let host = address.rsplit_once(':').map_or(address, |(host, _)| host).trim_end_matches('.').to_ascii_lowercase();
+    let host = host(address);
     host == "clovergames.fr" || host.ends_with(".clovergames.fr")
+}
+
+/// Nom de domaine public, qu'on peut montrer aux amis Discord : ni adresse IP (IPv4, IPv6), ni nom
+/// local (`localhost`, nom sans point, `.local`, `.lan`…).
+fn is_public_name(address: &str) -> bool {
+    const LOCAL_SUFFIXES: &[&str] = &[".local", ".lan", ".home", ".internal", ".localhost", ".localdomain"];
+    let host = host(address);
+    !host.contains([':', '[', ']']) && host.parse::<std::net::IpAddr>().is_err() && host.contains('.') && !LOCAL_SUFFIXES.iter().any(|suffix| host.ends_with(suffix))
+}
+
+/// Hôte d'une adresse de serveur, sans port ni point final, en minuscules.
+fn host(address: &str) -> String {
+    address.rsplit_once(':').map_or(address, |(host, _)| host).trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn activity(state: State, player: Option<&Player>) -> Activity<'static> {
@@ -209,6 +230,7 @@ fn activity(state: State, player: Option<&Player>) -> Activity<'static> {
     let (details, place) = match place {
         Place::Clover => ("Joue à Clover Games", Some(format!("Sur {SERVER_HOST}"))),
         Place::Server(address) => ("Joue à Minecraft", Some(format!("Sur {address}"))),
+        Place::PrivateServer => ("Joue à Minecraft", Some("Sur un autre serveur".into())),
         Place::World => ("Joue à Minecraft", Some("En solo".into())),
         Place::Realms => ("Joue à Minecraft", Some("Sur Realms".into())),
         Place::Menu => ("Joue à Minecraft", Some("Dans le menu".into())),
@@ -235,7 +257,7 @@ mod tests {
     fn builds_every_activity() {
         let player = Player { uuid: "069a79f4-44e9-4726-a5be-fca90e38aaf5".into(), name: "Notch".into() };
         let _ = activity(State::Launcher, None);
-        for place in [Place::Unknown, Place::Menu, Place::Clover, Place::Server("mc.hypixel.net".into()), Place::World, Place::Realms] {
+        for place in [Place::Unknown, Place::Menu, Place::Clover, Place::Server("mc.hypixel.net".into()), Place::PrivateServer, Place::World, Place::Realms] {
             let _ = activity(State::Playing { since: 1_790_000_000, place }, Some(&player));
         }
     }
@@ -247,7 +269,16 @@ mod tests {
         assert_eq!(Place::server("mc.hypixel.net"), Place::Server("mc.hypixel.net".into()));
         assert_eq!(Place::server("clovergames.fr.example.com"), Place::Server("clovergames.fr.example.com".into()));
         assert_eq!(Place::server("notclovergames.fr"), Place::Server("notclovergames.fr".into()));
-        assert_eq!(Place::server(&"a".repeat(300)), Place::Server("a".repeat(MAX_ADDRESS)));
+        let long = format!("{}.example.com", "a".repeat(300));
+        assert_eq!(Place::server(&long), Place::Server("a".repeat(MAX_ADDRESS)));
+    }
+
+    #[test]
+    fn keeps_ip_and_local_addresses_private() {
+        for address in ["192.168.1.20", "86.75.30.9:25565", "[2001:db8::1]:25565", "2001:db8::1", "::1", "localhost", "localhost:25565", "minecraft", "serveur.local", "mc.lan:25565", "box.home", "LOCALHOST."] {
+            assert_eq!(Place::server(address), Place::PrivateServer, "{address}");
+        }
+        assert_eq!(Place::server("mc.hypixel.net:25565"), Place::Server("mc.hypixel.net:25565".into()));
     }
 
     #[test]
