@@ -10,6 +10,8 @@
 #
 # Garde-fous : le tag doit pointer un commit de main, et l'environnement GitHub production
 # (relecteur obligatoire) doit approuver avant toute construction signée et avant l'envoi sur R2.
+# Les secrets vivent dans cet environnement : seuls les jobs qui le déclarent, une fois approuvés,
+# les reçoivent.
 name: Release
 
 on:
@@ -27,11 +29,10 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
-  # Barrière humaine et contrôle de provenance, avant tout usage de la clé de signature.
+  # Contrôle de provenance, avant de demander l'approbation de la construction signée.
   autorisation:
     needs: checks
     runs-on: ubuntu-22.04
-    environment: production
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -45,8 +46,11 @@ jobs:
             exit 1
           fi
 
+  # Barrière humaine avant tout usage de la clé de signature : une approbation couvre les trois
+  # systèmes, en attente ensemble.
   build:
     needs: autorisation
+    environment: production
     strategy:
       fail-fast: true
       matrix:
