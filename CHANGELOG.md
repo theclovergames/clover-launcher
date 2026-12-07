@@ -3,6 +3,31 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.5 (7 décembre 2026)
+
+### Nouveautés
+
+- **Mettre à jour à la demande** : Paramètres › Générales › Mises à jour affiche la version
+  installée et un bouton « Rechercher une mise à jour », puis « Installer et redémarrer » quand une
+  nouvelle version existe. Une mise à jour écartée par « Plus tard » y reste disponible.
+- **Statut Discord plus précis** : tes amis voient si tu es dans le menu du jeu, en solo, sur
+  Realms ou sur un serveur, et il suit le serveur que tu rejoins pendant la partie. L'adresse d'un
+  serveur n'apparaît que si c'est un nom de domaine public : une adresse IP ou un nom local donne
+  « Sur un autre serveur ».
+- Nouvel indicateur de chargement en blocs, le même que sur le site, et des barres de progression
+  annoncées par les lecteurs d'écran.
+- À la connexion, si le navigateur ne s'ouvre pas, le launcher donne le lien à copier.
+
+### Corrections
+
+- Sous Linux (AppImage), la connexion ouvre de nouveau le navigateur.
+- Une installation de Forge ou NeoForge bloquée s'arrête au bout de 10 minutes avec un message,
+  au lieu de laisser « Jouer » attendre sans fin ; un téléchargement coupé est retenté, et un
+  Java installé à moitié est réinstallé.
+- Le launcher ne se met plus à jour pendant le lancement d'une partie.
+- Les arguments Java qui chargeraient un autre programme sont refusés, à l'enregistrement comme au
+  lancement, et les jetons de connexion sont retirés des journaux partagés.
+
 ## 0.7.4 (31 octobre 2026)
 
 ### Nouveautés
