@@ -7,6 +7,8 @@
 # Secrets : TAURI_SIGNING_PRIVATE_KEY (Sécurités/clover-launcher-updater.key) et son mot de passe
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD (vide tant que la clé n'en a pas), R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
 # R2_SECRET_ACCESS_KEY (jeton limité au bucket clover-launcher). Procédure : scripts/CLE-UPDATER.md.
+# MACOS_SIGNING_CERTIFICATE (base64 de Sécurités/clover-launcher-macos-signature.p12, certificat
+# auto-signé « Clover Games ») et MACOS_SIGNING_CERTIFICATE_PASSWORD (…-macos-signature.mdp).
 #
 # Garde-fous : le tag doit pointer un commit de main, et l'environnement GitHub production
 # (relecteur obligatoire) doit approuver avant toute construction signée et avant l'envoi sur R2.
@@ -101,6 +103,28 @@ jobs:
 
       - run: npm ci
 
+      # Toujours le même certificat auto-signé : le trousseau reconnaît le launcher d'une version à
+      # l'autre et ne redemande plus l'accès aux jetons Microsoft après une mise à jour. Il ne
+      # remplace pas la notarisation : l'avertissement de Gatekeeper au premier lancement reste.
+      - name: Certificat de signature macOS
+        if: runner.os == 'macOS'
+        env:
+          MACOS_SIGNING_CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
+          MACOS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signature.keychain-db"
+          password=$(openssl rand -base64 24)
+          echo "::add-mask::$password"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          echo "$MACOS_SIGNING_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signature.p12"
+          security import "$RUNNER_TEMP/signature.p12" -k "$keychain" -P "$MACOS_SIGNING_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/signature.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          echo "APPLE_SIGNING_IDENTITY=Clover Games" >> "$GITHUB_ENV"
+
       - name: Construction et signature
         run: npm run tauri build -- ${{ matrix.args }}
         env:
@@ -108,6 +132,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Sans ça, Tauri saute la mise en page du DMG (fond, place des icônes) quand CI=true.
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+
+      # Une app retombée en signature ad hoc ferait revenir la demande du trousseau chez les joueurs.
+      - name: Signature macOS vérifiée
+        if: runner.os == 'macOS'
+        run: |
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          codesign --verify --deep --strict "$app"
+          codesign -dvv "$app" 2>&1 | grep -q '^Authority=Clover Games$' || { echo "::error::$app n'est pas signée par le certificat Clover Games."; exit 1; }
 
       - run: node scripts/release.mjs collect src-tauri/target out
 
