@@ -7,13 +7,15 @@ import { SegmentBar } from "@/components/SegmentBar";
 import { DiscordLogo } from "@/components/DiscordLogo";
 import { PlayerHead } from "@/components/PlayerHead";
 import { Slider } from "@/components/ui/slider";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
+import type { UpdateState } from "@/components/UpdateToast";
 import { ScenePreview } from "@/components/SkyScenes";
 import { ACCENTS, type Accent, accent, SCENES, type Scene, sceneOf } from "@/lib/appearance";
-import { navItem, secondaryButton, slidingSegment } from "@/lib/buttons";
+import { navItem, primaryButton, secondaryButton, slidingSegment } from "@/lib/buttons";
 import { DISCORD_URL } from "@/lib/site";
 import { cn, fold } from "@/lib/utils";
-import type { Profile } from "@/types";
+import type { LauncherUpdate, Profile } from "@/types";
 
 export type SettingsTab = "general" | "appearance" | "game" | "storage" | "integrations" | "about";
 
@@ -103,6 +105,8 @@ type Props = {
   isStaff: boolean;
   about: { launcher: string; minecraft: string; fabric: string };
   onOpenLink: (url: string) => void;
+  /** Mise à jour du launcher trouvée (aussi proposée par la bulle), vérification à la demande et installation. */
+  launcherUpdate: { update: UpdateState | null; onCheck: () => Promise<LauncherUpdate | null>; onInstall: () => void };
 };
 
 const TABS: { id: SettingsTab; label: string; Icon: LucideIcon }[] = [
@@ -264,7 +268,7 @@ export function SettingsScreen(props: Props) {
   );
 }
 
-function General({ settings, onChange, system, accounts, onUseAccount, onRemoveAccount, onAddAccount, isStaff, hidden = [] }: Props) {
+function General({ settings, onChange, system, accounts, onUseAccount, onRemoveAccount, onAddAccount, isStaff, hidden = [], about, launcherUpdate }: Props) {
   return (
     <>
       <Row title="Comptes" hint="Chaque compte Microsoft doit posséder Minecraft: Java Edition.">
@@ -322,9 +326,12 @@ function General({ settings, onChange, system, accounts, onUseAccount, onRemoveA
         {hidden.includes("autoUpdate") ? (
           <p className="text-sm text-muted-foreground">Le Microsoft Store met à jour le launcher. Minecraft, Fabric et les mods se mettent à jour à chaque lancement.</p>
         ) : (
-        <Toggle id="auto-update" checked={settings.autoUpdate} onChange={(autoUpdate) => onChange({ autoUpdate })} hint="Vérifiées et installées au démarrage du launcher. Sinon, la mise à jour t'est proposée.">
-          Mettre à jour le launcher automatiquement
-        </Toggle>
+        <>
+          <LauncherUpdateControl version={about.launcher} {...launcherUpdate} />
+          <Toggle id="auto-update" checked={settings.autoUpdate} onChange={(autoUpdate) => onChange({ autoUpdate })} hint="Vérifiées et installées au démarrage du launcher. Sinon, la mise à jour t'est proposée.">
+            Mettre à jour le launcher automatiquement
+          </Toggle>
+        </>
         )}
         {isStaff && (
           <Toggle id="beta" checked={settings.betaChannel} onChange={(betaChannel) => onChange({ betaChannel })} hint="Versions de test du launcher et du jeu, avant les joueurs. De retour sur le canal normal, la version de test reste jusqu'à la prochaine version publique.">
@@ -333,6 +340,43 @@ function General({ settings, onChange, system, accounts, onUseAccount, onRemoveA
         )}
       </Row>
     </>
+  );
+}
+
+/** Version installée, recherche d'une mise à jour à la demande et son installation. */
+function LauncherUpdateControl({ version, update, onCheck, onInstall }: Props["launcherUpdate"] & { version: string }) {
+  const [check, setCheck] = useState<{ kind: "idle" | "checking" | "latest" } | { kind: "error"; message: string }>({ kind: "idle" });
+  const search = () => {
+    setCheck({ kind: "checking" });
+    onCheck().then(
+      (found) => setCheck({ kind: found ? "idle" : "latest" }),
+      (reason) => setCheck({ kind: "error", message: String(reason) }),
+    );
+  };
+  const percent = update?.ratio == null ? null : Math.round(update.ratio * 100);
+  let status: ReactNode = version && `Version installée : ${version}.`;
+  if (update?.installing) status = `Téléchargement de la version ${update.info.version}${percent === null ? "…" : ` · ${percent} %.`} Le launcher redémarre tout seul.`;
+  else if (update?.error) status = <span className="text-error">{update.error}</span>;
+  else if (update) status = `La version ${update.info.version} est disponible (installée : ${version}).`;
+  else if (check.kind === "latest") status = `Le launcher est à jour (version ${version}).`;
+  else if (check.kind === "error") status = <span className="text-error">{check.message}</span>;
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {update ? (
+        <button type="button" onClick={onInstall} disabled={update.installing} className={primaryButton}>
+          {update.installing && <Spinner className="size-4" />}
+          {update.installing ? "Installation…" : "Installer et redémarrer"}
+        </button>
+      ) : (
+        <button type="button" onClick={search} disabled={check.kind === "checking"} className={secondaryButton}>
+          {check.kind === "checking" && <Spinner className="size-4" />}
+          {check.kind === "checking" ? "Recherche…" : "Rechercher une mise à jour"}
+        </button>
+      )}
+      <p aria-live="polite" className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">
+        {status}
+      </p>
+    </div>
   );
 }
 
