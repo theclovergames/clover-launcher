@@ -31,8 +31,12 @@ signature, ou fait signer un paquet par la CI, atteint tous les joueurs. Ce docu
 
 ## Mot de passe sur la clé de l'updater
 
-Le workflow lit déjà `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` ; un secret absent vaut chaîne vide, donc
-la clé actuelle (sans mot de passe) continue de fonctionner.
+Fait le 7 décembre 2026 (option A ci-dessous) : la même clé, chiffrée par un mot de passe aléatoire,
+est dans `Sécurités/clover-launcher-updater-protegee.key` et dans `TAURI_SIGNING_PRIVATE_KEY` ; le
+mot de passe est dans le trousseau macOS (« Clover Launcher – mot de passe de la clé de
+l'updater ») et dans `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, jamais à côté de la clé. L'ancien
+fichier sans mot de passe, `Sécurités/clover-launcher-updater.key`, est à détruire une fois une
+release signée avec la clé protégée.
 
 ### Option A — protéger la clé actuelle (recommandée, sans transition)
 
