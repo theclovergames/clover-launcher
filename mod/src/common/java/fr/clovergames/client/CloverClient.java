@@ -1,11 +1,17 @@
 package fr.clovergames.client;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 
 /** Mod caché du Clover Launcher : la présence démarre avec le jeu, les mixins ajoutent l'icône. */
 public final class CloverClient implements ClientModInitializer {
     public static final String MOD_ID = "cloverclient";
+    /**
+     * Sans Fabric API, le jeu ne charge pas les ressources des mods : la police du trèfle
+     * (`cloverclient:badge`) n'existe pas et le trèfle passe par le caractère ☘.
+     */
+    public static final boolean RESOURCES = FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v0");
 
     @Override
     public void onInitializeClient() {
