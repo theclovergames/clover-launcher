@@ -3,6 +3,14 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.7 (8 décembre 2026)
+
+### Corrections
+
+- **Trèfle sans Fabric API** : le trèfle devant le nom des joueurs du launcher ne s'affichait pas
+  dans les instances sans Fabric API, faute de police chargée par le jeu. Il apparaît maintenant
+  sous la forme du caractère ☘ en vert ; avec Fabric API, le trèfle en pixel art reste.
+
 ## 0.7.6 (7 décembre 2026)
 
 ### Nouveautés
