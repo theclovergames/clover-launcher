@@ -523,6 +523,16 @@ export default function App() {
     };
   }, [settingsReady, channel, installUpdate]);
 
+  // Recherche demandée dans les Paramètres : une version déjà écartée par « Plus tard » est reproposée.
+  const checkUpdateNow = useCallback(async () => {
+    const info = await api.checkUpdate();
+    if (info) {
+      offered.current = info.version;
+      setUpdate((current) => (current?.info.version === info.version ? current : { info, installing: false, ratio: null }));
+    }
+    return info;
+  }, []);
+
   useEffect(() => {
     const unlisten = listen<{ done: number; total: number | null }>("update-progress", ({ payload }) =>
       setUpdate((current) => current && { ...current, ratio: payload.total ? payload.done / payload.total : null }),
@@ -1880,6 +1890,7 @@ export default function App() {
               isStaff={isBetaTester(catalogue, profile?.uuid) || settings.betaChannel}
               about={{ launcher: system?.launcher ?? "", minecraft: catalogue?.minecraft.version ?? "", fabric: catalogue?.fabric.loader ?? "" }}
               onOpenLink={open}
+              launcherUpdate={{ update, onCheck: checkUpdateNow, onInstall: () => void installUpdate() }}
             />
           )}
         </div>
@@ -1914,7 +1925,8 @@ export default function App() {
       />
 
       <div className="fixed right-4 bottom-4 z-50 flex flex-col items-end gap-3">
-        {update && <UpdateToast update={update} onInstall={() => void installUpdate()} onDismiss={() => setUpdate(null)} />}
+        {/* Les Paramètres › Générales montrent déjà la mise à jour : pas de bulle en double. */}
+        {update && !(tab === "settings" && settingsTab === "general") && <UpdateToast update={update} onInstall={() => void installUpdate()} onDismiss={() => setUpdate(null)} />}
         {messageToast && (
           <MessageToast
             key={messageToast.key}
