@@ -14,8 +14,11 @@ import net.minecraft.resources.ResourceLocation;
 
 /** Minecraft 1.21.9 et 1.21.10 : `ResourceLocation`, polices par `FontDescription`, services de Mojang par `services()`. */
 public final class Compat {
-    /** `\uE000` : le trèfle ; `\uE001` : l'espace de 2 px qui le sépare du nom (police `cloverclient:badge`). */
-    private static final Component ICON = Component.literal("\uE000\uE001").withStyle(Style.EMPTY.withFont(new FontDescription.Resource(ResourceLocation.fromNamespaceAndPath(CloverClient.MOD_ID, "badge"))).withColor(ChatFormatting.WHITE));
+    /**
+     * `\uE000` : le trèfle ; `\uE001` : l'espace de 2 px qui le sépare du nom (police `cloverclient:badge`).
+     * Sans cette police (pas de Fabric API), le caractère ☘ en vert, comme en 1.14.
+     */
+    private static final Component ICON = !CloverClient.RESOURCES ? Component.literal("\u2618 ").withStyle(ChatFormatting.DARK_GREEN) : Component.literal("\uE000\uE001").withStyle(Style.EMPTY.withFont(new FontDescription.Resource(ResourceLocation.fromNamespaceAndPath(CloverClient.MOD_ID, "badge"))).withColor(ChatFormatting.WHITE));
 
     private Compat() {}
 
