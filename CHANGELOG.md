@@ -3,6 +3,14 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.6 (7 décembre 2026)
+
+### Nouveautés
+
+- **Installateur Mac personnalisé** : la fenêtre qui s'ouvre avec le fichier `.dmg` affiche un ciel
+  en pixel art, avec le soleil et les nuages du launcher et une flèche qui montre où glisser le
+  launcher. Les noms des icônes restent lisibles en mode clair comme en mode sombre.
+
 ## 0.7.5 (7 décembre 2026)
 
 ### Nouveautés
