@@ -106,6 +106,8 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Sans ça, Tauri saute la mise en page du DMG (fond, place des icônes) quand CI=true.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
 
       - run: node scripts/release.mjs collect src-tauri/target out
 
