@@ -28,6 +28,13 @@ subprojects {
         } else {
             implementation "net.fabricmc:fabric-loader:${loader_version}"
         }
+        // Chargeur de ressources de Fabric API, embarqué (jar-in-jar) : sans Fabric API dans
+        // l'instance, le jeu ne chargerait pas la police du trèfle. Fabric API présente, sa
+        // version la plus récente l'emporte. Seulement quand la plage de Minecraft de ce JAR tient
+        // dans celle du module (mixins obligatoires) et que la version a une police par texte (1.16+) : ailleurs, ☘.
+        if (project.hasProperty('fabric_modules')) {
+            fabric_modules.split(',').each { include fabricApi.module(it.trim(), fabric_api_version) }
+        }
     }
 
     // `runClient` de développement : vérification du mod et nombre d'injections dans le journal ;
