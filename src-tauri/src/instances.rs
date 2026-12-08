@@ -354,9 +354,7 @@ pub async fn loaders(root: &std::path::Path, minecraft: &str) -> game::Result<Ve
         .join(format!("fabric-loaders-{minecraft}.json"));
     let response = async {
         let entries: Vec<FabricEntry> = game::download::client()
-            .get(format!(
-                "https://meta.fabricmc.net/v2/versions/loader/{minecraft}"
-            ))
+            .get(format!("{}/{minecraft}", game::install::fabric_meta_url(minecraft)))
             .send()
             .await?
             .error_for_status()?

@@ -17,6 +17,19 @@ const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
 const LEGACY_JAVA: &str = "jre-legacy";
 const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2/versions/loader";
 const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3/versions/loader";
+/// Legacy Fabric : le même Fabric Loader, pour les versions de Minecraft d'avant la 1.14 (1.3 à 1.13.2).
+const LEGACY_FABRIC_META_URL: &str = "https://meta.legacyfabric.net/v2/versions/loader";
+
+/// Catalogue de Fabric pour `minecraft` : Fabric officiel depuis la 1.14, Legacy Fabric avant.
+pub(crate) fn fabric_meta_url(minecraft: &str) -> &'static str {
+    if legacy_fabric(minecraft) { LEGACY_FABRIC_META_URL } else { FABRIC_META_URL }
+}
+
+/// Version d'avant la 1.14, que seul Legacy Fabric couvre.
+pub(crate) fn legacy_fabric(minecraft: &str) -> bool {
+    let mut parts = minecraft.split('.');
+    parts.next() == Some("1") && parts.next().and_then(|minor| minor.parse::<u32>().ok()).is_some_and(|minor| minor < 14)
+}
 
 /// Loader et sa version.
 #[derive(Debug, Clone, Copy)]
@@ -94,7 +107,7 @@ pub(crate) async fn install_version(
     let (meta, prepared) = match loader {
         Some(Loader::Fabric(version)) => {
             crate::instances::validate_version_id(version)?;
-            (Some(meta_json(http, paths, FABRIC_META_URL, "fabric-loader", minecraft, version).await?), None)
+            (Some(meta_json(http, paths, fabric_meta_url(minecraft), "fabric-loader", minecraft, version).await?), None)
         }
         Some(Loader::Quilt(version)) => {
             crate::instances::validate_version_id(version)?;
@@ -150,7 +163,12 @@ pub(crate) async fn install_version(
         if let Some(native) = library.native() {
             let path = super::forge::safe_join(&paths.libraries, &native.path)?;
             native_archives.push((path.clone(), library.extract.as_ref().map_or_else(Vec::new, |extract| extract.exclude.clone())));
-            downloads.push(Download { url: native.url, path, checksum: native.sha1.map(Checksum::Sha1), size: native.size, executable: false });
+            let sha1 = match native.sha1 {
+                Some(sha1) => Some(sha1),
+                None if path.is_file() => None,
+                None => maven_sha1(http, &native.url).await.ok(),
+            };
+            downloads.push(Download { url: native.url, path, checksum: sha1.map(Checksum::Sha1), size: native.size, executable: false });
         }
     }
 
@@ -465,6 +483,46 @@ mod instance_tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[tokio::test]
+    #[ignore = "réseau : installe Minecraft 1.8.9 sous Legacy Fabric et affiche la commande de lancement"]
+    async fn legacy_fabric_installs_with_the_clover_mod() {
+        let root = std::env::temp_dir().join("clover-legacy-fabric");
+        let paths = Paths::from_root(root.clone());
+        let http = super::super::download::client();
+        let minecraft = std::env::var("CLOVER_E2E_MINECRAFT").unwrap_or_else(|_| "1.8.9".into());
+        let loader = crate::instances::loaders(&root, &minecraft).await.unwrap().remove(0);
+        let installation = install_version(&http, &paths, &minecraft, Some(Loader::Fabric(&loader)), &|_| {}).await.unwrap();
+        assert_eq!(installation.loader.as_ref().unwrap().id, format!("fabric-loader-{loader}-{minecraft}"));
+        let session = crate::auth::Session { profile: crate::auth::Profile { uuid: "00000000000000000000000000000001".into(), name: "Joueur".into(), skin: None, capes: vec![] }, minecraft_token: "synthetic-test-token".into(), expires_at: u64::MAX };
+        let empty = root.join("vanilla-mods");
+        std::fs::create_dir_all(&empty).unwrap();
+        let options = crate::game::LaunchOptions {
+            memory_mb: Some(2048),
+            java_args: vec![format!("-Dfabric.modsFolder={}", empty.display()), "-Dcloverclient.selftest=true".into()],
+            fullscreen: false,
+            resolution: None,
+            graphics_backend: None,
+            enabled_mods: None,
+            disabled_personal_mods: vec![],
+            clover_mods: super::super::client_mod::install(&root.join("client-mods"), &minecraft).into_iter().collect(),
+        };
+        assert_eq!(options.clover_mods.len(), 1);
+        let server = crate::game::launch::QuickPlay::Server("127.0.0.1:25599".into());
+        let arguments = crate::game::launch::build_arguments(&paths, &installation, &session, Some(&server), &options).unwrap();
+        println!("E2E-JAVA {}", installation.java.display());
+        println!("E2E-ARGS {}", serde_json::to_string(&arguments).unwrap());
+    }
+
+    #[test]
+    fn old_versions_take_legacy_fabric() {
+        for version in ["1.7.10", "1.8.9", "1.12.2", "1.13.2"] {
+            assert_eq!(fabric_meta_url(version), LEGACY_FABRIC_META_URL, "{version}");
+        }
+        for version in ["1.14.4", "1.20.1", "1.21.11", "26.1", "26.3"] {
+            assert_eq!(fabric_meta_url(version), FABRIC_META_URL, "{version}");
+        }
+    }
+
     #[test]
     fn the_kept_versions_cover_every_loader() {
         let installed: Vec<String> = ["1.20.1-forge-47.2.0", "1.20.1-forge-47.1.0", "neoforge-21.1.77", "neoforge-21.1.1", "fabric-loader-0.16.0-1.21.1", "1.21.1"].map(str::to_owned).into();

@@ -1,6 +1,5 @@
 package fr.clovergames.client;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -9,8 +8,6 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientPacketListener;
 
 /**
  * Joueurs de la tablist qui jouent eux aussi avec le Clover Launcher, sur n'importe quel serveur.
@@ -19,8 +16,8 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
  * demande lesquels des joueurs de la tablist le sont aussi ({@link Site#presence}). Un joueur qui
  * arrive dans la tablist (ou l'arrivée sur un serveur) déclenche la demande à la seconde, puis une
  * seconde demande peu après : le nouveau venu n'a peut-être pas encore signalé sa présence. Le site
- * oublie un joueur une minute après son dernier signal. En Java 8, comme le reste du code commun à
- * toutes les versions de Minecraft.
+ * oublie un joueur une minute après son dernier signal. Sans classe de Minecraft, en Java 8 : chaque
+ * version fournit sa tablist et son compte par {@link Game}.
  */
 public final class Presence {
     private static final long PERIOD_MS = 20_000;
@@ -31,6 +28,8 @@ public final class Presence {
     /** Limite acceptée par le site (`/api/launcher/presence`). */
     private static final int MAX_PLAYERS = 500;
 
+    /** Développement (`runClient`, `cloverclient.selftest`) : tous les joueurs ont le trèfle. */
+    private static final boolean EVERYONE = Boolean.getBoolean("cloverclient.selftest");
     private static volatile Set<UUID> online = Collections.emptySet();
     /** Joueurs de la dernière demande, son heure, et si des nouveaux venus attendent une seconde demande. */
     private static Set<UUID> asked = Collections.emptySet();
@@ -39,24 +38,31 @@ public final class Presence {
 
     private Presence() {}
 
-    public static boolean has(UUID player) {
-        return online.contains(player);
+    /** Ce que la présence lit du jeu. */
+    public interface Game {
+        /** Joueurs de la tablist, copiés sur le thread du jeu ; vide au menu principal. */
+        List<UUID> tabList() throws Exception;
+
+        Site.Account account();
     }
 
-    static void start() {
+    public static boolean has(UUID player) {
+        return EVERYONE || online.contains(player);
+    }
+
+    public static void start(Game game) {
         ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
             Thread thread = new Thread(task, "Clover presence");
             thread.setDaemon(true);
             return thread;
         });
-        executor.scheduleWithFixedDelay(Presence::refresh, TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
+        executor.scheduleWithFixedDelay(() -> refresh(game), TICK_MS, TICK_MS, TimeUnit.MILLISECONDS);
     }
 
-    private static void refresh() {
-        Minecraft minecraft = Minecraft.getInstance();
+    private static void refresh(Game game) {
         try {
-            // La liste des joueurs appartient au thread du jeu : copiée là-bas.
-            List<UUID> players = minecraft.submit(() -> tabList(minecraft)).get(10, TimeUnit.SECONDS);
+            List<UUID> players = game.tabList();
+            if (players.size() > MAX_PLAYERS) players = players.subList(0, MAX_PLAYERS);
             // Menu principal : aucune tablist à remplir, le signal ne servirait à personne.
             if (players.isEmpty()) {
                 online = Collections.emptySet();
@@ -71,23 +77,12 @@ public final class Presence {
             recheck = newcomers;
             asked = new HashSet<>(players);
             askedAt = now;
-            online = Site.presence(minecraft, players);
+            online = Site.presence(game.account(), players);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception | LinkageError e) {
             // Site ou réseau indisponible (ou API inattendue) : les icônes déjà connues restent
             // jusqu'au prochain essai, et la tâche continue.
         }
-    }
-
-    private static List<UUID> tabList(Minecraft minecraft) {
-        ClientPacketListener connection = minecraft.getConnection();
-        if (connection == null) return Collections.emptyList();
-        List<UUID> players = new ArrayList<>();
-        for (UUID player : Compat.onlinePlayers(connection)) {
-            if (players.size() == MAX_PLAYERS) break;
-            players.add(player);
-        }
-        return players;
     }
 }

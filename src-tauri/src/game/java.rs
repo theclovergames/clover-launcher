@@ -88,7 +88,7 @@ pub async fn download_size(http: &reqwest::Client, runtimes: &Path, component: &
     }
     let platform = platform().ok_or_else(|| GameError::UnsupportedPlatform(format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)))?;
     let all: HashMap<String, HashMap<String, Vec<RuntimeEntry>>> = http.get(RUNTIMES_URL).send().await?.error_for_status()?.json().await?;
-    let Some(entry) = all.get(platform).and_then(|components| components.get(component)).and_then(|entries| entries.first()) else { return Ok(0) };
+    let Some(entry) = runtime_entry(&all, platform, component) else { return Ok(0) };
     let manifest: RuntimeManifest = http.get(&entry.manifest.url).send().await?.error_for_status()?.json().await?;
     Ok(manifest.files.values().map(|file| match file {
         RuntimeFile::File { downloads, .. } => downloads.raw.size,
@@ -96,14 +96,18 @@ pub async fn download_size(http: &reqwest::Client, runtimes: &Path, component: &
     }).sum())
 }
 
+/// Runtime `component` pour `platform`. Mojang ne publie pas tous les Java en arm64 sur Mac (Java 8
+/// des versions d'avant la 1.17, Java 16 et 17 des premières 1.17 et 1.18) : comme le launcher
+/// officiel, la version Intel, que Rosetta fait tourner.
+fn runtime_entry<'a>(all: &'a HashMap<String, HashMap<String, Vec<RuntimeEntry>>>, platform: &str, component: &str) -> Option<&'a RuntimeEntry> {
+    let entry = |platform: &str| all.get(platform).and_then(|components| components.get(component)).and_then(|entries| entries.first());
+    entry(platform).or_else(|| if platform == "mac-os-arm64" { entry("mac-os") } else { None })
+}
+
 async fn runtime_manifest(http: &reqwest::Client, platform: &str, component: &str) -> Result<RuntimeManifest> {
     let all: HashMap<String, HashMap<String, Vec<RuntimeEntry>>> =
         http.get(RUNTIMES_URL).send().await?.error_for_status()?.json().await?;
-    let entry = all
-        .get(platform)
-        .and_then(|components| components.get(component))
-        .and_then(|entries| entries.first())
-        .ok_or_else(|| GameError::UnsupportedPlatform(format!("{platform}, {component}")))?;
+    let entry = runtime_entry(&all, platform, component).ok_or_else(|| GameError::UnsupportedPlatform(format!("{platform}, {component}")))?;
     Ok(http.get(&entry.manifest.url).send().await?.error_for_status()?.json().await?)
 }
 
@@ -166,4 +170,25 @@ async fn create_links(links: Vec<(PathBuf, String)>) -> Result<()> {
 #[cfg(not(unix))]
 async fn create_links(_links: Vec<(PathBuf, String)>) -> Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(url: &str) -> Vec<RuntimeEntry> {
+        serde_json::from_value(serde_json::json!([{ "manifest": { "url": url } }])).unwrap()
+    }
+
+    #[test]
+    fn apple_silicon_borrows_intel_java_when_missing() {
+        let all = HashMap::from([
+            ("mac-os-arm64".to_owned(), HashMap::from([("java-runtime-delta".to_owned(), entry("arm"))])),
+            ("mac-os".to_owned(), HashMap::from([("jre-legacy".to_owned(), entry("intel")), ("java-runtime-delta".to_owned(), entry("intel"))])),
+            ("linux".to_owned(), HashMap::new()),
+        ]);
+        assert_eq!(runtime_entry(&all, "mac-os-arm64", "java-runtime-delta").unwrap().manifest.url, "arm");
+        assert_eq!(runtime_entry(&all, "mac-os-arm64", "jre-legacy").unwrap().manifest.url, "intel");
+        assert!(runtime_entry(&all, "linux", "jre-legacy").is_none());
+    }
 }

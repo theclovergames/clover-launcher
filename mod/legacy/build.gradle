@@ -1,0 +1,64 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
+    id 'legacy-looming' version "${loom_version}" apply false
+}
+
+subprojects {
+    apply plugin: 'net.fabricmc.fabric-loom-remap'
+    apply plugin: 'legacy-looming'
+
+    version = "${rootProject.file('../gradle.properties').text.find(/mod_version=(.*)/) { it[1] }.trim()}+${minecraft_version}"
+    group = 'fr.clovergames'
+    base { archivesName = 'cloverclient' }
+
+    sourceSets.main {
+        java.srcDirs = [rootProject.file('../src/net/java')] + sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
+        // `-PdevTest` : capture de la tablist en développement (`runClient`), hors du JAR publié.
+        if (rootProject.hasProperty('devTest')) java.srcDir rootProject.file('src/devtest/java')
+        resources.srcDirs = [rootProject.file('src/main/resources')]
+    }
+
+    dependencies {
+        minecraft "com.mojang:minecraft:${minecraft_version}"
+        mappings legacy.yarn(minecraft_version, yarn_build)
+        modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    }
+
+    // En développement, tous les joueurs ont le trèfle ; `-PstrictMixins` : une injection sans cible fait échouer le lancement.
+    loom.runs.client.vmArgs '-Dcloverclient.selftest=true'
+    // `-PrunJava=<java>` : un autre Java pour `runClient` (x86_64 sous Rosetta pour la 1.12, dont le narrateur n'a pas de bibliothèque arm64).
+    if (rootProject.hasProperty('runJava')) {
+        tasks.named('runClient') { executable = rootProject.runJava }
+    }
+    // `-PrunServer=<hôte:port>` : rejoint ce serveur au lancement (test de la tablist).
+    if (rootProject.hasProperty('runServer')) {
+        def (host, port) = rootProject.runServer.tokenize(':')
+        loom.runs.client.programArgs '--server', host, '--port', port
+    }
+
+    processResources {
+        def values = [version: project.version, minecraft: minecraft_range, require: rootProject.hasProperty('strictMixins') ? 1 : 0]
+        inputs.properties values
+        filesMatching(['fabric.mod.json', 'cloverclient.mixins.json']) { expand values }
+        // Même trèfle que les versions récentes.
+        from(rootProject.file('../src/main/resources')) { include 'assets/cloverclient/textures/font/badge.png', 'assets/cloverclient/icon.png' }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        it.options.release = 8
+        it.options.compilerArgs << '-Xlint:-options'
+    }
+}
+
+// Comme `../build.gradle` : les JAR de chaque version, nommés par version, là où le launcher les embarque.
+tasks.register('launcherJars', Copy) {
+    description = 'Construit le mod Legacy Fabric pour chaque version et copie les JAR dans src-tauri/client-mods/.'
+    subprojects.each { version ->
+        dependsOn "${version.path}:build"
+        from(version.layout.buildDirectory.dir('libs')) {
+            include 'cloverclient-*.jar'
+            rename { "cloverclient-${version.name}.jar" }
+        }
+    }
+    into rootProject.file('../../src-tauri/client-mods')
+}

@@ -214,8 +214,13 @@ pub fn expand(arguments: &[Argument], features: &[&str]) -> Vec<String> {
 impl Library {
     pub fn native(&self) -> Option<ResolvedLibrary> {
         let classifier = self.natives.get(OS_NAME)?.replace("${arch}", if cfg!(target_pointer_width = "64") { "64" } else { "32" });
-        let artifact = self.downloads.as_ref()?.classifiers.get(&classifier)?;
-        Some(ResolvedLibrary { path: artifact.path.clone().or_else(|| maven_path(&format!("{}:{classifier}", self.name)))?, url: artifact.url.clone(), sha1: artifact.sha1.clone(), size: artifact.size })
+        let name = format!("{}:{classifier}", self.name);
+        if let Some(artifact) = self.downloads.as_ref().and_then(|downloads| downloads.classifiers.get(&classifier)) {
+            return Some(ResolvedLibrary { path: artifact.path.clone().or_else(|| maven_path(&name))?, url: artifact.url.clone(), sha1: artifact.sha1.clone(), size: artifact.size });
+        }
+        // Legacy Fabric publie ses natives LWJGL par nom Maven, sans bloc `downloads`.
+        let path = maven_path(&name)?;
+        Some(ResolvedLibrary { url: format!("{}/{path}", self.url.as_deref()?.trim_end_matches('/')), path, sha1: None, size: None })
     }
     pub fn resolve(&self) -> Option<ResolvedLibrary> {
         if let Some(artifact) = self.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
@@ -225,6 +230,10 @@ impl Library {
                 sha1: artifact.sha1.clone(),
                 size: artifact.size,
             });
+        }
+        // Une bibliothèque de natives seules n'a pas de jar principal.
+        if !self.natives.is_empty() {
+            return None;
         }
         let base = self.url.as_deref()?;
         let path = maven_path(&self.name)?;
@@ -335,6 +344,20 @@ mod tests {
             serde_json::from_str(r#"[{"name":"org.ow2.asm:asm:9.10.1","url":"https://maven.fabricmc.net/"}]"#).unwrap();
         let names: Vec<&str> = merge_libraries(&child, &parent).iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["org.ow2.asm:asm:9.10.1", "org.lwjgl:lwjgl:3.4.1:natives-windows", "org.lwjgl:lwjgl:3.4.1"]);
+    }
+
+    #[test]
+    fn maven_natives_have_no_main_jar() {
+        let library: Library = serde_json::from_str(
+            r#"{"name":"org.lwjgl.lwjgl:lwjgl-platform:2.9.4+legacyfabric.18","url":"https://maven.legacyfabric.net/",
+                "natives":{"linux":"natives-linux","osx":"natives-osx","windows":"natives-windows"}}"#,
+        )
+        .unwrap();
+        assert!(library.resolve().is_none());
+        let native = library.native().unwrap();
+        let classifier = format!("natives-{OS_NAME}");
+        assert_eq!(native.url, format!("https://maven.legacyfabric.net/{}", native.path));
+        assert_eq!(native.path, format!("org/lwjgl/lwjgl/lwjgl-platform/2.9.4+legacyfabric.18/lwjgl-platform-2.9.4+legacyfabric.18-{classifier}.jar"));
     }
 
     #[test]
