@@ -3,6 +3,14 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.8 (8 décembre 2026)
+
+### Corrections
+
+- **Trousseau Mac** : le launcher Mac est maintenant signé avec un certificat qui ne change plus
+  d'une version à l'autre. Le trousseau ne redemande plus le mot de passe de session après chaque
+  mise à jour ; il le demandera une dernière fois en passant à cette version.
+
 ## 0.7.7 (8 décembre 2026)
 
 ### Corrections
