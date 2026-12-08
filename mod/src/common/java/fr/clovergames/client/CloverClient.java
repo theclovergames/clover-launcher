@@ -17,7 +17,7 @@ public final class CloverClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        Presence.start();
+        Presence.start(new ModernGame());
         if (Boolean.getBoolean("cloverclient.selftest")) selfTest();
     }
 

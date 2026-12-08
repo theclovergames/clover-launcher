@@ -1,6 +1,7 @@
 //! Mod Clover (`mod/`) des instances Fabric et Quilt du joueur, comme dans Clover Games : le trèfle
 //! des joueurs du launcher, dans la tablist et au-dessus des têtes. Un JAR par époque de Minecraft,
-//! de la 1.14.4 à la dernière, embarqué dans le launcher (`client-mods/`, voir `build.rs`).
+//! de la 1.7.10 à la dernière (Legacy Fabric avant la 1.14), embarqué dans le launcher
+//! (`client-mods/`, voir `build.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,8 @@ const FABRIC_API_IDS: [&str; 5] = ["fabric-api", "fabric", "quilted_fabric_api",
 /// Téléchargée une fois depuis Modrinth (empreinte vérifiée), puis gardée dans `dir`. `None` si
 /// elle est déjà là, hors ligne ou sans version pour `minecraft` : le mod affiche alors ☘.
 pub async fn fabric_api(http: &reqwest::Client, dir: &Path, minecraft: &str, mods: &[PathBuf]) -> Option<PathBuf> {
-    if for_minecraft(minecraft).is_none() || mods.iter().any(|path| provides_fabric_api(path)) {
+    // Les JAR d'avant la 1.14 dessinent le trèfle eux-mêmes, sans ressources.
+    if for_minecraft(minecraft).is_none() || super::install::legacy_fabric(minecraft) || mods.iter().any(|path| provides_fabric_api(path)) {
         return None;
     }
     let dir = dir.join("fabric-api").join(minecraft);
@@ -78,12 +80,12 @@ mod tests {
 
     #[test]
     fn each_release_gets_one_jar_and_previews_none() {
-        assert!(JARS.len() >= 21, "JAR du mod Clover manquants dans client-mods/");
-        for version in ["1.14.4", "1.15.2", "1.16", "1.16.5", "1.17.1", "1.18.2", "1.19", "1.19.4", "1.20.1", "1.20.4", "1.20.6", "1.21", "1.21.3", "1.21.5", "1.21.7", "1.21.10", "1.21.11", "26.1", "26.2.1", "26.3"] {
+        assert!(JARS.len() >= 28, "JAR du mod Clover manquants dans client-mods/");
+        for version in ["1.7.10", "1.8.9", "1.9.4", "1.10.2", "1.11.2", "1.12.2", "1.13.2", "1.14.4", "1.15.2", "1.16", "1.16.5", "1.17.1", "1.18.2", "1.19", "1.19.4", "1.20.1", "1.20.4", "1.20.6", "1.21", "1.21.3", "1.21.5", "1.21.7", "1.21.10", "1.21.11", "26.1", "26.2.1", "26.3"] {
             let matching: Vec<_> = JARS.iter().filter(|(_, bytes)| crate::game::personal::fabric_accepts(bytes, version)).map(|(name, _)| *name).collect();
             assert_eq!(matching.len(), 1, "{version} : {matching:?}");
         }
-        for version in ["1.13.2", "1.21.5-pre1", "25w14a", "26.4-snapshot-1"] {
+        for version in ["1.6.4", "1.21.5-pre1", "25w14a", "26.4-snapshot-1"] {
             assert!(for_minecraft(version).is_none(), "{version}");
         }
         assert_eq!(for_minecraft("1.21.3").map(|(name, _)| name), Some("cloverclient-1.21.4.jar"));

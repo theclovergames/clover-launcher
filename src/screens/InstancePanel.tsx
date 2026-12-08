@@ -184,7 +184,8 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
   // Clover ne se propose que sur la version du serveur ; ailleurs, on revient à Vanilla.
   // Une préversion de la même famille ne suffit pas : les mods Clover visent la version sortie.
   const cloverAllowed = Boolean(serverVersion && input.minecraft && versionFamily(input.minecraft) === versionFamily(serverVersion) && !versions.find((entry) => entry.id === input.minecraft)?.snapshot);
-  const kinds = KIND_ORDER.filter((kind) => kind !== "clover" || cloverAllowed);
+  // Quilt ne se crée plus (Fabric couvre ses mods) ; une instance Quilt existante le garde.
+  const kinds = KIND_ORDER.filter((kind) => (kind !== "clover" || cloverAllowed) && (kind !== "quilt" || input.kind === "quilt"));
   useEffect(() => {
     if (input.minecraft && !cloverAllowed && input.kind === "clover") setInput((current) => ({ ...current, kind: "vanilla" }));
   }, [input.minecraft, input.kind, cloverAllowed]);

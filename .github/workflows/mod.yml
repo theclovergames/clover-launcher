@@ -25,6 +25,8 @@ jobs:
           java-version: 25
       # Toutes les versions de Minecraft, copiées dans src-tauri/client-mods/ (embarquées par le launcher).
       - run: ./gradlew launcherJars --no-daemon
+      # 1.7.10 à 1.13.2, sur Legacy Fabric : build séparé (legacy-looming exige sa propre version de Loom).
+      - run: ./gradlew -p legacy launcherJars --no-daemon
       - name: Empreinte des jar
         run: |
           cd ../src-tauri/client-mods

@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.mojang.authlib.exceptions.AuthenticationException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -17,7 +18,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import net.minecraft.client.Minecraft;
 
 /**
  * Échanges avec clovergames.fr, depuis le thread de la présence uniquement.
@@ -26,9 +26,21 @@ import net.minecraft.client.Minecraft;
  * le launcher (`/api/launcher/session`) : il appelle `join` chez Mojang avec un `serverId` donné
  * par le site, qui vérifie par `hasJoined`. Le jeton Minecraft ne part que chez Mojang ; le jeton
  * court rendu par le site reste en mémoire le temps de la partie. `HttpURLConnection` plutôt que
- * `java.net.http` : les plus anciennes versions de Minecraft tournent en Java 8.
+ * `java.net.http` : les plus anciennes versions de Minecraft tournent en Java 8. Aucune classe de
+ * Minecraft ici : le même fichier sert aux JAR modernes et à ceux de Legacy Fabric (`legacy/`), dont
+ * le Gson date de la 1.7.10.
  */
 final class Site {
+    /** Compte de la partie en cours, fourni par chaque version de Minecraft. */
+    interface Account {
+        UUID id();
+
+        String name();
+
+        /** `joinServer` de Mojang avec le jeton de la partie, qui ne quitte pas le jeu. */
+        void join(String serverId) throws AuthenticationException;
+    }
+
     /** Adresse du site, ou celle donnée au launcher en développement (`CLOVER_SITE_URL`). */
     private static final String SITE_URL = siteUrl();
     /** Attente après une connexion refusée (compte hors ligne, Mojang indisponible), en ms. */
@@ -43,12 +55,12 @@ final class Site {
     private Site() {}
 
     /** Signale ce joueur en jeu ; rend ceux de `players` qui jouent aussi avec le launcher. */
-    static Set<UUID> presence(Minecraft minecraft, List<UUID> players) throws IOException {
-        String bearer = token(minecraft);
+    static Set<UUID> presence(Account account, List<UUID> players) throws IOException {
+        String bearer = token(account);
         if (bearer == null) return Collections.emptySet();
 
         JsonArray uuids = new JsonArray();
-        for (UUID player : players) uuids.add(undashed(player));
+        for (UUID player : players) uuids.add(new JsonPrimitive(undashed(player)));
         JsonObject body = new JsonObject();
         body.add("uuids", uuids);
         Response response = send("/api/launcher/presence", body, bearer);
@@ -66,8 +78,8 @@ final class Site {
         return Collections.unmodifiableSet(online);
     }
 
-    private static String token(Minecraft minecraft) throws IOException {
-        UUID owner = Compat.userId(minecraft);
+    private static String token(Account account) throws IOException {
+        UUID owner = account.id();
         if (token != null && owner.equals(tokenOwner)) return token;
         if (System.currentTimeMillis() < nextAuth) return null;
         nextAuth = System.currentTimeMillis() + AUTH_RETRY_MS;
@@ -77,14 +89,14 @@ final class Site {
         if (challenge.status != 200) return null;
         String serverId = GSON.fromJson(challenge.body, JsonObject.class).get("serverId").getAsString();
         try {
-            Compat.joinServer(minecraft, serverId);
+            account.join(serverId);
         } catch (AuthenticationException e) {
             return null;
         }
 
         JsonObject body = new JsonObject();
         body.addProperty("uuid", uuid);
-        body.addProperty("name", minecraft.getUser().getName());
+        body.addProperty("name", account.name());
         Response session = send("/api/launcher/session", body, null);
         if (session.status != 200) return null;
         token = GSON.fromJson(session.body, JsonObject.class).get("token").getAsString();

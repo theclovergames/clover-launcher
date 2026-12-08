@@ -16,7 +16,7 @@ subprojects {
     base { archivesName = 'cloverclient' }
 
     sourceSets.main {
-        java.srcDirs = sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
+        java.srcDirs = [rootProject.file('src/net/java')] + sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
         resources.srcDirs = [rootProject.file('src/main/resources')]
     }
 

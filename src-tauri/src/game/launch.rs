@@ -206,6 +206,13 @@ pub(crate) fn build_arguments(paths: &Paths, installation: &Installation, sessio
     if matches!(quick_play, Some(QuickPlay::World(_))) && !arguments.iter().any(|argument| argument == "--quickPlaySingleplayer") {
         return Err(GameError::NoWorldQuickPlay);
     }
+    // Avant la 1.20, pas de Quick Play : `--server` et `--port`, lus depuis la 1.6.
+    if let Some(QuickPlay::Server(address)) = quick_play.filter(|_| !arguments.iter().any(|argument| argument == "--quickPlayMultiplayer")) {
+        match address.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()) {
+            Some((host, port)) => arguments.extend(["--server".into(), host.to_owned(), "--port".into(), port.to_owned()]),
+            None => arguments.extend(["--server".into(), address.clone()]),
+        }
+    }
     Ok(arguments.iter().map(|argument| substitute(argument, &variables)).collect())
 
 }
@@ -407,6 +414,10 @@ mod tests {
         let old = serde_json::from_str(r#"{"id":"1.19.4","mainClass":"net.minecraft.client.main.Main","arguments":{"jvm":[],"game":["--gameDir","${game_directory}"]}}"#).unwrap();
         let installation = Installation { java: "java".into(), vanilla: old, loader: None, classpath: vec![], logging_argument: None };
         assert!(matches!(build_arguments(&paths, &installation, &session, Some(&world), &options), Err(GameError::NoWorldQuickPlay)));
+        let server = |address: &str| build_arguments(&paths, &installation, &session, Some(&QuickPlay::Server(address.into())), &options).unwrap();
+        assert!(server("127.0.0.1:25599").windows(4).any(|w| w == ["--server", "127.0.0.1", "--port", "25599"]));
+        assert!(server("play.clovergames.fr").windows(2).any(|w| w == ["--server", "play.clovergames.fr"]));
+        assert!(!server("play.clovergames.fr").contains(&"--port".into()));
     }
 
     #[test]

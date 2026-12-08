@@ -1,0 +1,13 @@
+{
+  "required": false,
+  "package": "fr.clovergames.client.mixin",
+  "compatibilityLevel": "JAVA_8",
+  "client": [
+    "NameTagMixin",
+    "PlayerListMixin",
+    "TextRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": ${require}
+  }
+}

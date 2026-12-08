@@ -112,9 +112,13 @@ pub fn client() -> reqwest::Client {
 /// chaque fichier terminé.
 pub async fn download_all(
     http: &reqwest::Client,
-    downloads: Vec<Download>,
+    mut downloads: Vec<Download>,
     on_progress: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<()> {
+    // Le profil de la 1.13 liste deux fois les jars LWJGL : deux écritures parallèles du même
+    // fichier se volent leur `.part`.
+    let mut seen = std::collections::HashSet::new();
+    downloads.retain(|download| seen.insert(download.path.clone()));
     let total = downloads.len();
     on_progress(0, total);
     // Chaque future possède son `Download` : un emprunt ici empêche le futur d'être `Send`.
