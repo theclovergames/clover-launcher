@@ -734,15 +734,20 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [messageToast]);
 
-  const openNotification = (item: LauncherNotification) => {
-    if (item.url) open(item.url.startsWith("/") ? `${SITE_URL}${item.url}` : item.url);
+  // Un échec reste affiché dans la cloche ; la relève suivante remet l'état du site.
+  const markNotificationsRead = (ids?: string[]) => api.markNotificationsRead(ids).catch((reason) => setNotificationsError(String(reason)));
+  const readNotification = (item: LauncherNotification) => {
     if (item.id === LINK_NOTIFICATION.id || item.read) return;
     setNotifications((items) => items.map((entry) => (entry.id === item.id ? { ...entry, read: true } : entry)));
-    api.markNotificationsRead([item.id]).catch(() => {});
+    void markNotificationsRead([item.id]);
+  };
+  const openNotification = (item: LauncherNotification) => {
+    if (item.url) open(item.url.startsWith("/") ? `${SITE_URL}${item.url}` : item.url);
+    readNotification(item);
   };
   const readAllNotifications = () => {
     setNotifications((items) => items.map((entry) => (entry.id === LINK_NOTIFICATION.id ? entry : { ...entry, read: true })));
-    if (notifications.some((entry) => entry.id !== LINK_NOTIFICATION.id && !entry.read)) api.markNotificationsRead().catch(() => {});
+    if (notifications.some((entry) => entry.id !== LINK_NOTIFICATION.id && !entry.read)) void markNotificationsRead();
   };
 
   // ── Dossier du launcher : déplacé puis redémarrage ──
@@ -1531,7 +1536,7 @@ export default function App() {
             />
           )
         }
-        notifications={<NotificationBell items={notifications} error={notificationsError} onOpen={openNotification} onReadAll={readAllNotifications} />}
+        notifications={<NotificationBell items={notifications} error={notificationsError} onOpen={openNotification} onRead={readNotification} onReadAll={readAllNotifications} />}
       />
 
       {/* Panneaux flottants : l'accueil pose ses propres blocs, les autres écrans tiennent dans un seul. */}

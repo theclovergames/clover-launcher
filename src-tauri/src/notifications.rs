@@ -198,9 +198,17 @@ pub async fn notifications(current: State<'_, CurrentSession>, tokens: State<'_,
 #[tauri::command]
 pub async fn mark_notifications_read(ids: Option<Vec<String>>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
     let session = session(&current).await?;
-    let body = serde_json::json!({ "ids": ids });
+    let body = read_body(ids);
     authorized(&tokens, &session, |http, base, token| http.post(format!("{base}/api/launcher/notifications/read")).bearer_auth(token).json(&body)).await?;
     Ok(())
+}
+
+/// Corps de `/notifications/read` : sans `ids`, la clé est absente (le site refuse `"ids": null`).
+fn read_body(ids: Option<Vec<String>>) -> serde_json::Value {
+    match ids {
+        Some(ids) => serde_json::json!({ "ids": ids }),
+        None => serde_json::json!({}),
+    }
 }
 
 /// Bulle du système, quand la fenêtre est cachée ou réduite (réglage « Afficher les notifications
@@ -214,6 +222,12 @@ pub fn system_notification(title: String, message: String, app: tauri::AppHandle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_all_omits_ids() {
+        assert_eq!(read_body(None).to_string(), "{}");
+        assert_eq!(read_body(Some(vec!["a".into()])).to_string(), r#"{"ids":["a"]}"#);
+    }
 
     #[test]
     fn reads_the_site_feed() {
