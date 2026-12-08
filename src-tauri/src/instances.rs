@@ -1490,11 +1490,26 @@ pub async fn play_personal(
         Kind::NeoForge => Some(Loader::NeoForge(version()?)),
         Kind::Clover | Kind::Vanilla => None,
     };
-    let installation =
-        game::install::install_version(&http, &paths, minecraft, loader, &|progress| {
-            let _ = app.emit("install-progress", progress);
-        })
-        .await?;
+    // Vanilla lancé sur un Fabric caché, comme Lunar ou Feather, pour le mod Clover ; vanilla pur
+    // pour une version qu'il ne couvre pas ou si Fabric ne s'installe pas.
+    let hidden_fabric = match instance.kind {
+        Kind::Vanilla if game::client_mod::covers(minecraft) => loaders(&paths.root, minecraft).await.ok().and_then(|found| found.into_iter().next()),
+        _ => None,
+    };
+    let progress = |progress| {
+        let _ = app.emit("install-progress", progress);
+    };
+    let install = |loader| game::install::install_version(&http, &paths, minecraft, loader, &progress);
+    let (installation, hidden_fabric) = match hidden_fabric.as_deref() {
+        Some(version) => match install(Some(Loader::Fabric(version))).await {
+            Ok(installation) => (installation, true),
+            Err(error) => {
+                eprintln!("[mod Clover] Fabric {version} non installé pour {minecraft}, lancement en vanilla : {error}");
+                (install(None).await?, false)
+            }
+        },
+        None => (install(loader).await?, false),
+    };
     // Sans loader, `mods/` n'est pas lu : on n'y touche pas.
     let mut personal = Vec::new();
     if let Some(loader) = instance.kind.mod_loader() {
@@ -1507,7 +1522,13 @@ pub async fn play_personal(
     let mut options = options;
     // Le mod Clover, hors de `mods/` comme dans Clover Games, avec la Fabric API qui charge son
     // icône ; aucun pour Forge et NeoForge.
-    if matches!(instance.kind, Kind::Fabric | Kind::Quilt) {
+    if hidden_fabric {
+        // Fabric lirait le `mods/` du jeu, partagé avec les instances Fabric : dossier vide à la place.
+        let empty = paths.root.join("client-mods").join("vanilla-mods");
+        std::fs::create_dir_all(&empty)?;
+        options.java_args.push(format!("-Dfabric.modsFolder={}", empty.display()));
+    }
+    if hidden_fabric || matches!(instance.kind, Kind::Fabric | Kind::Quilt) {
         let client_mods = paths.root.join("client-mods");
         options.clover_mods = game::client_mod::install(&client_mods, minecraft).into_iter().collect();
         if !options.clover_mods.is_empty() {

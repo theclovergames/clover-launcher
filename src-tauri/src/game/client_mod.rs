@@ -20,6 +20,11 @@ pub fn install(dir: &Path, minecraft: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Un JAR du mod est-il fait pour `minecraft` ?
+pub fn covers(minecraft: &str) -> bool {
+    for_minecraft(minecraft).is_some()
+}
+
 /// Identifiants qui fournissent déjà le chargeur de ressources de Fabric (`fabric` : nom de la
 /// Fabric API avant la 1.16).
 const FABRIC_API_IDS: [&str; 5] = ["fabric-api", "fabric", "quilted_fabric_api", "fabric-resource-loader-v0", "fabric-resource-loader-v1"];
