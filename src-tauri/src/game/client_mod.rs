@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::{modrinth, personal};
+
 include!(concat!(env!("OUT_DIR"), "/client_mods.rs"));
 
 /// JAR du mod fait pour `minecraft`, écrit dans `dir` s'il n'y est pas déjà à l'identique. `None`
@@ -16,6 +18,46 @@ pub fn install(dir: &Path, minecraft: &str) -> Option<PathBuf> {
         std::fs::write(&path, bytes).ok()?;
     }
     Some(path)
+}
+
+/// Identifiants qui fournissent déjà le chargeur de ressources de Fabric (`fabric` : nom de la
+/// Fabric API avant la 1.16).
+const FABRIC_API_IDS: [&str; 5] = ["fabric-api", "fabric", "quilted_fabric_api", "fabric-resource-loader-v0", "fabric-resource-loader-v1"];
+
+/// Fabric API pour `minecraft`, ajoutée à côté du mod Clover quand aucun des `mods` du joueur ne la
+/// fournit : sans elle, Fabric ne charge pas les ressources du mod et le trèfle perd son icône.
+/// Téléchargée une fois depuis Modrinth (empreinte vérifiée), puis gardée dans `dir`. `None` si
+/// elle est déjà là, hors ligne ou sans version pour `minecraft` : le mod affiche alors ☘.
+pub async fn fabric_api(http: &reqwest::Client, dir: &Path, minecraft: &str, mods: &[PathBuf]) -> Option<PathBuf> {
+    if for_minecraft(minecraft).is_none() || mods.iter().any(|path| provides_fabric_api(path)) {
+        return None;
+    }
+    let dir = dir.join("fabric-api").join(minecraft);
+    // shortcut: la version gardée n'est jamais mise à jour ; vider `dir` pour en reprendre une.
+    let cached = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|ext| ext == "jar"));
+    if cached.is_some() {
+        return cached;
+    }
+    let found = match modrinth::compatible_version(http, "fabric-api", &["fabric"], Some(minecraft)).await {
+        Ok(found) => found?,
+        Err(error) => {
+            eprintln!("[mod Clover] Fabric API {minecraft} introuvable : {error}");
+            return None;
+        }
+    };
+    match personal::download(http, &dir, &found).await {
+        Ok(name) => Some(dir.join(name)),
+        Err(error) => {
+            eprintln!("[mod Clover] Fabric API {minecraft} non téléchargée : {error}");
+            None
+        }
+    }
+}
+
+fn provides_fabric_api(path: &Path) -> bool {
+    // shortcut: les mods Quilt ne sont pas lus ici, Quilted Fabric API est reconnue à son nom de fichier.
+    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    personal::fabric_id(path).is_some_and(|id| FABRIC_API_IDS.contains(&id.as_str())) || name.contains("quilted-fabric-api") || name.contains("qfapi")
 }
 
 fn for_minecraft(minecraft: &str) -> Option<(&'static str, &'static [u8])> {
@@ -40,5 +82,19 @@ mod tests {
             assert!(for_minecraft(version).is_none(), "{version}");
         }
         assert_eq!(for_minecraft("1.21.3").map(|(name, _)| name), Some("cloverclient-1.21.4.jar"));
+    }
+
+    #[tokio::test]
+    async fn fabric_api_is_reused_and_skipped_when_present() {
+        let dir = std::env::temp_dir().join(format!("clover-fabric-api-{}", rand::random::<u64>()));
+        let http = reqwest::Client::new();
+        let cached = dir.join("fabric-api/1.21.3/fabric-api-0.114.1+1.21.3.jar");
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"f").unwrap();
+        assert_eq!(fabric_api(&http, &dir, "1.21.3", &[]).await, Some(cached));
+        let qfapi = dir.join("qfapi-7.7.0_qsl-6.2.0_fabric-api-0.92.2_mc-1.20.1.jar");
+        assert_eq!(fabric_api(&http, &dir, "1.21.3", &[qfapi]).await, None);
+        assert_eq!(fabric_api(&http, &dir, "1.21.5-pre1", &[]).await, None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
