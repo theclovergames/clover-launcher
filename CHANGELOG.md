@@ -3,6 +3,15 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.11 (8 décembre 2026)
+
+### Corrections
+
+- **Trèfle Clover sur toutes les versions** : dans les instances Fabric et Quilt sans Fabric API,
+  le launcher ajoute lui-même la Fabric API de la bonne version de Minecraft, téléchargée une seule
+  fois. Le trèfle d'origine s'affiche donc aussi de la 1.14 à la 1.19.2 et de la 1.21.2 à la
+  1.21.10, où il restait un simple caractère.
+
 ## 0.7.10 (8 décembre 2026)
 
 ### Corrections
