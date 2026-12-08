@@ -17,14 +17,13 @@ use tauri::{AppHandle, Emitter};
 #[cfg(not(target_os = "linux"))]
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::TcpListener;  use crate::vault;
 
 const CLIENT_ID: &str = "196369a3-ff72-4d87-9a19-278991fd58f1";
 const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const SCOPE: &str = "XboxLive.signin offline_access";
 
-const KEYRING_SERVICE: &str = "fr.clovergames.launcher";
 /// Entrées du coffre, une paire par compte : `refresh:<uuid>` et `session:<uuid>`.
 const REFRESH_PREFIX: &str = "refresh:";
 const SESSION_PREFIX: &str = "session:";
@@ -258,13 +257,9 @@ pub fn logout(uuid: &str) -> Result<()> {
 /// Première version du launcher : un seul compte, rangé sous des clés fixes. Déplacé sous les clés
 /// du compte, puis les anciennes entrées sont effacées.
 pub fn migrate_legacy() -> Result<Option<Session>> {
-    let session = match keyring_entry(LEGACY_SESSION)?.get_password() {
-        Ok(json) => serde_json::from_str::<Session>(&json).ok(),
-        Err(keyring::Error::NoEntry) => None,
-        Err(e) => return Err(e.into()),
-    };
+    let session = vault::get_text(LEGACY_SESSION)?.and_then(|json| serde_json::from_str::<Session>(&json).ok());
     let Some(session) = session else { return Ok(None) };
-    if let Ok(refresh) = keyring_entry(LEGACY_REFRESH)?.get_password() {
+    if let Ok(Some(refresh)) = vault::get_text(LEGACY_REFRESH) {
         write_secret(&format!("{REFRESH_PREFIX}{}", session.profile.uuid), &refresh)?;
     }
     store_session(&session)?;
@@ -286,10 +281,7 @@ pub fn update_profile(session: &Session, profile: &Value) -> Result<Session> {
 }
 
 fn delete_entry(account: &str) -> Result<()> {
-    match keyring_entry(account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.into()),
-    }
+    vault::delete(account)
 }
 
 /// Le coffre de Windows limite une entrée à 2 560 octets : on n'y range que le jeton et l'identité,
@@ -301,10 +293,6 @@ fn store_session(session: &Session) -> Result<()> {
     let json = serde_json::to_string(&stripped).expect("session sérialisable");
     write_secret(&format!("{SESSION_PREFIX}{}", session.profile.uuid), &json)?;
     Ok(())
-}
-
-fn keyring_entry(account: &str) -> Result<keyring::Entry> {
-    Ok(keyring::Entry::new(KEYRING_SERVICE, account)?)
 }
 
 /// Une session illisible (format d'une ancienne version) est ignorée, pas bloquante.
@@ -336,7 +324,7 @@ fn write_secret(account: &str, value: &str) -> Result<()> {
     let previous = chunk_count(account)?;
     let chunks = split_secret(value);
     for (index, chunk) in chunks.iter().enumerate().rev() {
-        keyring_entry(&chunk_key(account, index))?.set_secret(chunk)?;
+        vault::set(&chunk_key(account, index), chunk)?;
     }
     for index in chunks.len()..previous {
         delete_entry(&chunk_key(account, index))?;
@@ -347,27 +335,18 @@ fn write_secret(account: &str, value: &str) -> Result<()> {
 }
 
 fn read_secret(account: &str) -> Result<Option<String>> {
-    let first = match keyring_entry(&chunk_key(account, 0))?.get_secret() {
-        Ok(bytes) => bytes,
+    let Some(first) = vault::get(&chunk_key(account, 0))? else {
         // Entrée écrite par une version précédente, au format texte : lue telle quelle, elle sera
         // réécrite au nouveau format au prochain enregistrement.
-        Err(keyring::Error::NoEntry) => {
-            return match keyring_entry(account)?.get_password() {
-                Ok(value) => Ok(Some(value)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(e.into()),
-            };
-        }
-        Err(e) => return Err(e.into()),
+        return vault::get_text(account);
     };
     let Some((&count, head)) = first.split_first() else { return Ok(None) };
     let mut bytes = head.to_vec();
     for index in 1..usize::from(count) {
-        match keyring_entry(&chunk_key(account, index))?.get_secret() {
-            Ok(chunk) => bytes.extend(chunk),
+        match vault::get(&chunk_key(account, index))? {
+            Some(chunk) => bytes.extend(chunk),
             // Morceau perdu : le secret est inutilisable, on refera une connexion.
-            Err(keyring::Error::NoEntry) => return Ok(None),
-            Err(e) => return Err(e.into()),
+            None => return Ok(None),
         }
     }
     Ok(String::from_utf8(bytes).ok())
@@ -375,11 +354,7 @@ fn read_secret(account: &str) -> Result<Option<String>> {
 
 /// Nombre de morceaux du secret rangé, 0 s'il n'y en a pas.
 fn chunk_count(account: &str) -> Result<usize> {
-    match keyring_entry(&chunk_key(account, 0))?.get_secret() {
-        Ok(first) => Ok(first.first().copied().map_or(1, usize::from)),
-        Err(keyring::Error::NoEntry) => Ok(0),
-        Err(e) => Err(e.into()),
-    }
+    Ok(vault::get(&chunk_key(account, 0))?.map_or(0, |first| first.first().copied().map_or(1, usize::from)))
 }
 
 fn delete_secret(account: &str) -> Result<()> {
