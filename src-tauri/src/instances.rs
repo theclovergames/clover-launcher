@@ -1496,17 +1496,23 @@ pub async fn play_personal(
         })
         .await?;
     // Sans loader, `mods/` n'est pas lu : on n'y touche pas.
+    let mut personal = Vec::new();
     if let Some(loader) = instance.kind.mod_loader() {
         for name in game::mods::adopt_unknown(&paths.mods, &paths.personal_mods, &personal_mods_dirs(&paths.root), None).await? {
             eprintln!("[mods] {name} déposé dans mods/ : transféré dans « Mes mods » de {}", instance.name);
         }
-        let personal = game::personal::loadable(&paths.personal_mods, &options.disabled_personal_mods, minecraft, loader);
+        personal = game::personal::loadable(&paths.personal_mods, &options.disabled_personal_mods, minecraft, loader);
         game::mods::sync_personal(&paths.mods, &personal).await?;
     }
     let mut options = options;
-    // Le mod Clover, hors de `mods/` comme dans Clover Games ; aucun pour Forge et NeoForge.
+    // Le mod Clover, hors de `mods/` comme dans Clover Games, avec la Fabric API qui charge son
+    // icône ; aucun pour Forge et NeoForge.
     if matches!(instance.kind, Kind::Fabric | Kind::Quilt) {
-        options.clover_mods = game::client_mod::install(&paths.root.join("client-mods"), minecraft).into_iter().collect();
+        let client_mods = paths.root.join("client-mods");
+        options.clover_mods = game::client_mod::install(&client_mods, minecraft).into_iter().collect();
+        if !options.clover_mods.is_empty() {
+            options.clover_mods.extend(game::client_mod::fabric_api(&http, &client_mods, minecraft, &personal).await);
+        }
     }
     game::launch::spawn(app, &instance.id, &paths, installation, session, world.map(game::launch::QuickPlay::World).as_ref(), &options, on_join).await
 }

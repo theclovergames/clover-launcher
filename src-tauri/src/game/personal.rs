@@ -352,7 +352,7 @@ pub fn remove(dir: &Path, id: &str) -> Result<()> {
 }
 
 /// Télécharge le fichier principal de `version` dans le dossier ; renvoie son nom.
-async fn download(http: &reqwest::Client, dir: &Path, version: &modrinth::Version) -> Result<String> {
+pub(crate) async fn download(http: &reqwest::Client, dir: &Path, version: &modrinth::Version) -> Result<String> {
     let file = version.primary_file().ok_or(GameError::NoUpdate)?;
     let filename = safe_filename(&file.filename).ok_or_else(|| GameError::NotAMod(file.filename.clone()))?;
     let sha512 = file.hashes.get("sha512").ok_or(GameError::NoUpdate)?;
