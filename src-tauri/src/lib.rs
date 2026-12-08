@@ -24,7 +24,7 @@ mod status;
 mod steam;
 mod storage;
 mod store;
-mod update;
+mod update; mod vault;
 mod weather;
 #[cfg(windows)]
 mod tray_popup;
