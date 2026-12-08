@@ -3,6 +3,19 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.10 (8 décembre 2026)
+
+### Corrections
+
+- **Trousseau Mac** : les jetons de connexion quittent le trousseau pour un dossier privé du
+  launcher. Le mot de passe de session n'est plus demandé après les mises à jour ; il l'est une
+  dernière fois au premier lancement de cette version, le temps de déplacer les jetons (en cas de
+  refus, il suffit de se reconnecter avec Microsoft).
+- **Trèfle Clover en jeu** : l'icône d'origine s'affiche maintenant aussi sans Fabric API, sur la
+  plupart des versions de Minecraft.
+- **Icône à la connexion** : le trèfle apparaît environ une seconde après l'arrivée sur un serveur,
+  au lieu de plusieurs secondes.
+
 ## 0.7.9 (8 décembre 2026)
 
 ### Nouveautés
