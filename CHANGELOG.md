@@ -3,6 +3,24 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.13 (8 décembre 2026)
+
+### Nouveautés
+
+- **Trèfle Clover dès la 1.7.10** : les versions 1.7.10 à 1.13.2 passent par Legacy Fabric, caché
+  sous les instances Vanilla comme en version récente. Le trèfle s'affiche sur la plaque de nom et
+  dans la liste des joueurs. Une instance Fabric créée sur ces versions prend aussi Legacy Fabric.
+- Quilt n'est plus proposé à la création d'instance ; les instances Quilt existantes restent
+  utilisables.
+
+### Corrections
+
+- **Anciennes versions sur Mac Apple Silicon** : Mojang ne publie pas Java 8 pour ces Mac. Le
+  launcher prend le Java Intel, que Rosetta fait tourner : les versions d'avant la 1.17 se lancent.
+- **Rejoindre un serveur avant la 1.20** : « Jouer » ouvre la partie sur le serveur au lieu du menu
+  principal.
+- La 1.13 ne s'interrompt plus pendant le téléchargement de ses bibliothèques.
+
 ## 0.7.12 (8 décembre 2026)
 
 ### Nouveautés
