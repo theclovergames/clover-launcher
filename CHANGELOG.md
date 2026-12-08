@@ -3,6 +3,19 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.9 (8 décembre 2026)
+
+### Nouveautés
+
+- **Menu des notifications revu** : résumé des notifications à lire sous le titre, filtre Toutes /
+  Non lues, bouton pour marquer une seule notification comme lue sans l'ouvrir, notifications lues
+  estompées et compteur des notifications déjà lues en bas de la liste.
+
+### Corrections
+
+- **Tout marquer comme lu** : le bouton est enfin enregistré par le site ; les notifications ne
+  redeviennent plus non lues au redémarrage du launcher.
+
 ## 0.7.8 (8 décembre 2026)
 
 ### Corrections
