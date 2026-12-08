@@ -3,6 +3,15 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.7.12 (8 décembre 2026)
+
+### Nouveautés
+
+- **Trèfle Clover dans les instances Vanilla** : comme Lunar ou Feather, le launcher lance les
+  instances Vanilla sur un Fabric caché, avec le mod Clover et la Fabric API. Le trèfle s'y affiche
+  devant les joueurs du launcher, de la 1.14 à la dernière version. Le dossier `mods/` n'est pas
+  lu : l'instance reste vanilla pour tout le reste.
+
 ## 0.7.11 (8 décembre 2026)
 
 ### Corrections
