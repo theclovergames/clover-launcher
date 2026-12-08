@@ -8,10 +8,12 @@ import net.minecraft.client.Minecraft;
 public final class CloverClient implements ClientModInitializer {
     public static final String MOD_ID = "cloverclient";
     /**
-     * Sans Fabric API, le jeu ne charge pas les ressources des mods : la police du trèfle
-     * (`cloverclient:badge`) n'existe pas et le trèfle passe par le caractère ☘.
+     * Chargeur de ressources de Fabric API (embarqué dans ce JAR, `v1` depuis la 1.21.10) : sans
+     * lui, la police du trèfle (`cloverclient:badge`) n'existe pas et le trèfle passe par le
+     * caractère ☘. Filet de sécurité si le module embarqué n'a pas pu se charger.
      */
-    public static final boolean RESOURCES = FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v0");
+    public static final boolean RESOURCES = FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v0")
+            || FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v1");
 
     @Override
     public void onInitializeClient() {
