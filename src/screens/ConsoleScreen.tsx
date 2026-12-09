@@ -300,7 +300,7 @@ export function ConsoleScreen({
 }
 
 /** Mémoïsée, et rendue à la demande par le navigateur (`content-visibility`) : 10 000 lignes ne coûtent que celles à l'écran. */
-const Line = memo(function Line({ entry }: { entry: LogEntry }) {
+export const Line = memo(function Line({ entry }: { entry: LogEntry }) {
   const prefix = logPrefix(entry);
   return (
     <div className={cn("break-words whitespace-pre-wrap [contain-intrinsic-size:auto_18px] [content-visibility:auto]", TONE[entry.level])}>

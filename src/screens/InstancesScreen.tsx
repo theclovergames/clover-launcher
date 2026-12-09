@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { groupVersions, versionFamily, type VersionFamily } from "@/lib/game-versions";
-import { instanceSummary } from "@/lib/instances";
+import { gameActive, instanceSummary } from "@/lib/instances";
 import { cn } from "@/lib/utils";
 import { versionImage } from "@/lib/version-art";
 import { type Confirmation, ConfirmDialog } from "@/screens/Dialogs";
@@ -539,7 +539,7 @@ function Expert({ instances, selected, playFor, running, menu, onOpen, onPlay, o
           const active = entry.id === selected;
           const play = playFor(entry.id);
           // Pas de modification ni de suppression pendant le lancement ou la partie de l'instance.
-          const locked = play.kind !== "ready";
+          const locked = gameActive(play);
           return (
             <InstanceMenu key={entry.id} entry={entry} play={play} actions={menu}>
             <li className="relative flex items-center gap-4 px-4 py-3">

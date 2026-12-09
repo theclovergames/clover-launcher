@@ -18,6 +18,7 @@ export type Progress = { phase: InstallPhase; done: number; total: number };
 export type PlayState =
   /** `busy` : une autre instance est en cours de lancement. */
   | { kind: "ready"; error?: string; busy?: boolean }
+  | { kind: "blocked"; reason: string }
   | { kind: "installing"; progress?: Progress }
   /** `closing` : fermeture demandée ; `slow`, le jeu ne s'est pas fermé après un délai. */
   | { kind: "running"; closing?: "asked" | "slow" };
@@ -107,7 +108,7 @@ export type ModInfo = {
   enabled: boolean;
 };
 
-export type Tab = "home" | "news" | "instances" | "discover" | "skins" | "console" | "settings" | "profile" | "messages" | "leaderboard" | "shop" | "player";
+export type Tab = "home" | "news" | "instances" | "discover" | "skins" | "console" | "settings" | "profile" | "messages" | "leaderboard" | "shop" | "player" | "servers";
 
 export type InstanceKind = "clover" | "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
 export type Instance = {
@@ -273,6 +274,14 @@ export type ImportResult = ImportContent & {
   kept: number;
 };
 
+export type ModDependencyIssue = {
+  name: string;
+  projectId: string;
+  versionId: string | null;
+  reason: "missing" | "disabled" | "incompatible" | "differentVersion";
+  action: { kind: "install" } | { kind: "enablePersonal" | "enableCatalogue"; id: string } | null;
+};
+
 /**
  * Mod ajouté par le joueur (fichier .jar ou import depuis un autre launcher), hors catalogue.
  * L'état est lu dans `fabric.mod.json` et, pour les mises à jour, sur Modrinth par empreinte.
@@ -291,6 +300,8 @@ export type PersonalMod = {
   enabled: boolean;
   /** Version plus récente sur Modrinth pour l'instance, pour un mod qui se charge déjà. */
   newer: string | null;
+  dependencyIssues?: ModDependencyIssue[];
+  canRollback?: boolean;
   status:
     | { kind: "ok" }
     | { kind: "update"; builtFor: string; version: string }
@@ -308,6 +319,7 @@ export type ModrinthHit = {
   title: string;
   description: string;
   author: string;
+  authorId?: string | null;
   iconUrl: string | null;
   downloads: number;
   /** Chargeurs du projet : « fabric », « forge », « neoforge », « quilt », « iris », « optifine ». */
@@ -321,8 +333,15 @@ export type ModrinthHit = {
 };
 
 export type ModrinthPage = { hits: ModrinthHit[]; totalHits: number };
+export type CreatorSource = "modrinth" | "curseforge";
+export type CreatorRef = { source: CreatorSource; id: string; name: string; avatarUrl?: string | null; organization?: true };
+export type CreatorKind = ModrinthKind | "world";
+export type CreatorProject = { kinds: CreatorKind[]; hit: ModrinthHit };
+export type ProjectMember = { id: string | null; name: string; avatarUrl: string | null; role: string | null };
 /** Version d'un modpack que le launcher sait installer, de la plus récente à la plus ancienne. */
 export type ModpackVersion = { id: string; name: string; number: string; loaders: string[]; gameVersions: string[]; release: boolean; published: string };
+export type ModpackLoader = "fabric" | "forge" | "neoforge";
+export type ModpackSelection = { loader: ModpackLoader; version: string };
 /** Mise à jour du modpack d'une instance : numéro installé, puis identifiant et numéro de la version proposée. */
 export type ModpackUpdate = { installed: string; id: string; number: string };
 /** Ordre des résultats de recherche ; sans texte, « relevance » classe par téléchargements. */
@@ -356,6 +375,9 @@ export type ModrinthProject = {
   /** Versions de Minecraft prises en charge, de la plus ancienne à la plus récente. */
   gameVersions?: string[];
   author: string | null;
+  authorId?: string | null;
+  members?: ProjectMember[];
+  organization?: { id: string; name: string; iconUrl: string | null } | null;
   downloads: number;
   license: { id: string; name: string } | null;
   updated: string;

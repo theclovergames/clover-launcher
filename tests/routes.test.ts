@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { back, canGoBack, type Names, openFromCrumb, type Route, trail } from "../src/lib/routes.ts";
+import { back, canGoBack, type Names, openFromCrumb, type Route, toggleConsole, trail } from "../src/lib/routes.ts";
 
 const names: Names = {
   tab: (tab) => ({ instances: "Instances", discover: "Découvrir", home: "Accueil", messages: "Messages", profile: "Profil", shop: "Boutique", news: "Actualités" })[tab as string] ?? tab,
@@ -10,6 +10,29 @@ const names: Names = {
   mod: (mod) => mod.id,
   friend: (uuid) => (uuid === "f1" ? "Kanname" : "Ami"),
 };
+
+test("le bouton Fermer la console rend exactement la pile de navigation précédente", () => {
+  const stack: Route[] = [
+    { tab: "instances" },
+    { tab: "instances", instance: "x", section: "mods" },
+    { tab: "discover", kind: "mod", target: "x", project: { id: "p", title: "P", icon: null } },
+  ];
+  const opened = toggleConsole(stack);
+  assert.deepEqual(opened, [...stack, { tab: "console" }]);
+  assert.deepEqual(toggleConsole(opened), stack);
+  assert.deepEqual(toggleConsole([{ tab: "console" }]), [{ tab: "home" }]);
+});
+
+test("une fiche ouverte depuis les projets d'un créateur retrouve son filtre au retour", () => {
+  const search: Route = { tab: "discover", kind: "mod", target: "x" };
+  const creator: Route = { ...search, creator: { source: "curseforge", id: "42", name: "Créateur" }, creatorTab: "resourcepack" };
+  const project: Route = { ...creator, project: { id: "123", title: "Textures", icon: null, kind: "resourcepack" } };
+  const stack = [search, creator, project];
+  assert.deepEqual(back(stack), [search, creator]);
+  assert.deepEqual(trail(project, names).map((crumb) => crumb.label), ["Découvrir", "Créateur", "Textures"]);
+  const creatorLink = trail(project, names)[1].to;
+  assert.deepEqual(creatorLink && openFromCrumb(stack, creatorLink), [search, creator]);
+});
 
 test("le retour ramène à l'onglet d'où l'on vient", () => {
   const shaders: Route = { tab: "instances", instance: "x", section: "shaderpacks" };
@@ -44,6 +67,19 @@ test("le fil d'Ariane suit la page ouverte", () => {
 test("la version voulue pour un modpack reste en revenant à la liste", () => {
   const pack: Route = { tab: "discover", kind: "modpack", minecraft: "1.20.1", project: { id: "p", title: "P", icon: null } };
   assert.deepEqual(back([pack]), [{ tab: "discover", kind: "modpack", target: undefined, world: undefined, minecraft: "1.20.1" }]);
+});
+
+test("le fil d'Ariane et le retour depuis une fiche retrouvent la page de résultats", () => {
+  const search: Route = { tab: "discover", kind: "datapack", target: "x", page: 3, world: "Survie" };
+  const creator: Route = { ...search, creator: { source: "modrinth", id: "c", name: "Créateur" } };
+  const project: Route = { ...search, project: { id: "p", title: "P", icon: null } };
+
+  assert.deepEqual(back([project]), [{ ...search, minecraft: undefined }]);
+  assert.deepEqual(back([creator]), [{ ...search, minecraft: undefined }]);
+  for (const detail of [creator, project]) {
+    const listLink = trail(detail, names)[0].to!;
+    assert.deepEqual(openFromCrumb([search, detail], listLink), [search]);
+  }
 });
 
 test("un maillon du fil d'Ariane dépile la pile jusqu'à sa page", () => {

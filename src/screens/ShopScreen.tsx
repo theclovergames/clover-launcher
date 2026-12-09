@@ -373,7 +373,7 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
       description: `${product.name} ${whom}. Le montant est retiré de ton solde de ${noun} et l'achat arrive aussitôt en jeu.`,
       detail: balance !== null ? `Solde après l'achat : ${format(balance - price)}` : undefined,
       confirm: "Payer",
-      pay: true,
+      action: "pay",
       onConfirm: () => void pay(currency),
     });
   };

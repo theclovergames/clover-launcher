@@ -233,8 +233,9 @@ fn legacy_profile(mut info: Value, forge_library: &str) -> Value {
     info
 }
 
-/// Télécharge l'installateur et en lit le profil de lancement (gardé dans `versions/`).
-pub async fn prepare(http: &reqwest::Client, paths: &Paths, flavor: Flavor, minecraft: &str, loader: &str) -> Result<Prepared> {
+/// Installateur de `flavor` `loader` pour `minecraft`, téléchargé et vérifié dans les bibliothèques
+/// (partagé avec les serveurs, qui l'exécutent avec `--installServer`).
+pub(crate) async fn installer(http: &reqwest::Client, paths: &Paths, flavor: Flavor, minecraft: &str, loader: &str) -> Result<PathBuf> {
     crate::instances::validate_version_id(loader)?;
     let (coordinate, repository) = flavor.installer(minecraft, loader);
     let relative = maven_path(&coordinate).ok_or_else(|| GameError::InvalidVersion("installateur introuvable".into()))?;
@@ -254,7 +255,12 @@ pub async fn prepare(http: &reqwest::Client, paths: &Paths, flavor: Flavor, mine
             GameError::Network(_) => GameError::InvalidVersion(format!("{} {loader} introuvable pour Minecraft {minecraft}", flavor.label())),
             other => other,
         })?;
+    Ok(installer)
+}
 
+/// Télécharge l'installateur et en lit le profil de lancement (gardé dans `versions/`).
+pub async fn prepare(http: &reqwest::Client, paths: &Paths, flavor: Flavor, minecraft: &str, loader: &str) -> Result<Prepared> {
+    let installer = installer(http, paths, flavor, minecraft, loader).await?;
     let mut archive = zip::ZipArchive::new(std::fs::File::open(&installer)?).map_err(|_| GameError::InvalidVersion("installateur illisible".into()))?;
     let profile: Value = serde_json::from_slice(&read_entry(&mut archive, "install_profile.json")?)?;
     let (version, install, legacy_jar) = if let Some(info) = profile.get("versionInfo") {

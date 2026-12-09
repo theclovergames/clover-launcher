@@ -1,4 +1,4 @@
-import { Boxes, Compass, Newspaper, Play, Send, Shirt, ShoppingBag, Trophy } from "lucide-react";
+import { Boxes, Compass, Newspaper, Play, Send, Server, Shirt, ShoppingBag, Trophy } from "lucide-react";
 import type { ReactNode } from "react";
 
 import launcherLogo from "@/assets/brand/launcher.png";
@@ -13,6 +13,7 @@ export const TAB_LABELS: Record<Tab, string> = {
   leaderboard: "Classement",
   shop: "Boutique",
   instances: "Instances",
+  servers: "Serveurs",
   discover: "Découvrir",
   skins: "Skins",
   console: "Console",
@@ -39,6 +40,7 @@ const GROUPS: Item[][] = [
   ],
   [
     { id: "instances", Icon: Boxes },
+    { id: "servers", Icon: Server },
     { id: "discover", Icon: Compass },
     { id: "skins", Icon: Shirt },
   ],

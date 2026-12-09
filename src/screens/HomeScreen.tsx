@@ -2,7 +2,6 @@ import { ArrowRight, Trophy, Users, Wrench } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { FriendRow } from "@/components/FriendRow";
-import { type ServerStatus, Status } from "@/components/HomeExtras";
 import { HomeSky } from "@/components/HomeSky";
 import type { Scene } from "@/lib/appearance";
 import { NewsList } from "@/components/NewsList";
@@ -48,8 +47,6 @@ type Props = {
   onManageInstances: () => void;
   /** Ouvre d'office le choix d'instance (planche des maquettes). */
   versionOpen?: boolean;
-  /** Disponibilité par ping, total des joueurs par mode ; `null` pendant la première mesure. */
-  server: ServerStatus;
   animateSkin?: boolean;
   modes: ModeStatus[];
   /** Serveurs hors Clover Games déjà rejoints, du plus récent au plus ancien. */
@@ -184,7 +181,7 @@ function FriendsCard({ friends, modes, busy, onPlay, onWrite, onOpenPlayer, onOp
  * les articles, colonne qui défile si la fenêtre manque de hauteur ; fenêtre large (plein écran),
  * deux colonnes : l'activité et les amis, puis les articles et le vote.
  */
-export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, server, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onOpenPlayer, onOpenFriends, onOpenLeaderboard }: Props) {
+export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onOpenPlayer, onOpenFriends, onOpenLeaderboard }: Props) {
   const skin = useHeroSkin();
   const busy = modesBusy ?? play.kind !== "ready";
   const current = instances.find((entry) => entry.id === selectedInstance) ?? instances[0];
@@ -203,12 +200,6 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
           <HomeSky scene={scene} players={skyPlayers} skyWeather={skyWeather} />
 
           {/* Les conteneurs laissent passer la souris jusqu'aux mobs ; les contrôles visibles la reprennent. */}
-          <div className="pointer-events-none relative shrink-0 px-3 pt-3">
-            <div className="pointer-events-auto w-fit rounded-lg bg-black/45 px-3 py-1.5 backdrop-blur-sm">
-              <Status server={server} />
-            </div>
-          </div>
-
           <div ref={skin.stage} className="pointer-events-none relative flex min-h-0 flex-1 items-end justify-center px-4 pt-2">
             <StandingSkin name={playerName} look={look} height={skin.height} animate={animateSkin} onEmptyClick={clickBehindSkin} style={{ marginBottom: -Math.round(skin.height * BELOW_FEET) }} />
           </div>
@@ -240,7 +231,7 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
         </section>
 
         {/* Étroite, une colonne : les colonnes intérieures s'effacent (`contents`), la carte des amis aussi. */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto min-[1600px]:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-none min-[1600px]:flex-row">
           <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">
             <section aria-labelledby="home-activity-title" className="tile flex shrink-0 flex-col gap-3 p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

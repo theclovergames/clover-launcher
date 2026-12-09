@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { bySection, comparison, featuredProduct, formatCoins, formatCredits, gamePrices, goalPercent, isGiftName, kindLabel, priceLabel, priceLabels } from "../src/lib/shop.ts";
+import { bySection, comparison, featuredProduct, formatCoins, formatCompactBalance, formatCredits, gamePrices, goalPercent, isGiftName, kindLabel, priceLabel, priceLabels } from "../src/lib/shop.ts";
 import type { ShopCatalog, ShopProduct } from "../src/types.ts";
 
 function product(id: string, extra: Partial<ShopProduct> = {}): ShopProduct {
@@ -17,6 +17,10 @@ test("prix en euros, en crédits et en pièces, abonnements par mois ou par an",
   assert.equal(formatCredits(1), "1 crédit");
   assert.equal(kindLabel(product("vip", { grade: true })), "Grade permanent");
   assert.equal(kindLabel(product("plus", { type: "subscription", interval: "year" })), "Abonnement annuel");
+});
+
+test("les soldes du bouton de compte sont tronqués au millier à partir de 1 000", () => {
+  assert.deepEqual([0, 999, 1_000, 1_999, 75_911, 100_000].map(formatCompactBalance), ["0", "999", "1k", "1k", "75k", "100k"]);
 });
 
 test("crédits et pièces : seulement si le site ouvre la monnaie et si le produit s'y paie", () => {

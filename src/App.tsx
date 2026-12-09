@@ -11,7 +11,7 @@ import { AccountMenu } from "@/components/AccountMenu";
 import { TitleBar } from "@/components/TitleBar";
 import { type UpdateState, UpdateToast } from "@/components/UpdateToast";
 import { MessageToast } from "@/components/MessageToast";
-import { api, type Catalogue, type MachineLevel, type ServerStatus, type SiteFeed, type SkinEntry, type Stored, type StorageUsage, type SystemInfo } from "@/lib/api";
+import { api, type Catalogue, type MachineLevel, type SiteFeed, type SkinEntry, type Stored, type StorageUsage, type SystemInfo } from "@/lib/api";
 import { ownedCapeText } from "@/lib/capes";
 import { accent, sceneOf } from "@/lib/appearance";
 import { type ChosenStatus, ONLINE, readStatus, saveStatus } from "@/lib/availability";
@@ -19,7 +19,7 @@ import { setCrashReports } from "@/lib/crash-reports";
 import { formatLog } from "@/lib/log";
 import { freshIncoming, freshRequests, previewText, sortConversations, unreadCount } from "@/lib/messages";
 import { playMessageSound } from "@/lib/message-sound";
-import { networkPlayers, SITE_URL, VOTE_URL } from "@/lib/site";
+import { SITE_URL, VOTE_URL } from "@/lib/site";
 import { fold } from "@/lib/utils";
 import { useShopAccount } from "@/lib/use-shop-account";
 import { ConsoleScreen } from "@/screens/ConsoleScreen";
@@ -31,10 +31,10 @@ import { InstancesScreen } from "@/screens/InstancesScreen";
 import { ArticleScreen } from "@/screens/ArticleScreen";
 import { NewsScreen } from "@/screens/NewsScreen";
 import { InstanceSettings } from "@/screens/InstanceSettings";
-import { ownLoader } from "@/lib/instances";
+import { gameActive, loaderSummary, ownLoader } from "@/lib/instances";
 import { Page } from "@/components/Page";
 import { CONTENT_KINDS, type ContentKind, installKey } from "@/lib/content-kinds";
-import { back, canGoBack, type Names, openFromCrumb, route, type Route, trail } from "@/lib/routes";
+import { back, canGoBack, type Names, openFromCrumb, route, type Route, toggleConsole, trail } from "@/lib/routes";
 import { DiscoverScreen } from "@/screens/DiscoverScreen";
 import { sectionLabel } from "@/screens/InstanceDetail";
 import { InstanceMods, ModDetail } from "@/screens/InstanceMods";
@@ -46,7 +46,8 @@ import { MessagesScreen } from "@/screens/MessagesScreen";
 import { LeaderboardScreen } from "@/screens/LeaderboardScreen";
 import { PlayerScreen } from "@/screens/PlayerScreen";
 import { ShopScreen } from "@/screens/ShopScreen";
-import type { Cape, ConsoleSnapshot, DetectedInstance, GameExited, ImportItem, ImportResult, ImportScan, Inbox, InboxEvent, LauncherNotification, InstanceEntry, InstanceInput, MinecraftNewsItem, ModInfo, PersonalMod, SearchFilters, PlaySession, PlayState, Profile, Progress, SavedSkin, SkinLook, SkinModel } from "@/types";
+import { ServersScreen } from "@/screens/ServersScreen";
+import type { Cape, ConsoleSnapshot, DetectedInstance, GameExited, ImportItem, ImportResult, ImportScan, Inbox, InboxEvent, LauncherNotification, InstanceEntry, InstanceInput, MinecraftNewsItem, ModDependencyIssue, ModInfo, ModpackSelection, PersonalMod, SearchFilters, PlaySession, PlayState, Profile, Progress, SavedSkin, SkinLook, SkinModel } from "@/types";
 
 /** Paquet du Microsoft Store : le Store gère les mises à jour du launcher. */
 const STORE_HIDDEN: HiddenSetting[] = ["autoUpdate"];
@@ -61,11 +62,6 @@ const STORAGE_COLORS: Record<string, string> = {
   logs: "#c96f6f",
 };
 
-const SERVER_POLL_MS = 60_000;
-/** Après un échec (souvent le premier ping, lancé pendant le démarrage), on réessaie plus vite,
- * puis de plus en plus espacé : des milliers de launchers ne pilonnent pas un proxy qui redémarre. */
-const SERVER_RETRY_MS = 8_000;
-const SERVER_RETRY_MAX_MS = 5 * 60_000;
 /** Actualités et joueurs par mode : le site les met en cache 30 s à 5 min. */
 const SITE_POLL_MS = 60_000;
 /** Les réglages sont enregistrés 300 ms après le dernier changement. */
@@ -147,7 +143,7 @@ function modePlayers(feed: SiteFeed, id: string): number | null | undefined {
 
 const toCape = (cape: { id: string; name: string; url: string }): Cape => ({ id: cape.id, name: cape.name, texture: cape.url });
 
-export default function App() {
+export default function App({ nativeWindowControls }: { nativeWindowControls: boolean }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [stored, setStored] = useState<Stored | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -171,13 +167,16 @@ export default function App() {
 
   /** Pages ouvertes, de la première à celle affichée : « Retour » dépile (voir `lib/routes.ts`). */
   const [stack, setStack] = useState<Route[]>([{ tab: "home" }]);
-  const current = stack[stack.length - 1];
-  const tab = current.tab;
+  const activeRoute = stack[stack.length - 1];
+  const tab = activeRoute.tab;
+  const consoleOpen = tab === "console";
+  // La page reste montée sous la console pour retrouver sa sélection et son défilement.
+  const current = consoleOpen ? stack[stack.length - 2] ?? route("home") : activeRoute;
   const tabRef = useRef(tab);
   tabRef.current = tab;
   /** Page ouverte, lue par la relève : la conversation affichée n'a pas d'alerte. */
-  const routeRef = useRef(current);
-  routeRef.current = current;
+  const routeRef = useRef(activeRoute);
+  routeRef.current = activeRoute;
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   /** Menu, roue dentée : une pile neuve, sans fil d'Ariane. */
   const navigate = useCallback((next: NavTab | Route) => {
@@ -194,7 +193,6 @@ export default function App() {
   const openCrumb = (target: Route) => setStack((pages) => openFromCrumb(pages, target));
 
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
-  const [server, setServer] = useState<ServerStatus | null>(null);
   const [serverIcons, setServerIcons] = useState<Record<string, string>>({});
   const [feed, setFeed] = useState<SiteFeed>({ news: null, modes: null, maintenance: null });
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -219,12 +217,21 @@ export default function App() {
   const [closing, setClosing] = useState<Record<string, "asked" | "slow">>({});
   const closingRef = useRef(closing);
   closingRef.current = closing;
+  const savedInstances = stored?.instances;
+  const launchBlock = useCallback((id: string) =>
+    (instances.find((entry) => entry.id === id)?.kind ?? savedInstances?.find((entry) => entry.id === id)?.kind) === "quilt"
+      ? "Le lancement des instances Quilt est désactivé."
+      : undefined,
+  [instances, savedInstances]);
   const playFor = useCallback(
-    (id: string): PlayState =>
-      launching?.instance === id ? { kind: "installing", progress: launching.progress }
-      : running.includes(id) ? { kind: "running", closing: closing[id] }
-      : { kind: "ready", error: launchError?.instance === id ? launchError.message : undefined, busy: launching !== null },
-    [launching, launchError, running, closing],
+    (id: string): PlayState => {
+      if (launching?.instance === id) return { kind: "installing", progress: launching.progress };
+      if (running.includes(id)) return { kind: "running", closing: closing[id] };
+      const reason = launchBlock(id);
+      if (reason) return { kind: "blocked", reason };
+      return { kind: "ready", error: launchError?.instance === id ? launchError.message : undefined, busy: launching !== null };
+    },
+    [launching, launchError, running, closing, launchBlock],
   );
   const play = playFor(selectedInstance);
   /** `log` : fin de la sortie, affichée ; `full` : toute la sortie gardée, pour « Partager ». */
@@ -301,11 +308,12 @@ export default function App() {
 
   // ── Fenêtre sans cadre : état agrandi ──
   useEffect(() => {
+    if (nativeWindowControls) return;
     const appWindow = getCurrentWindow();
     appWindow.isMaximized().then(setMaximized).catch(() => {});
     const unlisten = appWindow.onResized(() => appWindow.isMaximized().then(setMaximized).catch(() => {}));
     return () => void unlisten.then((stop) => stop());
-  }, []);
+  }, [nativeWindowControls]);
 
   // ── Console du jeu : nouvelles lignes après la dernière reçue ; tout est remplacé à chaque partie ──
   const pullConsole = useCallback(() => {
@@ -375,38 +383,6 @@ export default function App() {
     ];
     return () => unlisten.forEach((promise) => promise.then((stop) => stop()));
   }, [refreshStored, pullConsole]);
-
-  // ── Statut du serveur : seulement fenêtre visible, relevé dès qu'elle réapparaît ──
-  useEffect(() => {
-    if (!catalogue) return;
-    let cancelled = false;
-    let running = false;
-    let failures = 0;
-    let timer: number | undefined;
-    const ping = async () => {
-      window.clearTimeout(timer);
-      if (running) return;
-      if (!document.hidden) {
-        running = true;
-        const status = await api.serverStatus(catalogue.server.host).catch(() => null);
-        running = false;
-        if (cancelled) return;
-        if (status) setServer(status);
-        failures = status?.online ? 0 : failures + 1;
-      }
-      timer = window.setTimeout(ping, failures ? Math.min(SERVER_RETRY_MS * 2 ** (failures - 1), SERVER_RETRY_MAX_MS) : SERVER_POLL_MS);
-    };
-    const onVisible = () => {
-      if (!document.hidden) void ping();
-    };
-    void ping();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [catalogue]);
 
   // ── Contenu du site : une partie illisible garde la version précédente. Fenêtre cachée (zone de
   // notification), rien n'est demandé ; il est relevé dès qu'elle réapparaît. ──
@@ -780,18 +756,31 @@ export default function App() {
   }, [tab, settingsTab]);
 
   const refreshPersonalMods = useCallback((instance: string) => {
+    const page = routeRef.current;
+    const diagnose = page.tab === "instances" && page.section === "mods" && page.instance === instance;
     const request = ++personalGeneration.current;
-    return api.personalMods(instance).then((mods) => { if (request === personalGeneration.current) { setPersonal({ instance, mods }); setPersonalError(null); } })
+    return api.personalMods(instance, diagnose).then((mods) => { if (request === personalGeneration.current) { setPersonal({ instance, mods }); setPersonalError(null); } })
       .catch((reason) => { if (request === personalGeneration.current) { setPersonalError({ instance, message: String(reason) }); setNotice(String(reason)); } });
   }, []);
   /** Instance dont les mods comptent : celle de la page ouverte, sinon celle que « Jouer » lance. */
   const modsInstance = current.tab === "instances" && current.instance ? current.instance : selectedInstance;
-  const modsKind = instances.find((entry) => entry.id === modsInstance)?.kind;
+  const viewedInstance = instances.find((entry) => entry.id === modsInstance);
+  const modsKind = viewedInstance?.kind;
+  const diagnosing = current.tab === "instances" && current.section === "mods";
+  const selection = diagnosing && modsKind === "clover" ? (modsInstance === "clover" ? settings?.enabledMods : viewedInstance?.enabledMods)?.join(",") : undefined;
+  const catalogueVersion = diagnosing && modsKind === "clover" ? catalogue : null;
   const modsOf = (instance: string) => (personal?.instance === instance ? personal.mods : null);
 
   useEffect(() => {
-    if ((tab === "instances" || tab === "home") && modsKind && modsKind !== "vanilla") refreshPersonalMods(modsInstance);
-  }, [tab, modsInstance, modsKind, refreshPersonalMods]);
+    if ((tab !== "instances" && tab !== "home") || !modsKind || modsKind === "vanilla") return;
+    if (!diagnosing) {
+      void refreshPersonalMods(modsInstance);
+      return;
+    }
+    // Laisse la sélection du catalogue s'enregistrer avant de relire le diagnostic.
+    const timer = window.setTimeout(() => void refreshPersonalMods(modsInstance), SETTINGS_SAVED_MS);
+    return () => window.clearTimeout(timer);
+  }, [tab, modsInstance, modsKind, diagnosing, selection, catalogueVersion, viewedInstance?.minecraft, viewedInstance?.loader, refreshPersonalMods]);
 
   /** Réglage modifié : appliqué tout de suite, enregistré peu après (le curseur de mémoire bouge vite). */
   const updateSettings = useCallback((patch: Partial<Settings>) => {
@@ -799,7 +788,7 @@ export default function App() {
       if (!current) return current;
       const next = { ...current, settings: { ...current.settings, ...patch } };
       window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => api.saveSettings(next.settings).catch((reason) => setNotice(String(reason))), 300);
+      saveTimer.current = window.setTimeout(() => api.saveSettings(next.settings).catch((reason) => setNotice(String(reason))), "enabledMods" in patch ? 0 : 300);
       return next;
     });
   }, []);
@@ -856,6 +845,11 @@ export default function App() {
 
   // ── Jeu ──
   const startGame = useCallback(async (instance: string, start: () => Promise<void>) => {
+    const reason = launchBlock(instance);
+    if (reason) {
+      setNotice(reason);
+      return;
+    }
     setLaunching({ instance });
     setLaunchError(null);
     try {
@@ -869,7 +863,7 @@ export default function App() {
       setRunning(await api.runningGames().catch(() => []));
       setLaunching(null);
     }
-  }, []);
+  }, [launchBlock]);
 
   // ── Raccourci d'instance sur le bureau ou lien clover:// : la partie se lance dès que le compte est prêt ──
   const launchReady = phase === "app" && Boolean(profile);
@@ -937,10 +931,10 @@ export default function App() {
 
   const defaultMods = useMemo(() => (catalogue?.mods ?? []).filter((mod) => mod.default && !mod.hidden && mod.available).map((mod) => mod.id), [catalogue]);
   // Le catalogue est celui de l'instance dont on ouvre la page, pas de l'instance sélectionnée.
-  const enabledIdsOf = (instanceId: string) =>
-    (instanceId === "clover" ? settings?.enabledMods : instances.find((entry) => entry.id === instanceId)?.enabledMods) ?? defaultMods;
+  const catalogueChoice = (instanceId: string) =>
+    instanceId === "clover" ? settings?.enabledMods : instances.find((entry) => entry.id === instanceId)?.enabledMods;
   const modInfosOf = (instanceId: string): ModInfo[] => {
-    const enabledIds = enabledIdsOf(instanceId);
+    const enabledIds = catalogueChoice(instanceId) ?? defaultMods;
     return (catalogue?.mods ?? [])
       .filter((mod) => !mod.hidden && mod.category)
       .map((mod) => ({
@@ -955,14 +949,17 @@ export default function App() {
       }));
   };
 
-  const toggleMod = (instanceId: string, id: string, enabled: boolean) => {
-    const enabledIds = enabledIdsOf(instanceId);
-    const next = enabled ? [...new Set([...enabledIds, id])] : enabledIds.filter((other) => other !== id);
+  const setCatalogueChoice = (instanceId: string, next: string[] | null) => {
     if (instanceId === "clover") updateSettings({ enabledMods: next });
     else {
       setInstances((entries) => entries.map((entry) => entry.id === instanceId ? { ...entry, enabledMods: next } : entry));
       api.setInstanceCatalogue(next, instanceId).then(refreshInstances).catch((reason) => setNotice(String(reason)));
     }
+  };
+
+  const toggleMod = (instanceId: string, id: string, enabled: boolean) => {
+    const ids = catalogueChoice(instanceId) ?? defaultMods;
+    setCatalogueChoice(instanceId, enabled ? [...new Set([...ids, id])] : ids.filter((other) => other !== id));
   };
 
   // ── Import depuis les autres launchers : nouvelle recherche à chaque ouverture ──
@@ -1050,7 +1047,44 @@ export default function App() {
   // ── Mods du joueur ──
   const togglePersonalMod = (instance: string, id: string, enabled: boolean) => {
     setPersonal((all) => all && all.instance === instance ? { instance, mods: all.mods.map((mod) => (mod.id === id ? { ...mod, enabled } : mod)) } : all);
-    api.setPersonalModEnabled(id, enabled, instance).catch((reason) => setNotice(String(reason)));
+    void api.setPersonalModEnabled(id, enabled, instance)
+      .catch((reason) => setNotice(String(reason)))
+      .then(() => refreshPersonalMods(instance));
+  };
+
+  const repairDependency = async (instance: string, issue: ModDependencyIssue) => {
+    const action = issue.action;
+    if (!action) return;
+    if (action.kind === "enableCatalogue") {
+      toggleMod(instance, action.id, true);
+      return;
+    }
+    try {
+      if (action.kind === "enablePersonal") await api.setPersonalModEnabled(action.id, true, instance);
+      else await api.installModDependency(issue.projectId, issue.versionId, instance);
+    } catch (reason) {
+      setNotice(String(reason));
+    } finally {
+      if (routeRef.current.tab === "instances" && routeRef.current.instance === instance) {
+        await refreshPersonalMods(instance);
+      }
+    }
+  };
+
+  const rollbackPersonalMod = async (instance: string, id: string) => {
+    try {
+      const restored = await api.rollbackPersonalMod(id, instance);
+      const page = routeRef.current;
+      if (page.tab === "instances" && page.instance === instance && page.mod?.list === "personal" && page.mod.id === id) {
+        replace({ ...page, mod: { list: "personal", id: restored } });
+      }
+      setNotice("Version précédente du mod rétablie.");
+    } catch (reason) {
+      setNotice(String(reason));
+    } finally {
+      const page = routeRef.current;
+      if (page.tab === "instances" && page.instance === instance) await refreshPersonalMods(instance);
+    }
   };
 
   /** Ajoute les fichiers un par un : un .jar refusé n'empêche pas les autres d'être ajoutés. */
@@ -1074,14 +1108,19 @@ export default function App() {
   /** Onglet Mods de la page d'une instance : le catalogue Clover pour Clover Games, puis les mods du joueur. */
   const modsTab = (entry: InstanceEntry) => (
     <InstanceMods
-      catalogue={entry.kind === "clover" ? modInfosOf(entry.id) : undefined}
+      catalogue={entry.kind === "clover" ? catalogue && modInfosOf(entry.id) : undefined}
+      loader={loaderSummary(entry)}
+      onNotice={setNotice}
+      onRestoreRecommended={catalogueChoice(entry.id) != null ? () => setCatalogueChoice(entry.id, null) : undefined}
       personal={modsOf(entry.id)}
       error={personalError?.instance === entry.id ? personalError.message : null}
       onRetry={() => void refreshPersonalMods(entry.id)}
+      onRepairDependency={(issue) => repairDependency(entry.id, issue)}
       minecraftVersion={entry.minecraft ?? catalogue?.minecraft.version ?? ""}
       onToggle={(id, enabled) => toggleMod(entry.id, id, enabled)}
       onTogglePersonal={(id, enabled) => togglePersonalMod(entry.id, id, enabled)}
       onUpdatePersonal={(id) => changePersonalMod(entry.id, api.updatePersonalMods(id, entry.id))}
+      onRollbackPersonal={(id) => rollbackPersonalMod(entry.id, id)}
       onRemovePersonal={(id) => changePersonalMod(entry.id, api.removePersonalMod(id, entry.id))}
       onAddFiles={(files) => void addPersonalMods(entry.id, files)}
       onUpdateAll={() => changePersonalMod(entry.id, api.updatePersonalMods(null, entry.id))}
@@ -1121,16 +1160,24 @@ export default function App() {
     };
   }, []);
   const worlds = useCallback((instance: string) => api.instanceContent(instance, "saves"), []);
-  /** Mondes sur CurseForge, tout le reste sur Modrinth. */
+  /** Chaque source garde sa recherche et le ciblage de l'instance. */
   const searchContent = useCallback(
-    (kind: ContentKind, query: string, filters: SearchFilters, offset: number, instance: string) =>
-      kind === "world" ? api.searchWorlds(query, filters, offset, instance) : api.searchModrinth(kind, query, filters, offset, instance),
+    (kind: ContentKind, query: string, filters: SearchFilters, offset: number, instance: string) => {
+      if (kind === "world") return api.searchWorlds(query, filters, offset, instance);
+      if (kind === "curseforge-mod") return api.searchCurseForgeMods(query, filters, offset, instance);
+      return api.searchModrinth(kind, query, filters, offset, instance);
+    },
     [],
   );
-  const contentPage = useCallback((kind: ContentKind, project: string) => (kind === "world" ? api.worldPage(project) : api.modrinthProject(project)), []);
+  const contentPage = useCallback((kind: ContentKind, project: string) => {
+    if (kind === "world") return api.worldPage(project);
+    if (kind === "curseforge-mod") return api.curseForgeModPage(project);
+    return api.modrinthProject(project);
+  }, []);
   /** Projets Modrinth déjà installés : « Mes mods », ou packs du dossier (d'un monde pour les datapacks). */
   const installedProjects = useCallback(async (kind: ContentKind, instance: string, world?: string) => {
     if (kind === "mod") return (await api.personalMods(instance)).flatMap((mod) => (mod.projectId ? [mod.projectId] : []));
+    if (kind === "curseforge-mod") return api.installedCurseForgeMods(instance);
     const folder = kind === "shader" ? "shaderpacks" : kind === "resourcepack" ? "resourcepacks" : kind === "datapack" ? "datapacks" : null;
     if (!folder) return [];
     const list = await api.instanceContent(instance, folder);
@@ -1154,19 +1201,19 @@ export default function App() {
    * Installe dans `instance`, choisie dans la recherche : pas forcément celle choisie dans le
    * launcher. Un monde renvoie le nom de son dossier, pour y jouer aussitôt.
    */
-  const installFromModrinth = async (kind: ContentKind, project: string, instance: string, world?: string, version?: string): Promise<string | void> => {
+  const installFromDiscover = async (kind: ContentKind, project: string, instance: string, world?: string, pack?: ModpackSelection): Promise<string | void> => {
     const key = installKey(kind, project, instance, world);
     if (installingRef.current.has(key)) return;
     installingRef.current.add(key);
     setInstalling(new Set(installingRef.current));
     try {
-      return await installContent(kind, project, instance, world, version);
+      return await installContent(kind, project, instance, world, pack);
     } finally {
       installingRef.current.delete(key);
       setInstalling(new Set(installingRef.current));
     }
   };
-  const installContent = async (kind: ContentKind, project: string, instance: string, world?: string, version?: string): Promise<string | void> => {
+  const installContent = async (kind: ContentKind, project: string, instance: string, world?: string, pack?: ModpackSelection): Promise<string | void> => {
     const target = instances.find((entry) => entry.id === instance);
     if (kind === "world") {
       setWorldProgress(null);
@@ -1178,13 +1225,14 @@ export default function App() {
         setWorldProgress(null);
       }
     }
-    if (kind === "mod") {
-      await api.installModrinthMod(project, instance);
+    if (kind === "mod" || kind === "curseforge-mod") {
+      if (kind === "mod") await api.installModrinthMod(project, instance);
+      else await api.installCurseForgeMod(project, instance);
       if (instance === modsInstance) await refreshPersonalMods(instance);
     } else if (kind === "modpack") {
       setModpackProgress(null);
       try {
-        await api.installModpack(project, version);
+        await api.installModpack(project, pack);
       } finally {
         setModpackProgress(null);
       }
@@ -1213,7 +1261,7 @@ export default function App() {
   };
 
   const changePersonalMod = (instance: string, action: Promise<unknown>) =>
-    action.then(() => refreshPersonalMods(instance)).catch((reason) => setNotice(String(reason)));
+    action.catch((reason) => setNotice(String(reason))).then(() => refreshPersonalMods(instance));
 
   // Serveurs Clover Games exclus : l'adresse du serveur, celles des modes et leurs sous-domaines.
   const cloverHosts = catalogue ? [catalogue.server.host, ...catalogue.modes.flatMap((mode) => mode.host ?? [])] : [];
@@ -1402,6 +1450,7 @@ export default function App() {
   // ── Rendu ──
   const appWindow = getCurrentWindow();
   const chrome = {
+    nativeWindowControls,
     maximized,
     onMinimize: () => void appWindow.minimize(),
     onToggleMaximize: () => void appWindow.toggleMaximize(),
@@ -1518,7 +1567,7 @@ export default function App() {
     <div className="flex h-full flex-col overflow-hidden bg-canvas">
       <TitleBar
         {...chrome}
-        session={profile ? { tab, onTab: navigate } : undefined}
+        session={profile ? { tab, onToggleConsole: () => setStack(toggleConsole), onSettings: () => navigate("settings") } : undefined}
         playing={running.length > 0}
         account={
           profile && (
@@ -1548,9 +1597,9 @@ export default function App() {
           unread={unreadCount(inbox?.conversations ?? [])}
           requests={inbox?.requests.incoming.length ?? 0}
         />
-        <div className={tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
-          {tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
-          {tab === "home" && (
+        <div hidden={consoleOpen} className={current.tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
+          {!consoleOpen && current.tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
+          {current.tab === "home" && (
             <HomeScreen
               playerName={profile?.name ?? activeAccount?.name ?? ""}
               look={look}
@@ -1577,7 +1626,6 @@ export default function App() {
               onOpenInstance={(id) => push({ tab: "instances", instance: id })}
               onCreateInstance={() => { setInstanceDraft(newInstance()); push(route("instances")); }}
               onManageInstances={() => push(route("instances"))}
-              server={server && { online: server.online, players: networkPlayers(feed, catalogue?.modes ?? []) }}
               modes={(catalogue?.modes ?? []).map((mode) => ({
                 id: mode.id,
                 name: mode.name,
@@ -1630,16 +1678,23 @@ export default function App() {
                 minecraftVersion={instances.find((entry) => entry.id === current.instance)?.minecraft ?? catalogue?.minecraft.version ?? ""}
                 onToggle={(id, enabled) => toggleMod(current.instance ?? selectedInstance, id, enabled)}
                 onTogglePersonal={(id, enabled) => togglePersonalMod(current.instance ?? selectedInstance, id, enabled)}
-                onUpdatePersonal={(id) => changePersonalMod(current.instance ?? selectedInstance, api.updatePersonalMods(id, current.instance))}
+                onUpdatePersonal={(id) => changePersonalMod(
+                  current.instance ?? selectedInstance,
+                  api.updatePersonalMods(id, current.instance).then(() => {
+                    if (routeRef.current === current) goBack();
+                  }),
+                )}
+                onRollbackPersonal={(id) => rollbackPersonalMod(current.instance ?? selectedInstance, id)}
                 onRemovePersonal={(id) => changePersonalMod(current.instance ?? selectedInstance, api.removePersonalMod(id, current.instance))}
                 onRemoved={goBack}
                 load={api.modrinthProject}
                 onOpenLink={open}
+                onOpenCreator={(creator) => push({ tab: "discover", kind: "mod", target: current.instance, creator })}
               />
             </Page>
           )}
-          {current.tab === "instances" && !current.mod && (
-            <div className="flex min-h-0 flex-1">
+          {current.tab === "instances" && (
+            <div className={current.mod ? "hidden" : "flex min-h-0 flex-1"}>
             <InstancesScreen
               opened={current.instance ? { id: current.instance, section: current.section } : null}
               onOpen={(id, section) => (current.instance === id ? replace({ tab: "instances", instance: id, section }) : push({ tab: "instances", instance: id, section }))}
@@ -1685,7 +1740,7 @@ export default function App() {
               renderSettings={(entry) => (
                 <InstanceSettings
                   entry={entry}
-                  locked={playFor(entry.id).kind !== "ready"}
+                  locked={gameActive(playFor(entry.id))}
                   launcherMemoryGb={settings.memoryAuto ? (system?.autoMemoryGb ?? 4) : settings.memoryGb}
                   launcherOptimizedJava={settings.optimizedJava}
                   onSaved={() => void refreshInstances()}
@@ -1732,11 +1787,19 @@ export default function App() {
               route={current}
               onRoute={replace}
               onOpenProject={(project) => push({ ...current, project })}
+              onOpenCreator={(creator) => {
+                if (current.project && current.creator?.source === creator.source && current.creator.id === creator.id && current.creator.organization === creator.organization) {
+                  goBack();
+                } else {
+                  push({ ...current, creator, creatorTab: undefined, project: undefined });
+                }
+              }}
+              loadCreator={api.creatorProjects}
               instances={instances}
               defaultTarget={selectedInstance}
               installed={installedProjects}
               search={searchContent}
-              onInstall={installFromModrinth}
+              onInstall={installFromDiscover}
               installing={installing}
               contentRevision={contentRevision}
               modpackVersions={api.modpackVersions}
@@ -1749,7 +1812,7 @@ export default function App() {
             />
           )}
 
-          {tab === "skins" && profile && (
+          {current.tab === "skins" && profile && (
             <SkinsScreen
               playerName={profile.name}
               look={look}
@@ -1771,7 +1834,7 @@ export default function App() {
             />
           )}
 
-          {tab === "profile" && profile && (
+          {current.tab === "profile" && profile && (
             <ProfileScreen
               profile={profile}
               look={look}
@@ -1805,7 +1868,22 @@ export default function App() {
             />
           )}
 
-          {tab === "leaderboard" && profile && <LeaderboardScreen me={{ uuid: profile.uuid, name: profile.name }} onOpenPlayer={openPlayer} onOpenLink={open} />}
+          {current.tab === "servers" && (
+            <ServersScreen
+              onOpenLink={open}
+              onNotice={setNotice}
+              onJoin={(id) =>
+                api
+                  .prepareJoin(id)
+                  .then(async ({ instance, address }) => {
+                    await refreshInstances();
+                    await startGame(instance, () => selectInstance(instance).then(() => api.playOnServer(instance, address)));
+                  })
+                  .catch((reason) => setNotice(String(reason)))
+              }
+            />
+          )}
+          {current.tab === "leaderboard" && profile && <LeaderboardScreen me={{ uuid: profile.uuid, name: profile.name }} onOpenPlayer={openPlayer} onOpenLink={open} />}
 
           {current.tab === "player" && profile && (
             <PlayerScreen
@@ -1844,19 +1922,7 @@ export default function App() {
             />
           )}
 
-          {tab === "console" && (
-            <ConsoleScreen
-              entries={gameLog.entries}
-              running={gameLog.running}
-              onClear={() => void clearConsole()}
-              onOpenLogs={() => api.openInstanceFolder(consoleInstance, "logs").catch((reason) => setNotice(String(reason)))}
-              instances={instances.map((entry) => ({ id: entry.id, name: entry.name, running: running.includes(entry.id) }))}
-              instance={consoleInstance}
-              onInstance={setConsoleInstance}
-            />
-          )}
-
-          {tab === "settings" && (
+          {current.tab === "settings" && (
             <SettingsScreen
               hidden={system?.store ? STORE_HIDDEN : []}
               tab={settingsTab}
@@ -1899,6 +1965,20 @@ export default function App() {
             />
           )}
         </div>
+        {consoleOpen && (
+          <div className="tile flex min-w-0 flex-1 flex-col overflow-hidden">
+            {canGoBack(stack) && <Breadcrumb crumbs={trail(activeRoute, names)} onBack={goBack} onOpen={openCrumb} />}
+            <ConsoleScreen
+              entries={gameLog.entries}
+              running={gameLog.running}
+              onClear={() => void clearConsole()}
+              onOpenLogs={() => api.openInstanceFolder(consoleInstance, "logs").catch((reason) => setNotice(String(reason)))}
+              instances={instances.map((entry) => ({ id: entry.id, name: entry.name, running: running.includes(entry.id) }))}
+              instance={consoleInstance}
+              onInstance={setConsoleInstance}
+            />
+          </div>
+        )}
       </div>
 
       {profile && (
@@ -1921,11 +2001,10 @@ export default function App() {
         log={crash?.full ?? ""}
         onCopyLog={() => void navigator.clipboard.writeText(crash?.log ?? "")}
         onOpenLogs={() => crash && api.openInstanceFolder(crash.instance, "logs").catch((reason) => setNotice(String(reason)))}
-        onRelaunch={() => {
-          if (!crash) return;
+        onRelaunch={crash && !launchBlock(crash.instance) ? () => {
           setCrash(null);
           startGame(crash.instance, () => api.playInstance(crash.instance));
-        }}
+        } : undefined}
         onOpenChange={(openDialog) => !openDialog && setCrash(null)}
       />
 

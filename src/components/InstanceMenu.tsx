@@ -2,6 +2,7 @@ import { Copy, FolderOpen, MonitorUp, PackageOpen, Pin, PinOff, Play, Settings2,
 import type { ReactNode } from "react";
 
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { gameActive } from "@/lib/instances";
 import type { InstanceEntry, PlayState } from "@/types";
 
 export type InstanceActions = {
@@ -25,7 +26,7 @@ export type InstanceActions = {
  */
 export function InstanceMenu({ entry, play, actions, children }: { entry: InstanceEntry; play: PlayState; actions: InstanceActions; children: ReactNode }) {
   const personal = entry.kind !== "clover";
-  const busy = play.kind !== "ready";
+  const busy = gameActive(play);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
@@ -40,9 +41,9 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
             {play.closing === "slow" ? "Forcer la fermeture" : play.closing ? "Fermeture…" : "Fermer le jeu"}
           </ContextMenuItem>
         ) : (
-          <ContextMenuItem disabled={busy || play.busy || !entry.minecraft} onSelect={() => actions.onPlay(entry.id)}>
+          <ContextMenuItem disabled={play.kind !== "ready" || play.busy || !entry.minecraft} onSelect={() => actions.onPlay(entry.id)}>
             <Play className="fill-current" aria-hidden />
-            {play.kind === "installing" ? "Préparation…" : "Jouer"}
+            {play.kind === "blocked" ? "Quilt retiré" : play.kind === "installing" ? "Préparation…" : "Jouer"}
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -59,7 +60,7 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
           {entry.pinned ? "Ne plus épingler" : "Épingler en haut"}
         </ContextMenuItem>
         {personal && (
-          <ContextMenuItem disabled={busy} onSelect={() => actions.onDuplicate(entry.id)}>
+          <ContextMenuItem disabled={busy || entry.kind === "quilt"} onSelect={() => actions.onDuplicate(entry.id)}>
             <Copy aria-hidden />
             Dupliquer
           </ContextMenuItem>
@@ -70,7 +71,7 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
             Exporter en modpack
           </ContextMenuItem>
         )}
-        {actions.onShortcut && (
+        {actions.onShortcut && entry.kind !== "quilt" && (
           <ContextMenuItem onSelect={() => actions.onShortcut?.(entry.id)}>
             <MonitorUp aria-hidden />
             Créer un raccourci sur le bureau

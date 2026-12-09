@@ -5,10 +5,9 @@ import coinsIcon from "@/assets/icons/coins.png";
 import creditsIcon from "@/assets/icons/credits.png";
 import { linkTone, SITE_LINKS } from "@/components/HomeExtras";
 import { PlayerHead } from "@/components/PlayerHead";
-import { pixel } from "@/components/PlayerStats";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { secondaryButton } from "@/lib/buttons";
-import { formatCoins, formatCredits } from "@/lib/shop";
+import { formatCoins, formatCompactBalance, formatCredits } from "@/lib/shop";
 import { cn } from "@/lib/utils";
 import type { Account } from "@/screens/SettingsScreen";
 import type { Profile } from "@/types";
@@ -41,7 +40,7 @@ function Amount({ icon, amount, format, noun }: { icon: string; amount: number |
   return (
     <span className="flex items-center gap-1" title={label}>
       <img src={icon} alt="" width={16} height={16} className="pixelated shrink-0" />
-      <span className="mc-text-shadow font-pixel text-[11px] leading-none text-accent" aria-hidden>{amount === null ? "—" : pixel(amount)}</span>
+      <span className="mc-text-shadow font-pixel text-[11px] leading-none text-accent" aria-hidden>{amount === null ? "—" : formatCompactBalance(amount)}</span>
       <span className="sr-only">{label}</span>
     </span>
   );

@@ -2,16 +2,26 @@
 //!
 //! L'identifiant d'application est public (il figure dans tout statut Discord) ; aucun secret.
 //! Discord fermé ou absent n'est jamais une erreur : on réessaie discrètement au changement
-//! d'état suivant et toutes les 30 s (`keep_alive`). Le nom affiché après « Joue à » est celui de
+//! d'état suivant et toutes les 30 s. Le nom affiché après « Joue à » est celui de
 //! l'application Discord.
 
+use std::sync::{
+    mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    Arc, Mutex,
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::{
     activity::{Activity, Assets, Button, Timestamps},
-    DiscordIpc, DiscordIpcClient,
+    DiscordIpc,
 };
-use tokio::sync::Mutex;
+
+#[cfg(windows)]
+use discord_rich_presence::DiscordIpcClient;
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::DiscordIpcClient;
 
 use crate::game::quick_play::Joined;
 
@@ -70,100 +80,104 @@ impl State {
     }
 }
 
-#[derive(Default)]
 pub struct Presence {
-    inner: Mutex<Inner>,
+    desired: Arc<Mutex<Desired>>,
+    changed: SyncSender<()>,
 }
 
-#[derive(Default)]
-struct Inner {
-    client: Option<DiscordIpcClient>,
+#[derive(Clone, Default, PartialEq)]
+struct Desired {
     enabled: bool,
     state: Option<State>,
     player: Option<Player>,
 }
 
 impl Presence {
-    /// Active ou désactive le statut (réglage « Afficher mon activité sur Discord »).
-    pub async fn set_enabled(&self, enabled: bool) {
-        let mut inner = self.inner.lock().await;
-        inner.enabled = enabled;
-        if enabled {
-            inner.publish();
-        } else if let Some(mut client) = inner.client.take() {
-            let _ = client.clear_activity();
-            let _ = client.close();
+    pub fn start() -> Self {
+        let desired = Arc::new(Mutex::new(Desired::default()));
+        // Une notification en attente suffit : le thread publie l'état le plus récent.
+        let (changed, changes) = mpsc::sync_channel(1);
+        let state = Arc::clone(&desired);
+        if let Err(error) = std::thread::Builder::new().name("discord-presence".into()).spawn(move || publish_changes(&state, changes)) {
+            eprintln!("[discord] {error}");
+        }
+        Self { desired, changed }
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Desired)) {
+        let mut desired = self.desired.lock().expect("état Discord");
+        let previous = desired.clone();
+        change(&mut desired);
+        if *desired != previous {
+            let _ = self.changed.try_send(());
         }
     }
 
-    pub async fn set_state(&self, state: State) {
-        let mut inner = self.inner.lock().await;
-        inner.state = Some(state);
-        if inner.enabled {
-            inner.publish();
-        }
+    /// Active ou désactive le statut (réglage « Afficher mon activité sur Discord »).
+    pub fn set_enabled(&self, enabled: bool) {
+        self.update(|desired| desired.enabled = enabled);
+    }
+
+    pub fn set_state(&self, state: State) {
+        self.update(|desired| desired.state = Some(state));
     }
 
     /// Suit la partie en cours (`Place::follow`). Relu toutes les 2 s : ne republie que si le lieu
     /// change, et garde l'heure de début.
-    pub async fn follow(&self, in_world: Option<bool>, joined: Option<&Joined>) {
-        let mut inner = self.inner.lock().await;
-        let Some(State::Playing { since, place: current }) = &inner.state else { return };
-        let place = current.follow(in_world, joined);
-        if *current == place {
-            return;
-        }
-        inner.state = Some(State::Playing { since: *since, place });
-        if inner.enabled {
-            inner.publish();
-        }
-    }
-
-    /// Reconnecte le statut si Discord est ouvert après le launcher ou redémarré, toutes les 30 s,
-    /// pour toujours : à lancer une fois au démarrage.
-    pub async fn keep_alive(&self) {
-        let mut ticks = tokio::time::interval(RETRY);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            ticks.tick().await;
-            let mut inner = self.inner.lock().await;
-            if inner.enabled && inner.client.is_none() {
-                inner.publish();
+    pub fn follow(&self, in_world: Option<bool>, joined: Option<&Joined>) {
+        self.update(|desired| {
+            if let Some(State::Playing { place, .. }) = &mut desired.state {
+                *place = place.follow(in_world, joined);
             }
-        }
+        });
     }
 
     /// Changement de compte actif (`None` : plus aucun compte connecté).
-    pub async fn set_player(&self, player: Option<Player>) {
-        let mut inner = self.inner.lock().await;
-        if inner.player == player {
-            return;
+    pub fn set_player(&self, player: Option<Player>) {
+        self.update(|desired| desired.player = player);
+    }
+}
+
+fn publish_changes(desired: &Mutex<Desired>, changes: Receiver<()>) {
+    let mut client: Option<DiscordIpcClient> = None;
+    loop {
+        match changes.recv_timeout(RETRY) {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) if client.is_none() => {}
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
         }
-        inner.player = player;
-        if inner.enabled {
-            inner.publish();
+
+        let snapshot = desired.lock().expect("état Discord").clone();
+        if !snapshot.enabled {
+            if let Some(mut client) = client.take() {
+                let _ = client.clear_activity();
+                let _ = client.close();
+            }
+        } else if snapshot.state.is_some() {
+            publish(desired, &mut client);
         }
     }
 }
 
-impl Inner {
-    fn publish(&mut self) {
-        let Some(state) = self.state.clone() else { return };
-        // Une connexion coupée (Discord redémarré) échoue à l'envoi : on repart de zéro une fois.
-        for _ in 0..2 {
-            if self.client.is_none() {
-                let mut client = DiscordIpcClient::new(APPLICATION_ID);
-                if client.connect().is_err() {
-                    return;
-                }
-                self.client = Some(client);
-            }
-            let client = self.client.as_mut().expect("client connecté");
-            if client.set_activity(activity(state.clone(), self.player.as_ref())).is_ok() {
+fn publish(desired: &Mutex<Desired>, connection: &mut Option<DiscordIpcClient>) {
+    // Une connexion coupée (Discord redémarré) échoue à l'envoi : on repart de zéro une fois.
+    for _ in 0..2 {
+        if connection.is_none() {
+            let mut client = DiscordIpcClient::new(APPLICATION_ID);
+            if client.connect().is_err() {
                 return;
             }
-            self.client = None;
+            *connection = Some(client);
         }
+        // Le réglage ou le compte actif peut avoir changé pendant la connexion.
+        let snapshot = desired.lock().expect("état Discord").clone();
+        let Some(state) = snapshot.state.filter(|_| snapshot.enabled) else { return };
+        let client = connection.as_mut().expect("client connecté");
+        if client.set_activity(activity(state, snapshot.player.as_ref())).is_ok() {
+            return;
+        }
+        *connection = None;
     }
 }
 
@@ -297,20 +311,26 @@ mod tests {
         assert_eq!(Place::Unknown.follow(None, None), Place::Unknown);
     }
 
-    #[tokio::test]
-    async fn joined_server_updates_the_game_state_only() {
-        let presence = Presence::default();
-        presence.follow(Some(false), None).await;
-        assert_eq!(presence.inner.lock().await.state, None);
-        presence.set_state(State::Playing { since: 1_790_000_000, place: Place::Clover }).await;
-        presence.follow(Some(false), None).await;
-        assert_eq!(presence.inner.lock().await.state, Some(State::Playing { since: 1_790_000_000, place: Place::Menu }));
+    #[test]
+    fn joined_server_updates_the_game_state_only() {
+        let presence = Presence::start();
+        presence.follow(Some(false), None);
+        assert_eq!(presence.desired.lock().unwrap().state, None);
+        presence.set_state(State::Playing { since: 1_790_000_000, place: Place::Clover });
+        presence.follow(Some(false), None);
+        assert_eq!(presence.desired.lock().unwrap().state, Some(State::Playing { since: 1_790_000_000, place: Place::Menu }));
     }
 
-    #[tokio::test]
-    async fn disabled_presence_never_connects() {
-        let presence = Presence::default();
-        presence.set_state(State::Launcher).await;
-        assert!(presence.inner.lock().await.client.is_none());
+    #[test]
+    fn pending_changes_coalesce_to_the_latest_activity() {
+        let (changed, changes) = mpsc::sync_channel(1);
+        let presence = Presence { desired: Arc::default(), changed };
+        presence.set_state(State::Launcher);
+        presence.set_state(State::playing_now(Place::Clover));
+        presence.set_enabled(true);
+        assert_eq!(changes.try_iter().count(), 1);
+        let desired = presence.desired.lock().unwrap();
+        assert!(desired.enabled);
+        assert!(matches!(desired.state, Some(State::Playing { place: Place::Clover, .. })));
     }
 }

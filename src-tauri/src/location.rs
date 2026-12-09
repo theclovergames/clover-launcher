@@ -42,7 +42,7 @@ impl Location {
     }
 }
 
-fn file(app: &AppHandle) -> Option<PathBuf> {
+fn file<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|dir| dir.join(FILE))
 }
 
@@ -52,7 +52,7 @@ fn write_location(path: &Path, location: &Location) -> std::io::Result<()> {
 }
 
 /// Dossier choisi par le joueur, s'il existe encore ; sinon l'emplacement par défaut.
-pub fn custom_root(app: &AppHandle) -> Option<PathBuf> {
+pub fn custom_root<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
         let location: Location = serde_json::from_slice(&std::fs::read(file(app)?).ok()?).ok()?;

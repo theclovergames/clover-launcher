@@ -16,7 +16,7 @@ export const loaderLabel = (id: string) => LOADERS[id]?.label ?? id;
 export function LoaderBadges({ loaders, className }: { loaders: string[] | undefined; className?: string }) {
   if (!loaders?.length) return null;
   return (
-    <span className={cn("flex flex-wrap items-center gap-1", className)} aria-label={`Chargeurs : ${loaders.map(loaderLabel).join(", ")}`}>
+    <span className={cn("flex flex-wrap items-center gap-1", className)} role="group" aria-label={`Chargeurs : ${loaders.map(loaderLabel).join(", ")}`}>
       {loaders.map((id) => (
         <span key={id} aria-hidden className="flex items-center gap-1 rounded border border-border bg-sunken px-1.5 py-0.5 text-[10px] leading-none font-semibold text-foreground/85">
           <span className={cn("size-1.5 rounded-full", LOADERS[id]?.dot ?? "bg-muted-foreground")} />

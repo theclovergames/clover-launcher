@@ -49,6 +49,9 @@ pub struct Settings {
     /// Journaux et rapports de plantage de toutes les instances supprimés au démarrage passé ce
     /// nombre de jours ; 0 : gardés pour toujours (voir `storage`).
     pub log_retention_days: u32,
+    /// Fichiers téléchargés en même temps (jeu, mods, modpacks, serveurs) : moins sur une connexion
+    /// lente ou partagée, plus sur la fibre. Borné par `game::download::set_parallel`.
+    pub parallel_downloads: u32,
     /// Mods du catalogue choisis ; `None` = mods activés par défaut dans le manifeste.
     pub enabled_mods: Option<Vec<String>>,
 }
@@ -82,6 +85,7 @@ impl Default for Settings {
             // Consentement RGPD : désactivé tant que le joueur ne l'a pas donné.
             crash_reports: false,
             log_retention_days: 14,
+            parallel_downloads: 16,
             enabled_mods: None,
         }
     }

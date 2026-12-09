@@ -10,9 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { NameAvailability, NameChange } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { ownedCapeText } from "@/lib/capes";
-import { preferredModpackVersion } from "@/lib/game-versions";
+import { modpackOptions } from "@/lib/game-versions";
 import { cn } from "@/lib/utils";
-import type { Cape, ModpackVersion, SkinModel } from "@/types";
+import type { Cape, ModpackLoader, ModpackSelection, ModpackVersion, SkinModel } from "@/types";
 
 const content = "mc-frame gap-5 border-[var(--mc-outline)] bg-card p-6 ring-0 sm:max-w-[560px]";
 const footer = "-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4";
@@ -25,7 +25,7 @@ export function CrashDialog(props: {
   log: string;
   onCopyLog: () => void;
   onOpenLogs: () => void;
-  onRelaunch: () => void;
+  onRelaunch?: () => void;
   onOpenChange: (open: boolean) => void;
 }) {
   return (
@@ -51,10 +51,12 @@ export function CrashDialog(props: {
             <FolderOpen className="size-4" aria-hidden />
             Ouvrir les journaux
           </button>
-          <button type="button" onClick={props.onRelaunch} className={primaryButton}>
-            <RotateCcw className="size-4" aria-hidden />
-            Relancer
-          </button>
+          {props.onRelaunch && (
+            <button type="button" onClick={props.onRelaunch} className={primaryButton}>
+              <RotateCcw className="size-4" aria-hidden />
+              Relancer
+            </button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -325,7 +327,8 @@ export function NameDialog(props: {
  * `install` : rien n'est supprimé, le bouton est celui d'une installation.
  */
 /** `install` ou `pay` : action voulue (installer, payer en crédits ou en pièces), bouton de la couleur principale. */
-export type Confirmation = { title: string; description: string; detail?: string; confirm: string; onConfirm: () => void; install?: boolean; pay?: boolean };
+const confirmationIcons = { remove: Trash2, install: Download, pay: Coins, restore: RotateCcw };
+export type Confirmation = { title: string; description: string; detail?: string; confirm: string; onConfirm: () => void; action?: keyof typeof confirmationIcons };
 
 /**
  * Confirmation d'une action qui ne se défait pas d'un clic (supprimer, retirer, installer un
@@ -335,6 +338,8 @@ export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onCl
   const last = useRef(ask);
   if (ask) last.current = ask;
   const shown = last.current;
+  const action = shown?.action ?? "remove";
+  const Icon = confirmationIcons[action];
   return (
     <Dialog open={ask !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className={content}>
@@ -353,9 +358,9 @@ export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onCl
               shown?.onConfirm();
               onClose();
             }}
-            className={cn(primaryButton, !shown?.install && !shown?.pay && "bg-destructive text-white")}
+            className={cn(primaryButton, action === "remove" && "bg-destructive text-white")}
           >
-            {shown?.pay ? <Coins className="size-4" aria-hidden /> : shown?.install ? <Download className="size-4" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
+            <Icon className="size-4" aria-hidden />
             {shown?.confirm}
           </button>
         </DialogFooter>
@@ -368,7 +373,7 @@ export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onCl
  * Modpack à installer depuis la liste de Découvrir : `minecraft`, version de la nouvelle instance
  * voulue ; `existing`, instance déjà créée depuis ce pack.
  */
-export type ModpackRequest = { project: string; title: string; minecraft?: string; existing?: string; onInstall: (version: string) => void };
+export type ModpackRequest = { project: string; title: string; minecraft?: string; loader?: ModpackLoader; existing?: string; onInstall: (selection: ModpackSelection) => void };
 
 /**
  * Choix de la version d'un modpack avant d'en créer l'instance, la dernière stable pour la version
@@ -380,11 +385,11 @@ export function ModpackDialog({ request, versions: load, onClose }: { request: M
   const shown = last.current;
   const project = request?.project;
   const [list, setList] = useState<{ project: string; versions: ModpackVersion[]; error?: string } | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Partial<ModpackSelection>>();
   useEffect(() => {
     if (!project) return;
     let alive = true;
-    setChosen(null);
+    setChosen(undefined);
     load(project)
       .then((versions) => alive && setList({ project, versions }))
       .catch((reason) => alive && setList({ project, versions: [], error: String(reason) }));
@@ -395,8 +400,9 @@ export function ModpackDialog({ request, versions: load, onClose }: { request: M
   const loaded = list && list.project === shown?.project ? list : null;
   const versions = loaded?.versions ?? null;
   const minecraft = shown?.minecraft;
-  const fits = !minecraft || !versions?.length || versions.some((version) => version.gameVersions.includes(minecraft));
-  const value = chosen ?? (versions ? preferredModpackVersion(versions, minecraft)?.id : undefined);
+  const options = modpackOptions(versions, minecraft, chosen ?? { loader: shown?.loader });
+  const { selection } = options;
+  const fits = !minecraft || !options.versions?.length || options.versions.some((version) => version.gameVersions.includes(minecraft));
   return (
     <Dialog open={request !== null} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className={content}>
@@ -404,11 +410,11 @@ export function ModpackDialog({ request, versions: load, onClose }: { request: M
           <DialogTitle className="font-display text-2xl font-normal">{shown?.title}</DialogTitle>
           <DialogDescription className="text-[13px] leading-relaxed">Choisis la version du modpack : elle devient une nouvelle instance, dans son propre dossier.</DialogDescription>
         </DialogHeader>
-        <ModpackVersionSelect versions={versions} value={value} onChange={setChosen} className="h-10 w-full" />
+        <ModpackVersionSelect options={options} onChange={setChosen} className="h-10 w-full" />
         {loaded?.error ? (
           <p className="text-[13px] text-error">{loaded.error}</p>
         ) : (
-          versions?.length === 0 && <p className="text-[13px] text-muted-foreground">Aucune version pour Fabric, Quilt, Forge ou NeoForge : ce modpack ne s'installe pas dans le launcher.</p>
+          options.versions?.length === 0 && <p className="text-[13px] text-muted-foreground">Aucune version pour Fabric, Forge ou NeoForge.</p>
         )}
         {!fits && <p className="text-[13px] text-muted-foreground">Aucune version pour Minecraft {minecraft} : la plus récente est proposée.</p>}
         {shown?.existing && (
@@ -422,9 +428,9 @@ export function ModpackDialog({ request, versions: load, onClose }: { request: M
           </button>
           <button
             type="button"
-            disabled={!value}
+            disabled={!selection}
             onClick={() => {
-              if (value) shown?.onInstall(value);
+              if (selection) shown?.onInstall(selection);
               onClose();
             }}
             className={primaryButton}

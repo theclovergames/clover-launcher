@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { activity, activityLevel, formatDuration, playStats, recentActivity, topServers } from "../src/lib/play-history.ts";
+import { activity, activityLevel, formatDuration, playStats, recentActivity, recentActivityChart, topServers } from "../src/lib/play-history.ts";
 
 const session = (started: Date, minutes: number, servers: string[] = []) => ({ instance: "clover", started: started.getTime() / 1000, seconds: minutes * 60, code: 0, servers });
 
@@ -78,4 +78,29 @@ test("la série des derniers jours dépasse la période et tient jusqu'à la fin
   assert.equal(recentActivity(days, now, 7).streak, 9);
   assert.equal(recentActivity([session(new Date(2026, 9, 5, 20), 30)], now, 7).streak, 0);
   assert.deepEqual(recentActivity([], now, 7).days.map((day) => day.seconds), [0, 0, 0, 0, 0, 0, 0]);
+});
+
+test("les barres de Jouer regroupent les mêmes sessions par jour ou par semaine civile", () => {
+  const now = new Date(2026, 9, 7, 15);
+  const sessions = [
+    session(new Date(2026, 9, 4), 20),
+    session(new Date(2026, 9, 5), 10),
+    session(new Date(2026, 9, 7), 30),
+    session(new Date(2026, 9, 8), 60),
+  ];
+  const week = recentActivityChart(sessions, now, "week");
+  assert.equal(week.bars.length, 7);
+  assert.deepEqual(week.bars.map((bar) => bar.seconds / 60), [0, 0, 0, 20, 10, 0, 30]);
+
+  const quarter = recentActivityChart(sessions, now, "quarter");
+  assert.equal(quarter.bars.length, 13);
+  assert.equal(quarter.bars[0].start.getDay(), 1);
+  assert.equal(quarter.bars[11].seconds, 20 * 60);
+  assert.deepEqual(quarter.bars[12], {
+    start: new Date(2026, 9, 5),
+    end: new Date(2026, 9, 7),
+    seconds: 40 * 60,
+    sessions: 2,
+  });
+  assert.equal(quarter.bars.reduce((sum, bar) => sum + bar.seconds, 0), quarter.total);
 });

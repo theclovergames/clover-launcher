@@ -3,6 +3,7 @@
 pub mod client_mod;
 pub mod console;
 pub mod content;
+pub mod creators;
 pub mod curseforge;
 pub(crate) mod forge;
 pub mod games;
@@ -10,12 +11,14 @@ pub mod logs;
 pub(crate) mod download;
 pub mod export;
 pub(crate) mod install;
-mod java;
+pub(crate) mod java;
 pub(crate) mod launch;
 pub mod manifest;
 pub mod modrinth;
 pub(crate) mod mods;
 pub mod personal;
+pub(crate) mod mod_dependencies;
+pub(crate) mod mod_rollback;
 pub mod presets;
 pub mod servers_dat;
 pub mod share;
@@ -117,7 +120,7 @@ pub struct Paths {
 
 impl Paths {
     /// Dossier choisi dans les paramètres (`location.rs`), sinon `~/.cloverlauncher`.
-    pub fn new(app: &AppHandle) -> Result<Self> {
+    pub fn new<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<Self> {
         if let Some(root) = crate::location::custom_root(app) {
             return Ok(Self::from_root(root));
         }

@@ -16,6 +16,9 @@ export const formatCoins = (coins: number) => `${whole.format(coins)} pièce${co
 /** « 1 250 crédits » */
 export const formatCredits = (credits: number) => `${whole.format(credits)} crédit${credits > 1 ? "s" : ""}`;
 
+/** Solde compact du bouton de compte, tronqué au millier pour « 75k ». */
+export const formatCompactBalance = (amount: number) => amount < 1_000 ? whole.format(amount) : `${Math.floor(amount / 1_000)}k`;
+
 /** Prix payables depuis le launcher dans chaque monnaie du jeu ; `null` si le site la ferme ou si le produit ne s'y paie pas. */
 export function gamePrices(product: Pick<ShopProduct, "credits" | "pieces">, catalog: Pick<ShopCatalog, "credits" | "pieces">): { credits: number | null; pieces: number | null } {
   return { credits: catalog.credits?.enabled ? product.credits : null, pieces: catalog.pieces?.enabled ? product.pieces : null };

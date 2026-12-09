@@ -227,6 +227,21 @@ pub fn prepare(path: &std::path::Path, server: &str, modes: &[&str]) -> std::io:
     Ok(count)
 }
 
+/// Ajoute `address` en bas du menu Multijoueur, sous le nom `name`, s'il n'y est pas déjà (adresses
+/// comparées sans casse). Un fichier illisible n'est pas touché. Renvoie `true` si l'entrée est ajoutée.
+pub fn add(path: &std::path::Path, name: &str, host: &str) -> std::io::Result<bool> {
+    let existing = std::fs::read(path).unwrap_or_default();
+    let current = if existing.is_empty() { Vec::new() } else if let Some(current) = entries(&existing) { current } else { return Ok(false) };
+    let wanted = host.to_ascii_lowercase();
+    if current.iter().any(|entry| !hidden(entry) && address(entry).as_deref() == Some(wanted.as_str())) {
+        return Ok(false);
+    }
+    let entry = accepted_entry(name, host, false);
+    let merged: Vec<&[u8]> = current.into_iter().chain(std::iter::once(entry.as_slice())).collect();
+    crate::storage::write_atomically(path, &write(&merged))?;
+    Ok(true)
+}
+
 fn tag(out: &mut Vec<u8>, kind: u8, name: &str) {
     out.push(kind);
     string(out, name);
@@ -241,6 +256,19 @@ fn string(out: &mut Vec<u8>, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adds_a_server_once_at_the_bottom_of_the_list() {
+        let path = std::env::temp_dir().join(format!("clover-servers-dat-{:x}", rand::random::<u64>()));
+        assert!(add(&path, "Survie", "localhost:25566").unwrap());
+        assert!(!add(&path, "Survie", "LOCALHOST:25566").unwrap());
+        assert!(add(&path, "Créatif", "localhost:25567").unwrap());
+        let bytes = std::fs::read(&path).unwrap();
+        let list = entries(&bytes).unwrap();
+        assert_eq!(list.iter().filter_map(|entry| address(entry)).collect::<Vec<_>>(), ["localhost:25566", "localhost:25567"]);
+        assert!(!list.iter().any(|entry| hidden(entry)));
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn renames_only_the_matching_visible_server() {

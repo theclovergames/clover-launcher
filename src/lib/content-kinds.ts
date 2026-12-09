@@ -2,14 +2,21 @@
 import type { InstanceEntry, ModrinthKind, SearchSort } from "@/types";
 
 /** Type de contenu de Découvrir : Modrinth, plus les mondes (CurseForge). */
-export type ContentKind = ModrinthKind | "world";
+export type ContentKind = ModrinthKind | "world" | "curseforge-mod";
 
 /** Libellés, aide et exemples de recherche de chaque type de contenu. */
 export const CONTENT_KINDS: Record<ContentKind, { label: string; hint: (minecraft: string) => string; placeholder: string; install: string; done: string }> = {
   mod: {
-    label: "Mods",
+    label: "Mods Modrinth",
     hint: (minecraft) => `Mods pour Minecraft ${minecraft}, non vérifiés par l'équipe Clover Games. Les mods de triche sont interdits sur le serveur.`,
     placeholder: "Minimap, zoom, HUD…",
+    install: "Installer",
+    done: "Installé",
+  },
+  "curseforge-mod": {
+    label: "Mods CurseForge",
+    hint: (minecraft) => `Mods CurseForge pour Minecraft ${minecraft} et le chargeur de l’instance. Certains auteurs réservent leurs téléchargements à CurseForge.`,
+    placeholder: "Rechercher un mod CurseForge…",
     install: "Installer",
     done: "Installé",
   },
@@ -54,10 +61,10 @@ export const CONTENT_KINDS: Record<ContentKind, { label: string; hint: (minecraf
 export const installKey = (kind: ContentKind, project: string, instance: string, world?: string | null) =>
   `${instance}:${kind}:${project}${kind === "datapack" ? `:${world}` : ""}`;
 
-export const KIND_ORDER: ContentKind[] = ["mod", "shader", "resourcepack", "datapack", "world", "modpack"];
+export const KIND_ORDER: ContentKind[] = ["mod", "curseforge-mod", "shader", "resourcepack", "datapack", "world", "modpack"];
 
 /** Mods et shaders se chargent par un loader : pas sur une instance Vanilla. */
-export const needsLoader = (kind: ContentKind) => kind === "mod" || kind === "shader";
+export const needsLoader = (kind: ContentKind) => kind === "mod" || kind === "curseforge-mod" || kind === "shader";
 
 /** Le type peut s'installer dans `instance` ; un modpack crée la sienne. */
 export const kindAllowed = (kind: ContentKind, instance: InstanceEntry | undefined) => !needsLoader(kind) || (instance !== undefined && instance.kind !== "vanilla");
@@ -73,19 +80,18 @@ const SORTS: [SearchSort, string][] = [
 /** Tris proposés : CurseForge (mondes) n'a ni pertinence ni abonnés, la popularité les remplace. */
 /**
  * Chargeurs proposés à côté du tri, envoyés comme des catégories Modrinth : les modpacks, que le
- * launcher installe sur Fabric, Quilt, Forge ou NeoForge. Les mods suivent le chargeur de l'instance visée.
+ * launcher installe sur Fabric, Forge ou NeoForge. Les mods suivent le chargeur de l'instance visée.
  */
 export const LOADER_FILTERS: Partial<Record<ContentKind, [string, string][]>> = {
   modpack: [
     ["fabric", "Fabric"],
-    ["quilt", "Quilt"],
     ["forge", "Forge"],
     ["neoforge", "NeoForge"],
   ],
 };
 
 export const sortsFor = (kind: ContentKind): [SearchSort, string][] =>
-  kind === "world" ? [["relevance", "Popularité"], ...SORTS.filter(([id]) => id !== "relevance" && id !== "follows")] : SORTS;
+  kind === "world" || kind === "curseforge-mod" ? [["relevance", "Popularité"], ...SORTS.filter(([id]) => id !== "relevance" && id !== "follows")] : SORTS;
 
 /** Groupe de catégories Modrinth : nom de facette et libellé affiché. */
 export type CategoryGroup = { title: string; items: [string, string][] };
@@ -115,6 +121,7 @@ const MOD_CATEGORIES: [string, string][] = [
 /** Catégories proposées par type, dans l'ordre affiché. Les datapacks ont celles des mods. */
 export const CATEGORIES: Record<ContentKind, CategoryGroup[]> = {
   mod: [{ title: "Catégories", items: MOD_CATEGORIES }],
+  "curseforge-mod": [],
   datapack: [{ title: "Catégories", items: MOD_CATEGORIES.filter(([id]) => id !== "library" && id !== "optimization") }],
   shader: [
     {

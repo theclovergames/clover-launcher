@@ -257,7 +257,7 @@ pub async fn spawn(
         // Rien ne dira quand le jeu quitte son menu.
         None => Place::Unknown,
     };
-    app.state::<Presence>().set_state(State::playing_now(place)).await;
+    app.state::<Presence>().set_state(State::playing_now(place));
     // Lancé vers un serveur ou un monde, le jeu passe par son menu avant d'y entrer : la
     // destination tient jusqu'à la première partie.
     let mut titled = quick_play.is_none();
@@ -290,7 +290,7 @@ pub async fn spawn(
                     let in_world = pid.filter(|_| window_state).and_then(super::window_title::in_world);
                     titled |= in_world == Some(true);
                     let in_world = in_world.filter(|&now| now || titled);
-                    app.state::<Presence>().follow(in_world, joined.as_ref()).await;
+                    app.state::<Presence>().follow(in_world, joined.as_ref());
                     if let Some(quick_play::Joined::Server(server)) = joined {
                         on_join(server);
                     }
