@@ -774,13 +774,15 @@ pub struct Join {
 
 /// Rang d'une instance pour rejoindre un serveur `kind` (plus petit = meilleur), `None` si elle ne
 /// peut pas le rejoindre. Un client Fabric entre sur un serveur Vanilla ; l'inverse aussi tant que le
-/// serveur Fabric n'a que des mods côté serveur (ceux d'optimisation).
+/// serveur n'a que des mods côté serveur (ceux d'optimisation, ou un serveur Forge sans modpack) :
+/// l'instance Vanilla créée au nom du serveur est ainsi retrouvée au clic suivant. Quilt est exclu,
+/// son lancement étant refusé (`check_play`).
 fn join_rank(server: Kind, instance: instances::Kind) -> Option<u8> {
     use instances::Kind as Client;
     match (server, instance) {
-        (Kind::Fabric, Client::Fabric) | (Kind::Vanilla | Kind::Paper, Client::Vanilla) => Some(0),
-        (_, Client::Fabric | Client::Quilt) => Some(1),
-        (Kind::Fabric, Client::Vanilla) => Some(2),
+        (Kind::Fabric, Client::Fabric) | (Kind::Forge, Client::Forge) | (Kind::NeoForge, Client::NeoForge) | (Kind::Vanilla | Kind::Paper, Client::Vanilla) => Some(0),
+        (Kind::Vanilla | Kind::Paper, Client::Fabric) => Some(1),
+        (Kind::Fabric | Kind::Forge | Kind::NeoForge, Client::Vanilla) => Some(2),
         _ => None,
     }
 }
@@ -1185,6 +1187,11 @@ mod tests {
         assert!(join_rank(Kind::Paper, Client::Fabric) > join_rank(Kind::Paper, Client::Vanilla));
         assert_eq!(join_rank(Kind::Vanilla, Client::Forge), None);
         assert_eq!(join_rank(Kind::Vanilla, Client::Clover), None);
+        assert_eq!(join_rank(Kind::NeoForge, Client::NeoForge), Some(0));
+        assert_eq!(join_rank(Kind::Forge, Client::Forge), Some(0));
+        assert!(join_rank(Kind::Forge, Client::Vanilla).is_some());
+        assert_eq!(join_rank(Kind::Forge, Client::Fabric), None);
+        assert_eq!(join_rank(Kind::Paper, Client::Quilt), None);
     }
 
     #[test]

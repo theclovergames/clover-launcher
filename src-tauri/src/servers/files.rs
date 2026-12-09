@@ -115,12 +115,13 @@ fn extract(archive: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Attend la fin de `save-all flush` dans la console (« Saved the game »).
+/// Attend la fin de `save-all flush` dans la console : « Saved the game », « Saved the world »
+/// avant la 1.13.
 async fn wait_saved(servers: &Servers, id: &str, after: u64) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + FLUSH_TIMEOUT;
     while tokio::time::Instant::now() < deadline {
         let snapshot = servers.games.snapshot(id, after);
-        if snapshot.entries.iter().any(|entry| entry.message.contains("Saved the game")) {
+        if snapshot.entries.iter().any(|entry| entry.message.contains("Saved the ")) {
             return Ok(());
         }
         if !snapshot.running {
