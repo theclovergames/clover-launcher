@@ -1872,14 +1872,11 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
             <ServersScreen
               onOpenLink={open}
               onNotice={setNotice}
-              onJoin={(id) =>
-                api
-                  .prepareJoin(id)
-                  .then(async ({ instance, address }) => {
-                    await refreshInstances();
-                    await startGame(instance, () => selectInstance(instance).then(() => api.playOnServer(instance, address)));
-                  })
-                  .catch((reason) => setNotice(String(reason)))
+              onJoin={(join) =>
+                join.then(async ({ instance, address }) => {
+                  await refreshInstances();
+                  await startGame(instance, () => selectInstance(instance).then(() => api.playOnServer(instance, address)));
+                })
               }
             />
           )}

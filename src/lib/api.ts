@@ -122,6 +122,8 @@ export const api = {
   addServerFiles: (id: string, path: string) => invoke<number>("add_server_files", { id, path }),
   /** Instance qui rejoint le serveur (trouvée ou créée) et l'adresse à lui donner. */
   prepareJoin: (id: string) => invoke<{ instance: string; address: string }>("prepare_join", { id }),
+  /** Serveur d'un ami rejoint en pair à pair par son code : instance choisie et adresse locale du tunnel. */
+  joinCode: (code: string) => invoke<{ instance: string; address: string }>("join_code", { code }),
   playitLinked: () => invoke<boolean>("playit_linked"),
   /** Ouvre la page de validation playit.gg et attend que le joueur l'accepte. */
   linkPlayit: () => invoke<void>("link_playit"),
@@ -162,7 +164,7 @@ export const api = {
   playInstance: (id: string) => invoke<void>("play", { mode: null, server: null, instanceId: id }),
   /** Ouvre directement un monde solo de l'instance (Minecraft 1.20 et suivantes). */
   playWorld: (id: string, world: string) => invoke<void>("play", { mode: null, server: null, world, instanceId: id }),
-  /** Serveur créé dans le launcher (`prepareJoin`), rejoint par Quick Play. */
+  /** Serveur créé dans le launcher (`prepareJoin`) ou d'un ami (`joinCode`), rejoint par Quick Play. */
   playOnServer: (id: string, address: string) => invoke<void>("play", { mode: null, server: address, instanceId: id }),
   /** Publie le journal sur mclo.gs ; renvoie l'adresse de sa page. */
   shareLog: (log: string) => invoke<string>("share_log", { log }),

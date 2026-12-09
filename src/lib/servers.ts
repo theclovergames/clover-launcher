@@ -10,7 +10,7 @@ export type ServerTunnel = { id: string; address: string };
  * Accès par Internet d'un serveur public lancé : la box (UPnP), ou playit.gg quand elle n'ouvre pas
  * le port. `latencyMs` : aller-retour mesuré par playit.gg au démarrage.
  */
-export type ServerRoute = { address: string; direct: boolean; latencyMs: number | null };
+export type ServerRoute = { address: string | null; code: string | null; direct: boolean; latencyMs: number | null };
 export type ServerEntry = {
   id: string;
   name: string;
@@ -66,10 +66,12 @@ export function routeNote(route: ServerRoute | null): string | null {
   if (route.direct) {
     return "Connexion directe par ta box, sans service extérieur. Ton adresse IP est visible des joueurs, et elle peut changer quand la box redémarre.";
   }
+  const code = "Ta box n'a pas ouvert le port (UPnP) : tes amis te rejoignent avec le code d'invitation, par « Rejoindre un ami » dans leur launcher. La partie passe d'une box à l'autre, par un relais seulement quand elles ne se trouvent pas.";
+  if (!route.address) return code;
   if (route.latencyMs != null && route.latencyMs > SLOW_RELAY_MS) {
-    return `Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie, par un serveur lointain (${route.latencyMs} ms), et la partie peut ramer. Active l'UPnP sur ta box pour une connexion directe.`;
+    return `${code} L'adresse playit.gg, pour les joueurs sans le launcher, passe par un serveur lointain (${route.latencyMs} ms) : la partie peut y ramer.`;
   }
-  return "Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie le serveur.";
+  return `${code} L'adresse playit.gg sert aux joueurs sans le launcher.`;
 }
 
 const numeric = (id: string) => id.split(".").map(Number);

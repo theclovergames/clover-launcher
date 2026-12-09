@@ -22,10 +22,12 @@ test("les propriétés courantes passent devant les autres", () => {
   assert.deepEqual(sorted.map(([key]) => key), ["motd", "difficulty", "enable-rcon", "sync-chunk-writes"]);
 });
 
-test("l'adresse Internet explique la connexion directe et le relais playit.gg", () => {
+test("l'accès Internet explique la connexion directe, le code d'invitation et playit.gg", () => {
   assert.equal(routeNote(null), null);
-  assert.match(routeNote({ address: "203.0.113.7", direct: true, latencyMs: null }) ?? "", /directe.*sans service extérieur.*adresse IP est visible/);
-  assert.equal(routeNote({ address: "lr-demo.tun.ply.gg", direct: false, latencyMs: 32 }), "Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie le serveur.");
-  assert.equal(routeNote({ address: "lr-demo.tun.ply.gg", direct: false, latencyMs: null }), "Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie le serveur.");
-  assert.match(routeNote({ address: "lr-demo.tun.ply.gg", direct: false, latencyMs: 176 }) ?? "", /serveur lointain \(176 ms\).*UPnP/);
+  assert.match(routeNote({ address: "203.0.113.7", code: null, direct: true, latencyMs: null }) ?? "", /directe.*sans service extérieur.*adresse IP est visible/);
+  const code = routeNote({ address: null, code: "7K3QZ9RT", direct: false, latencyMs: null }) ?? "";
+  assert.match(code, /code d'invitation.*Rejoindre un ami/);
+  assert.doesNotMatch(code, /playit/);
+  assert.match(routeNote({ address: "lr-demo.tun.ply.gg", code: "7K3QZ9RT", direct: false, latencyMs: 32 }) ?? "", /playit\.gg sert aux joueurs sans le launcher\.$/);
+  assert.match(routeNote({ address: "lr-demo.tun.ply.gg", code: "7K3QZ9RT", direct: false, latencyMs: 176 }) ?? "", /serveur lointain \(176 ms\)/);
 });

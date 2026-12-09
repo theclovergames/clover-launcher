@@ -12,9 +12,12 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
   faut, puis le démarre et l'arrête. La création affiche son avancement. La console du serveur
   accepte les commandes, et les réglages comme les propriétés (`server.properties`) se modifient
   depuis le launcher. Un serveur peut s'ouvrir sur Internet : le launcher ouvre son port sur la
-  box (UPnP) le temps qu'il tourne, et les amis le rejoignent directement, sans service
-  extérieur. Une box qui n'ouvre pas le port passe par playit.gg, si le compte est associé, avec
-  la latence du relais affichée sous l'adresse. L'adresse sur le réseau local est affichée pour
+  box (UPnP) le temps qu'il tourne, et les amis le rejoignent directement, sans service extérieur.
+  Derrière une box qui n'ouvre pas le port, le serveur reçoit un code d'invitation : l'ami le tape
+  dans « Rejoindre un ami », et les deux launchers se connectent l'un à l'autre en pair à pair,
+  d'une box à l'autre. Quand les deux box ne se trouvent pas, la partie passe par le relais TURN
+  de Cloudflare. playit.gg, si le compte est associé, donne en plus une adresse aux joueurs sans
+  le launcher, avec la latence du relais affichée. L'adresse sur le réseau local est affichée pour
   les joueurs de la même box. En se fermant, le launcher arrête ses serveurs proprement.
 - « Rejoindre » lance une instance de la même version (créée au besoin) directement sur le
   serveur, qui s'ajoute à sa liste Multijoueur. Le Quick Play vers un serveur marche aussi pour

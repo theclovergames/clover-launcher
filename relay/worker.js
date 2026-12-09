@@ -4,7 +4,12 @@
 // la limite de LIMITER par adresse IP et de Quota pour l'ensemble du relais. Aucune réponse
 // n'est mise en cache : les conditions de l'API CurseForge (§ 3.1) l'interdisent.
 //
-// Aussi GET /weather, la météo du ciel de l'accueil (src-tauri/src/weather.rs) : voir `weather`.
+// Aussi GET /weather, la météo du ciel de l'accueil (src-tauri/src/weather.rs) : voir `weather`. Et
+// /p2p/, la rencontre des launchers pour les serveurs en pair à pair : voir p2p.js.
+
+import { p2p } from "./p2p.js";
+
+export { Room, TurnQuota } from "./p2p.js";
 
 const API = "https://api.curseforge.com";
 const ROUTES = [
@@ -104,6 +109,12 @@ export default {
       const ip = await env.LIMITER.limit({ key: request.headers.get("cf-connecting-ip") ?? "" });
       if (!ip.success) return new Response("Too many requests", { status: 429 });
       return weather(request, ctx);
+    }
+    if (url.pathname.startsWith("/p2p/")) {
+      if (!isLauncher(request)) return new Response("Forbidden", { status: 403 });
+      const ip = await env.LIMITER.limit({ key: request.headers.get("cf-connecting-ip") ?? "" });
+      if (!ip.success) return new Response("Too many requests", { status: 429 });
+      return p2p(request, env, url);
     }
     if (!isAllowedRoute(request.method, url.pathname)) return new Response("Not found", { status: 404 });
     if (!isLauncher(request)) return new Response("Forbidden", { status: 403 });
