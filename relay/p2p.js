@@ -1,5 +1,5 @@
-// Rencontre des launchers pour les serveurs en pair à pair (src-tauri/src/servers/p2p.rs), sur le
-// modèle d'Essential : le relais ne transporte aucune partie, il présente l'ami au serveur.
+// Rencontre des launchers pour les serveurs en pair à pair (src-tauri/src/servers/p2p.rs) : le
+// relais ne transporte aucune partie, il présente l'ami au serveur.
 //
 // - L'hôte garde une WebSocket ouverte sur /p2p/rooms/<code>/host, avec la clé de son code. Elle
 //   hiberne entre deux messages (Room), et le ping de l'hôte reçoit son pong sans réveiller l'objet :

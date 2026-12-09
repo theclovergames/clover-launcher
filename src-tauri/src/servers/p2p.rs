@@ -1,4 +1,4 @@
-//! Serveurs en pair à pair, sur le modèle d'Essential : quand la box n'ouvre pas le port, les
+//! Serveurs en pair à pair : quand la box n'ouvre pas le port, les
 //! launchers de l'hôte et de l'ami se connectent l'un à l'autre (ICE : adresses locales, puis
 //! adresses publiques trouvées par STUN), et la partie passe dans un canal de données WebRTC.
 //! Le relais du launcher (`relay/p2p.js`) ne fait que les présenter : l'hôte y garde une WebSocket
