@@ -13,8 +13,23 @@
   ],
   // QUOTA : 1200 requêtes par minute pour tout le relais (classe Quota de worker.js). Un Durable
   // Object est unique dans le monde, contrairement aux ratelimits, comptés par point de présence.
-  "durable_objects": { "bindings": [{ "name": "QUOTA", "class_name": "Quota" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
+  // ROOMS et TURN_QUOTA : rencontre des launchers pour les serveurs en pair à pair (p2p.js).
+  "durable_objects": {
+    "bindings": [
+      { "name": "QUOTA", "class_name": "Quota" },
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "TURN_QUOTA", "class_name": "TurnQuota" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Quota"] },
+    { "tag": "v2", "new_sqlite_classes": ["Room", "TurnQuota"] }
+  ],
+  // Clé TURN de Cloudflare Realtime (identifiant et jeton), dans le Secrets Store du compte.
+  "secrets_store_secrets": [
+    { "binding": "TURN_KEY_ID", "store_id": "a157ae7ac8494c7eb1306c0e45962308", "secret_name": "CLOVER_TURN_KEY_ID" },
+    { "binding": "TURN_API_TOKEN", "store_id": "a157ae7ac8494c7eb1306c0e45962308", "secret_name": "CLOVER_TURN_API_TOKEN" }
+  ],
   // Journaux d'invocation (route, statut, durée) : montrent les 429 et un 403 de CurseForge si la clé tombe.
   "observability": { "logs": { "enabled": true } }
 }
