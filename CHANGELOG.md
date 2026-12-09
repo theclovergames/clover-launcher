@@ -47,6 +47,12 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
 - Dans le catalogue Clover, « Reprendre les mods recommandés » remet l'instance sur la sélection
   du serveur et ses prochaines mises à jour. Tes mods personnels gardent leurs réglages.
 
+### Retraits
+
+- Quilt est retiré : les instances Quilt existantes ne se lancent plus, et Quilt n'est plus
+  accepté à l'import d'une installation, à la duplication ni pour les modpacks. Leurs dossiers
+  (mondes, mods, captures) restent sur le disque.
+
 ### Corrections
 
 - Le défilement au trackpad reste dans les panneaux et ne fait plus rebondir la fenêtre entière.

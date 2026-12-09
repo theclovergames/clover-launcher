@@ -13,7 +13,7 @@ Linux et Microsoft Store).
 - Connexion avec un compte Microsoft, plusieurs comptes possibles.
 - Une instance Clover Games qui suit le serveur : version, loader, mods et modes arrivent par un
   manifeste signé. Quand le serveur change de version, le launcher suit sans mise à jour.
-- Des instances personnelles Vanilla, Fabric, Quilt, Forge et NeoForge, avec un dossier de jeu partagé ou
+- Des instances personnelles Vanilla, Fabric, Forge et NeoForge, avec un dossier de jeu partagé ou
   séparé.
 - Découvrir : mods (Modrinth et CurseForge), shaders, packs de ressources, datapacks et modpacks
   (Modrinth), ainsi que mondes (CurseForge), avec une page par projet. Import des modpacks `.mrpack` et CurseForge, export
