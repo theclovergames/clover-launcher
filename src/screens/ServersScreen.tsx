@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { ArchiveRestore, Check, Copy, File, Folder, FolderOpen, Globe, House, LogIn, Play, Plus, Server, Square, Trash2, Upload } from "lucide-react";
+import { ArchiveRestore, Check, Copy, File, Folder, FolderOpen, Globe, House, KeyRound, LogIn, Play, Plus, Server, Square, Trash2, Upload, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/EmptyState";
@@ -25,17 +25,21 @@ const gb = (mb: number) => `${mb / 1024} Go`;
 const kindLabel = (kind: ServerKind) => SERVER_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
 const dateTime = (seconds: number) => new Date(seconds * 1000).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 
-type Props = { onOpenLink: (url: string) => void; onNotice: (message: string) => void; onJoin: (id: string) => Promise<void> };
+/** Lance le jeu sur le serveur que `join` prépare (instance et adresse) ; rejette si c'est impossible. */
+type OnJoin = (join: Promise<{ instance: string; address: string }>) => Promise<void>;
+type Props = { onOpenLink: (url: string) => void; onNotice: (message: string) => void; onJoin: OnJoin };
 
 /**
  * Serveurs Minecraft hébergés sur la machine du joueur : création (Vanilla, Fabric ou Paper),
  * démarrage et arrêt, console avec commandes, réglages et `server.properties`. Un serveur public
- * est joint par la box (port ouvert par UPnP), ou par playit.gg quand elle ne l'ouvre pas.
+ * est joint par la box (port ouvert par UPnP), ou quand elle ne l'ouvre pas, en pair à pair avec
+ * un code d'invitation (et par playit.gg s'il est associé). « Rejoindre un ami » prend ce code.
  */
 export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
   const [servers, setServers] = useState<ServerEntry[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [joining, setJoining] = useState(false);
   const [linked, setLinked] = useState(false);
   const [lan, setLan] = useState<string | null>(null);
 
@@ -65,10 +69,16 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
       title="Serveurs"
       subtitle="Héberge un serveur Minecraft sur ce PC, et ouvre-le à tes amis."
       actions={
-        <button type="button" className={primaryButton} onClick={() => setCreating(true)}>
-          <Plus className="size-4" aria-hidden />
-          Créer un serveur
-        </button>
+        <div className="flex gap-2">
+          <button type="button" className={secondaryButton} onClick={() => setJoining(true)}>
+            <Users className="size-4" aria-hidden />
+            Rejoindre un ami
+          </button>
+          <button type="button" className={primaryButton} onClick={() => setCreating(true)}>
+            <Plus className="size-4" aria-hidden />
+            Créer un serveur
+          </button>
+        </div>
       }
       fixed
     >
@@ -78,7 +88,7 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
         <EmptyState
           className="mt-8"
           title="Aucun serveur pour l'instant"
-          hint="Le launcher installe le serveur et Java, puis le lance ici, avec sa console. Tes amis le rejoignent sur ton réseau, ou par Internet avec playit.gg."
+          hint="Le launcher installe le serveur et Java, puis le lance ici, avec sa console. Tes amis le rejoignent sur ton réseau, ou par Internet depuis leur launcher."
           action={
             <button type="button" className={primaryButton} onClick={() => setCreating(true)}>
               Créer un serveur
@@ -111,6 +121,7 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
           {server && <ServerDetail key={server.id} server={server} lan={lan} onJoin={onJoin} linked={linked} onLinked={setLinked} onChanged={refresh} onOpenLink={onOpenLink} onNotice={onNotice} />}
         </div>
       )}
+      <JoinCodeDialog open={joining} onOpenChange={setJoining} onJoin={onJoin} />
       <CreateServerDialog
         open={creating}
         onOpenChange={setCreating}
@@ -122,6 +133,61 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
         }}
       />
     </Page>
+  );
+}
+
+/** Code d'invitation d'un ami : le launcher se connecte à son serveur, puis lance une instance qui le rejoint. */
+function JoinCodeDialog({ open, onOpenChange, onJoin }: { open: boolean; onOpenChange: (open: boolean) => void; onJoin: OnJoin }) {
+  const [code, setCode] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open]);
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setJoining(true);
+    setError(null);
+    onJoin(api.joinCode(code))
+      .then(() => onOpenChange(false))
+      .catch((reason) => setError(String(reason)))
+      .finally(() => setJoining(false));
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(value) => !joining && onOpenChange(value)}>
+      <DialogContent className={dialog}>
+        <form onSubmit={submit} className="grid gap-5">
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl font-normal">Rejoindre un ami</DialogTitle>
+            <DialogDescription className="text-[13px] leading-relaxed">
+              Ton ami trouve le code d'invitation dans son launcher, sous son serveur lancé. La partie passe directement de sa box à la tienne.
+            </DialogDescription>
+          </DialogHeader>
+          <label className="grid gap-2">
+            <span className="text-sm font-bold">Code d'invitation</span>
+            <input
+              value={code}
+              onChange={(event) => setCode(event.target.value.toUpperCase())}
+              maxLength={12}
+              autoFocus
+              disabled={joining}
+              placeholder="7K3QZ9RT"
+              spellCheck={false}
+              autoComplete="off"
+              className={cn(field, "font-pixel tracking-widest")}
+            />
+          </label>
+          {error && <p role="alert" className="text-[13px] text-error">{error}</p>}
+          <button type="submit" className={cn(primaryButton, "justify-self-start")} disabled={joining || code.trim().length < 8}>
+            {joining ? <Spinner className="size-4" /> : <LogIn className="size-4" aria-hidden />}
+            {joining ? "Connexion à son serveur…" : "Rejoindre"}
+          </button>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -149,7 +215,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: "files", label: "Fichiers" },
 ];
 
-function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpenLink, onNotice }: { server: ServerEntry; lan: string | null; onJoin: (id: string) => Promise<void>; linked: boolean; onLinked: (linked: boolean) => void; onChanged: () => Promise<void>; onOpenLink: (url: string) => void; onNotice: (message: string) => void }) {
+function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpenLink, onNotice }: { server: ServerEntry; lan: string | null; onJoin: OnJoin; linked: boolean; onLinked: (linked: boolean) => void; onChanged: () => Promise<void>; onOpenLink: (url: string) => void; onNotice: (message: string) => void }) {
   const [section, setSection] = useState<Section>("console");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ServerStatus | null>(null);
@@ -177,6 +243,7 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
   const state = !server.running ? "Arrêté" : status?.online ? `En ligne · ${status.players ?? 0}/${status.max ?? "?"} joueurs` : "Démarrage…";
   const route = server.running ? server.route : null;
   const internet = route?.address ?? null;
+  const code = route?.code ?? null;
   const note = routeNote(route);
   const lanAddress = lan && `${lan}:${server.port}`;
   return (
@@ -194,7 +261,7 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
         <div className="flex flex-wrap gap-2">
           {server.running ? (
             <>
-              <button type="button" className={primaryButton} disabled={busy || !status?.online} title={status?.online ? "Lance une instance de même version et rejoint le serveur" : "Attends que le serveur soit en ligne"} onClick={() => act(onJoin(server.id))}>
+              <button type="button" className={primaryButton} disabled={busy || !status?.online} title={status?.online ? "Lance une instance de même version et rejoint le serveur" : "Attends que le serveur soit en ligne"} onClick={() => act(onJoin(api.prepareJoin(server.id)))}>
                 <LogIn className="size-4" aria-hidden />
                 Rejoindre
               </button>
@@ -246,20 +313,32 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
             <CopyButton text={lanAddress} />
           </div>
         )}
-        <div className="flex items-center gap-2">
-          <dt className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground">
-            <Globe className="size-3.5" aria-hidden />
-            Sur Internet
-          </dt>
-          {internet ? (
-            <>
-              <dd className="min-w-0 truncate font-pixel">{internet}</dd>
-              <CopyButton text={internet} />
-            </>
-          ) : (
-            <dd className="text-muted-foreground">{!server.public ? "non publié (Réglages)" : server.running ? "indisponible" : "attribuée au démarrage"}</dd>
-          )}
-        </div>
+        {code && (
+          <div className="flex items-center gap-2" title="À donner à tes amis : ils le tapent dans « Rejoindre un ami », et le gardent pour les prochaines parties">
+            <dt className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground">
+              <KeyRound className="size-3.5" aria-hidden />
+              Invitation
+            </dt>
+            <dd className="min-w-0 truncate font-pixel tracking-widest">{code}</dd>
+            <CopyButton text={code} />
+          </div>
+        )}
+        {(internet || !code) && (
+          <div className="flex items-center gap-2">
+            <dt className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground">
+              <Globe className="size-3.5" aria-hidden />
+              Sur Internet
+            </dt>
+            {internet ? (
+              <>
+                <dd className="min-w-0 truncate font-pixel">{internet}</dd>
+                <CopyButton text={internet} />
+              </>
+            ) : (
+              <dd className="text-muted-foreground">{!server.public ? "non publié (Réglages)" : server.running ? "indisponible" : "attribuée au démarrage"}</dd>
+            )}
+          </div>
+        )}
         {note && <p className="pl-34 text-[12px] text-muted-foreground">{note}</p>}
       </dl>
 
@@ -404,7 +483,7 @@ function ServerSettings({ server, linked, onLinked, onSaved, onOpenLink, onNotic
           <Switch id="server-public" className="relative" checked={isPublic} disabled={locked} onCheckedChange={setPublic} />
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Si ta box n'ouvre pas le port, playit.gg peut relayer le serveur, sans montrer ton adresse IP.
+          Si ta box n'ouvre pas le port, tes amis te rejoignent avec un code d'invitation, depuis leur launcher. playit.gg peut en plus donner une adresse aux joueurs sans le launcher.
         </p>
         {linked ? (
           <button type="button" className="justify-self-start text-[13px] text-muted-foreground underline hover:text-foreground" disabled={locked} onClick={() => api.unlinkPlayit().then(() => { onLinked(false); onNotice("Compte playit.gg dissocié et tunnels du launcher supprimés. playit.gg garde l'agent « Clover Launcher » : retire-le de ton compte sur playit.gg, page Agents."); }).catch((reason) => onNotice(String(reason)))}>

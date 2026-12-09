@@ -1012,6 +1012,8 @@ async fn play(
         (Some(address), _) if stored.recent_servers.iter().any(|known| known.address == address) => game::Destination::Server(address),
         // Ou un serveur créé dans le launcher, par son adresse locale ou publique.
         (Some(address), _) if servers::is_own_address(&state.root, &address) => game::Destination::Server(address),
+        // Ou celui d'un ami, rejoint en pair à pair par le port local du launcher.
+        (Some(address), _) if app.state::<servers::Servers>().is_guest_address(&address) => game::Destination::Server(address),
         (Some(_), _) => return Err(game::GameError::UnknownServer),
         // Seulement un monde existant de ce dossier de jeu.
         (None, Some(world)) => {
@@ -1516,6 +1518,7 @@ pub fn run() {
             servers::open_server_folder,
             servers::lan_address,
             servers::prepare_join,
+            servers::join_code,
             servers::files::server_backups,
             servers::files::backup_server,
             servers::files::restore_backup,

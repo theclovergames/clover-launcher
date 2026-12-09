@@ -57,6 +57,13 @@ playit-agent-core = { git = "https://github.com/playit-cloud/playit-agent", tag 
 playit-api-client = { git = "https://github.com/playit-cloud/playit-agent", tag = "v2.1.0" }
 uuid = "1"
 igd-next = { version = "0.18.0", default-features = false, features = ["aio_tokio"] }
+# Serveurs en pair à pair (servers/p2p.rs) : canaux de données WebRTC entre launchers, ICE avec
+# STUN et TURN de Cloudflare, rencontre par WebSocket sur le relais (relay/p2p.js).
+webrtc = "0.21.3"
+async-trait = "0.1"
+bytes = "1"
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 
 # Paquet MSIX du Microsoft Store : détection et tâche de démarrage (msix.rs) ; PC gardé éveillé
