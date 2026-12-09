@@ -948,6 +948,72 @@ mod tests {
         }
     }
 
+    /// Application simulée avec l'état des commandes serveur, données dans `root`.
+    fn mock_app(root: &Path, stored: crate::store::Stored) -> AppHandle<tauri::test::MockRuntime> {
+        let app = tauri::test::mock_builder()
+            .manage(Servers::default())
+            .manage(tunnel::Agent::default())
+            .manage(AppState { stored: std::sync::Mutex::new(stored), path: root.join("launcher.json"), root: root.to_owned() })
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.handle().clone()
+    }
+
+    /// Serveur public de bout en bout : association au compte playit.gg (adresse écrite dans
+    /// `playit-claim.txt` si le launcher n'est pas encore associé), tunnel créé au démarrage,
+    /// serveur joint par son adresse publique, tunnel supprimé avec le serveur.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "réseau, compte playit.gg ; HOME jetable"]
+    async fn opens_a_server_through_playit() {
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        assert!(home.to_string_lossy().contains("scratchpad"), "HOME jetable attendu");
+        let root = home.join(".cloverlauncher");
+        std::fs::create_dir_all(&root).unwrap();
+        if tunnel::secret(&root).is_none() {
+            let code = tunnel::claim_code();
+            std::fs::write(root.join("playit-claim.txt"), format!("https://playit.gg/claim/{code}\n")).unwrap();
+            tunnel::claim(&root, &code).await.unwrap();
+        }
+        let secret = tunnel::secret(&root).unwrap();
+        let app = mock_app(&root, crate::store::Stored::default());
+        let input = ServerInput { name: "Test playit".into(), kind: Kind::Paper, minecraft: "1.21.11".into(), loader: None, memory_mb: 2048, eula: true, optimize: false, modpack_instance: None };
+        let id = create_server(input, app.clone(), app.state()).await.unwrap();
+        update_server(id.clone(), "Test playit".into(), 2048, true, app.clone(), app.state()).unwrap();
+        start_server(id.clone(), app.clone()).await.unwrap();
+        wait_for(&app, &id, "Done (").await;
+        let tunnel = read(&dir(&app, &id).unwrap()).unwrap().tunnel.expect("tunnel noté au démarrage");
+        println!("adresse publique : {}", tunnel.address);
+        assert!(tunnel.owned);
+        assert!(is_own_address(&root, &tunnel.address));
+
+        // Le relais met quelques secondes à connaître le tunnel.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        while !crate::status::ping(&tunnel.address).await.online {
+            assert!(tokio::time::Instant::now() < deadline, "serveur injoignable par {}", tunnel.address);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        let timed = |address: String| async move {
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                assert!(crate::status::ping(&address).await.online, "{address}");
+                times.push(start.elapsed().as_millis());
+            }
+            times.sort_unstable();
+            times[times.len() / 2]
+        };
+        let public = timed(tunnel.address.clone()).await;
+        let local = timed(format!("localhost:{}", port(&dir(&app, &id).unwrap()))).await;
+        println!("statut Minecraft (connexion et échange) : médiane {public} ms par playit.gg, {local} ms en local");
+
+        stop_server(id.clone(), false, app.state()).await.unwrap();
+        while app.state::<Servers>().running(&id) {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        delete_server(id, app.clone(), app.state()).await.unwrap();
+        assert!(!tunnel::tunnel_ids(&secret).await.unwrap().contains(&tunnel.id), "tunnel supprimé avec le serveur");
+    }
+
     /// Parcours complet par les commandes, comme l'interface : création (Paper, Fabric optimisé,
     /// NeoForge, modpack) avec avancement, démarrage, sauvegarde à chaud, fichiers, « Rejoindre »,
     /// arrêt, restauration et suppression. `HOME` pointe vers un dossier jetable.
@@ -971,13 +1037,7 @@ mod tests {
             ..instances::Instance::builtin()
         };
         stored.instances.push(pack_instance.clone());
-        let app = tauri::test::mock_builder()
-            .manage(Servers::default())
-            .manage(tunnel::Agent::default())
-            .manage(AppState { stored: std::sync::Mutex::new(stored), path: root.join("launcher.json"), root: root.clone() })
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .unwrap();
-        let app = app.handle().clone();
+        let app = mock_app(&root, stored);
         let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen = steps.clone();
         app.listen("server-create-progress", move |event| seen.lock().unwrap().push(event.payload().to_owned()));

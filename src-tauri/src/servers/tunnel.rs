@@ -225,13 +225,23 @@ pub fn playit_linked(app: AppHandle) -> Result<bool, String> {
 #[tauri::command]
 pub async fn link_playit(app: AppHandle) -> Result<(), String> {
     let root = Paths::new(&app).map_err(|e| e.to_string())?.root;
-    let code = format!("{:010x}", rand::random::<u64>() & 0xff_ffff_ffff);
+    let code = claim_code();
     app.opener().open_url(format!("https://playit.gg/claim/{code}"), None::<&str>).map_err(|e| e.to_string())?;
+    claim(&root, &code).await
+}
+
+/// Code d'association, dans l'adresse `https://playit.gg/claim/<code>` ouverte au joueur.
+pub(crate) fn claim_code() -> String {
+    format!("{:010x}", rand::random::<u64>() & 0xff_ffff_ffff)
+}
+
+/// Attend que le joueur valide le code sur playit.gg, puis enregistre la clé de l'agent.
+pub(crate) async fn claim(root: &Path, code: &str) -> Result<(), String> {
     let api = PlayitApi::create(API.into(), None);
     let deadline = Instant::now() + CLAIM_TIMEOUT;
     let timed_out = || "L'association à playit.gg n'a pas été validée à temps : recommence.".to_owned();
     loop {
-        let setup = ReqClaimSetup { code: code.clone(), agent_type: ClaimAgentType::SelfManaged, version: concat!("Clover Launcher ", env!("CARGO_PKG_VERSION")).into() };
+        let setup = ReqClaimSetup { code: code.to_owned(), agent_type: ClaimAgentType::SelfManaged, version: concat!("Clover Launcher ", env!("CARGO_PKG_VERSION")).into() };
         match tokio::time::timeout(CALL_TIMEOUT, api.claim_setup(setup)).await {
             Ok(Ok(ClaimSetupResponse::UserAccepted)) => break,
             Ok(Ok(ClaimSetupResponse::UserRejected)) => return Err("Association refusée sur playit.gg.".into()),
@@ -248,8 +258,8 @@ pub async fn link_playit(app: AppHandle) -> Result<(), String> {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     loop {
-        match tokio::time::timeout(CALL_TIMEOUT, api.claim_exchange(ReqClaimExchange { code: code.clone() })).await {
-            Ok(Ok(key)) => return save_secret(&root, &key.secret_key).map_err(|e| format!("Clé playit.gg non enregistrée : {e}")),
+        match tokio::time::timeout(CALL_TIMEOUT, api.claim_exchange(ReqClaimExchange { code: code.to_owned() })).await {
+            Ok(Ok(key)) => return save_secret(root, &key.secret_key).map_err(|e| format!("Clé playit.gg non enregistrée : {e}")),
             Ok(Err(ApiError::Fail(ClaimExchangeError::UserRejected))) => return Err("Association refusée sur playit.gg.".into()),
             Ok(Err(ApiError::Fail(ClaimExchangeError::CodeExpired))) => return Err(timed_out()),
             // Pas encore acceptée, réseau ou API momentanément indisponibles : on attend encore.
@@ -270,6 +280,13 @@ pub async fn unlink_playit(app: AppHandle, agent: State<'_, Agent>) -> Result<()
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => Ok(()),
     }
+}
+
+/// Identifiants des tunnels de l'agent, pour vérifier une suppression.
+#[cfg(test)]
+pub(crate) async fn tunnel_ids(secret: &str) -> Result<Vec<String>, String> {
+    let api = PlayitApi::create(API.into(), Some(secret.into()));
+    Ok(call(api.v1_agents_rundata()).await?.tunnels.iter().map(|tunnel| tunnel.id.to_string()).collect())
 }
 
 #[cfg(test)]
