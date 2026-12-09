@@ -11,9 +11,11 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
   NeoForge sur ce PC, ou le serveur du modpack Modrinth d'une instance, avec le Java qu'il lui
   faut, puis le démarre et l'arrête. La création affiche son avancement. La console du serveur
   accepte les commandes, et les réglages comme les propriétés (`server.properties`) se modifient
-  depuis le launcher. Un serveur peut s'ouvrir sur Internet par playit.gg, avec une adresse fixe,
-  sans port à ouvrir sur la box ; l'adresse sur le réseau local est affichée pour les joueurs de
-  la même box. En se fermant, le launcher arrête ses serveurs proprement.
+  depuis le launcher. Un serveur peut s'ouvrir sur Internet : le launcher ouvre son port sur la
+  box (UPnP) le temps qu'il tourne, et les amis le rejoignent directement, sans service
+  extérieur. Une box qui n'ouvre pas le port passe par playit.gg, si le compte est associé, avec
+  la latence du relais affichée sous l'adresse. L'adresse sur le réseau local est affichée pour
+  les joueurs de la même box. En se fermant, le launcher arrête ses serveurs proprement.
 - « Rejoindre » lance une instance de la même version (créée au besoin) directement sur le
   serveur, qui s'ajoute à sa liste Multijoueur. Le Quick Play vers un serveur marche aussi pour
   les instances personnelles, y compris avant Minecraft 1.20.

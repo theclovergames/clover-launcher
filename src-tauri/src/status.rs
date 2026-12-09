@@ -43,6 +43,12 @@ fn split(address: &str) -> (&str, u16) {
     (host, port.and_then(|port| port.parse().ok()).unwrap_or(DEFAULT_PORT))
 }
 
+/// Hôte et port réellement joints pour l'adresse tapée dans le jeu (SRV compris).
+pub(crate) async fn target(address: &str) -> (String, u16) {
+    let (host, port) = split(address);
+    redirect(host, port).await.unwrap_or_else(|| (host.to_owned(), port))
+}
+
 /// Serveur réellement joint : comme le jeu, un enregistrement SRV `_minecraft._tcp.<hôte>` peut
 /// rediriger une adresse sans port (ou en 25565) vers un autre hôte et un autre port.
 async fn redirect(host: &str, port: u16) -> Option<(String, u16)> {

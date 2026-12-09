@@ -2,12 +2,15 @@
 //! Fabric, Paper, Forge ou NeoForge, ou le modpack Modrinth d'une instance. Chacun a son dossier `servers/<id>/` (mondes, `server.properties`, jar du
 //! serveur) et sa fiche `clover-server.json`. Java vient des runtimes Mojang partagés avec le jeu,
 //! la console reprend celle du jeu, avec une entrée pour taper des commandes. Un serveur public
-//! passe par un tunnel playit.gg (`tunnel`) : rien à ouvrir sur la box.
+//! est joint par la box, dont le launcher ouvre le port par UPnP (`upnp`) le temps qu'il tourne :
+//! aucun service extérieur. Une box sans UPnP passe par playit.gg (`tunnel`), si le joueur l'a
+//! associé.
 
 mod awake;
 pub mod files;
 mod properties;
 pub mod tunnel;
+mod upnp;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -136,6 +139,19 @@ pub struct ServerEntry {
     server: Server,
     port: u16,
     running: bool,
+    /// Accès par Internet du serveur public lancé.
+    route: Option<Route>,
+}
+
+/// Accès par Internet d'un serveur public lancé : la box (UPnP), ou playit.gg quand elle n'ouvre
+/// pas le port.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Route {
+    address: String,
+    direct: bool,
+    /// Aller-retour mesuré par le tunnel playit.gg au démarrage, en millisecondes.
+    latency_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -184,6 +200,8 @@ pub struct Servers {
     busy: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Machine gardée éveillée tant qu'un serveur tourne.
     awake: awake::Awake,
+    /// Accès par Internet des serveurs publics lancés.
+    routes: std::sync::Mutex<std::collections::HashMap<String, Route>>,
 }
 
 impl Servers {
@@ -482,7 +500,7 @@ async fn fetch_pack(http: &reqwest::Client, paths: &Paths, stored: &crate::store
 
 #[tauri::command]
 pub fn list_servers<R: tauri::Runtime>(app: AppHandle<R>, servers: State<'_, Servers>) -> Result<Vec<ServerEntry>, String> {
-    Ok(list(&root(&app)?).into_iter().map(|(server, port)| ServerEntry { running: servers.running(&server.id), server, port }).collect())
+    Ok(list(&root(&app)?).into_iter().map(|(server, port)| ServerEntry { running: servers.running(&server.id), route: servers.routes.lock().expect("serveurs").get(&server.id).cloned(), server, port }).collect())
 }
 
 /// Crée le serveur et installe son jar, son Java, et ses mods (modpack ou optimisation). Un échec
@@ -576,21 +594,35 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
     let java = java_for(&download::client(), &paths, &server.minecraft, &|_, _| {}).await.map_err(|e| e.to_string())?;
     let port = port(dir);
     let arguments = launch_arguments(dir, server.kind)?;
-    // Tunnel prêt avant le serveur : un refus de playit.gg n'en laisse aucun tourner.
-    let public = if server.public {
-        let secret = tunnel::secret(&paths.root).ok_or("Associe le launcher à playit.gg pour rendre ce serveur public.")?;
-        let tunnel = app.state::<tunnel::Agent>().open(&secret, &server.name, port, server.tunnel.as_ref()).await?;
-        if server.tunnel.as_ref() != Some(&tunnel) {
-            server.tunnel = Some(tunnel);
-            if let Err(error) = write(dir, &server) {
-                app.state::<tunnel::Agent>().release().await;
-                return Err(error);
+    // Accès par Internet prêt avant le serveur : un refus n'en laisse aucun tourner.
+    let mut relayed = false;
+    let mut mapping = None;
+    if server.public {
+        let route = match upnp::open(port).await {
+            Ok(opened) => {
+                let route = Route { address: opened.address.clone(), direct: true, latency_ms: None };
+                mapping = Some(opened);
+                route
             }
-        }
-        true
-    } else {
-        false
-    };
+            Err(direct) => {
+                let secret = tunnel::secret(&paths.root)
+                    .ok_or_else(|| format!("Ta box n'a pas ouvert le port du serveur ({direct}). Active l'UPnP dans les réglages de ta box, ou associe playit.gg dans les réglages du serveur."))?;
+                let agent = app.state::<tunnel::Agent>();
+                let tunnel = agent.open(&secret, &server.name, port, server.tunnel.as_ref()).await?;
+                if server.tunnel.as_ref() != Some(&tunnel) {
+                    server.tunnel = Some(tunnel.clone());
+                    if let Err(error) = write(dir, &server) {
+                        agent.release().await;
+                        return Err(error);
+                    }
+                }
+                relayed = true;
+                let latency = tunnel::round_trip(&tunnel.address, port).await;
+                Route { address: tunnel.address, direct: false, latency_ms: latency.map(|latency| latency.as_millis() as u64) }
+            }
+        };
+        app.state::<Servers>().routes.lock().expect("serveurs").insert(id.to_owned(), route);
+    }
 
     let spawned = tokio::process::Command::new(&java)
         .args(java_flags(server.memory_mb))
@@ -605,8 +637,12 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
-            if public {
+            app.state::<Servers>().routes.lock().expect("serveurs").remove(id);
+            if relayed {
                 app.state::<tunnel::Agent>().release().await;
+            }
+            if let Some(mapping) = mapping {
+                mapping.close().await;
             }
             // « Bad CPU type » : Java 8 pour Intel sans Rosetta 2 sur un Mac Apple Silicon.
             if error.raw_os_error() == Some(86) {
@@ -645,9 +681,13 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
         let servers = app.state::<Servers>();
         servers.stdin.lock().await.remove(&id);
         servers.awake.release();
+        servers.routes.lock().expect("serveurs").remove(&id);
         game.finish(code);
-        if public {
+        if relayed {
             app.state::<tunnel::Agent>().release().await;
+        }
+        if let Some(mapping) = mapping {
+            mapping.close().await;
         }
         let _ = app.emit("server-exited", Exited { server: id, code });
     });
@@ -715,9 +755,6 @@ pub fn update_server<R: tauri::Runtime>(id: String, name: String, memory_mb: u64
     }
     if !(512..=65_536).contains(&memory_mb) {
         return Err("Mémoire du serveur invalide.".into());
-    }
-    if public && tunnel::secret(&root(&app)?).is_none() {
-        return Err("Associe d'abord le launcher à playit.gg.".into());
     }
     server.name = name.to_owned();
     server.memory_mb = memory_mb;
@@ -979,6 +1016,7 @@ mod tests {
             tunnel::claim(&root, &code).await.unwrap();
         }
         let secret = tunnel::secret(&root).unwrap();
+        upnp::SKIP.store(true, std::sync::atomic::Ordering::Relaxed);
         let app = mock_app(&root, crate::store::Stored::default());
         let input = ServerInput { name: "Test playit".into(), kind: Kind::Paper, minecraft: "1.21.11".into(), loader: None, memory_mb: 2048, eula: true, optimize: false, modpack_instance: None };
         let id = create_server(input, app.clone(), app.state()).await.unwrap();

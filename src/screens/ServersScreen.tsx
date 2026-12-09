@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { api, type ServerStatus } from "@/lib/api";
 import { primaryButton, secondaryButton, slidingSegment } from "@/lib/buttons";
-import { EULA_URL, localAddress, MEMORY_CHOICES, PLAYIT_URL, PROPERTY_LABELS, SERVER_KINDS, serverVersions, sortProperties, type CreateKind, type ServerBackup, type ServerEntry, type ServerFile, type ServerKind, type ServerProgress } from "@/lib/servers";
+import { EULA_URL, localAddress, routeNote, MEMORY_CHOICES, PLAYIT_URL, PROPERTY_LABELS, SERVER_KINDS, serverVersions, sortProperties, type CreateKind, type ServerBackup, type ServerEntry, type ServerFile, type ServerKind, type ServerProgress } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 import { Line } from "@/screens/ConsoleScreen";
 import { formatBytes } from "@/screens/SettingsScreen";
@@ -30,7 +30,7 @@ type Props = { onOpenLink: (url: string) => void; onNotice: (message: string) =>
 /**
  * Serveurs Minecraft hébergés sur la machine du joueur : création (Vanilla, Fabric ou Paper),
  * démarrage et arrêt, console avec commandes, réglages et `server.properties`. Un serveur public
- * reçoit une adresse playit.gg, sans port à ouvrir sur la box.
+ * est joint par la box (port ouvert par UPnP), ou par playit.gg quand elle ne l'ouvre pas.
  */
 export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
   const [servers, setServers] = useState<ServerEntry[] | null>(null);
@@ -175,7 +175,9 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
   };
 
   const state = !server.running ? "Arrêté" : status?.online ? `En ligne · ${status.players ?? 0}/${status.max ?? "?"} joueurs` : "Démarrage…";
-  const internet = server.public && server.tunnel ? server.tunnel.address : null;
+  const route = server.running ? server.route : null;
+  const internet = route?.address ?? null;
+  const note = routeNote(route);
   const lanAddress = lan && `${lan}:${server.port}`;
   return (
     <section aria-label={server.name} className="flex min-w-0 flex-1 flex-col gap-4">
@@ -255,9 +257,10 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
               <CopyButton text={internet} />
             </>
           ) : (
-            <dd className="text-muted-foreground">{server.public ? "attribuée au démarrage" : "non publié (Réglages)"}</dd>
+            <dd className="text-muted-foreground">{!server.public ? "non publié (Réglages)" : server.running ? "indisponible" : "attribuée au démarrage"}</dd>
           )}
         </div>
+        {note && <p className="pl-34 text-[12px] text-muted-foreground">{note}</p>}
       </dl>
 
       <SegmentBar role="tablist" aria-label="Sections du serveur" value={section} className="self-start">
@@ -353,7 +356,7 @@ function ServerSettings({ server, linked, onLinked, onSaved, onOpenLink, onNotic
     setLinking(true);
     api
       .linkPlayit()
-      .then(() => { onLinked(true); setPublic(true); })
+      .then(() => onLinked(true))
       .catch((reason) => onNotice(String(reason)))
       .finally(() => setLinking(false));
   };
@@ -395,13 +398,16 @@ function ServerSettings({ server, linked, onLinked, onSaved, onOpenLink, onNotic
           <label htmlFor="server-public" className="grid gap-1">
             <span className="text-sm font-bold">Ouvert sur Internet</span>
             <span className="text-[13px] leading-relaxed text-muted-foreground">
-              Une adresse playit.gg fixe, sans port à ouvrir sur ta box et sans montrer ton adresse IP.
+              Le launcher ouvre le port du serveur sur ta box (UPnP) le temps qu'il tourne : tes amis te rejoignent directement, et ton adresse IP leur est visible.
             </span>
           </label>
-          <Switch id="server-public" className="relative" checked={isPublic} disabled={locked || (!linked && !isPublic)} onCheckedChange={setPublic} />
+          <Switch id="server-public" className="relative" checked={isPublic} disabled={locked} onCheckedChange={setPublic} />
         </div>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          Si ta box n'ouvre pas le port, playit.gg peut relayer le serveur, sans montrer ton adresse IP.
+        </p>
         {linked ? (
-          <button type="button" className="justify-self-start text-[13px] text-muted-foreground underline hover:text-foreground" disabled={locked} onClick={() => api.unlinkPlayit().then(() => { onLinked(false); setPublic(false); }).catch((reason) => onNotice(String(reason)))}>
+          <button type="button" className="justify-self-start text-[13px] text-muted-foreground underline hover:text-foreground" disabled={locked} onClick={() => api.unlinkPlayit().then(() => { onLinked(false); onNotice("Compte playit.gg dissocié et tunnels du launcher supprimés. playit.gg garde l'agent « Clover Launcher » : retire-le de ton compte sur playit.gg, page Agents."); }).catch((reason) => onNotice(String(reason)))}>
             Dissocier le compte playit.gg
           </button>
         ) : (

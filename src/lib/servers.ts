@@ -6,6 +6,11 @@ export type ServerKind = "vanilla" | "fabric" | "paper" | "forge" | "neoforge";
 export type CreateKind = ServerKind | "modpack";
 /** Tunnel playit.gg d'un serveur public et l'adresse à donner aux joueurs. */
 export type ServerTunnel = { id: string; address: string };
+/**
+ * Accès par Internet d'un serveur public lancé : la box (UPnP), ou playit.gg quand elle n'ouvre pas
+ * le port. `latencyMs` : aller-retour mesuré par playit.gg au démarrage.
+ */
+export type ServerRoute = { address: string; direct: boolean; latencyMs: number | null };
 export type ServerEntry = {
   id: string;
   name: string;
@@ -20,6 +25,7 @@ export type ServerEntry = {
   tunnel: ServerTunnel | null;
   port: number;
   running: boolean;
+  route: ServerRoute | null;
 };
 export type ServerInput = {
   name: string;
@@ -51,6 +57,20 @@ export const MEMORY_CHOICES = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384]
 
 export const EULA_URL = "https://aka.ms/MinecraftEULA";
 export const PLAYIT_URL = "https://playit.gg";
+/** Aller-retour par playit.gg qui se sent en jeu : relais sur un autre continent. */
+const SLOW_RELAY_MS = 100;
+
+/** Explication sous l'adresse Internet d'un serveur lancé. */
+export function routeNote(route: ServerRoute | null): string | null {
+  if (!route) return null;
+  if (route.direct) {
+    return "Connexion directe par ta box, sans service extérieur. Ton adresse IP est visible des joueurs, et elle peut changer quand la box redémarre.";
+  }
+  if (route.latencyMs != null && route.latencyMs > SLOW_RELAY_MS) {
+    return `Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie, par un serveur lointain (${route.latencyMs} ms), et la partie peut ramer. Active l'UPnP sur ta box pour une connexion directe.`;
+  }
+  return "Ta box n'a pas ouvert le port (UPnP) : playit.gg relaie le serveur.";
+}
 
 const numeric = (id: string) => id.split(".").map(Number);
 const before = (id: string, [major, minor]: number[]) => {

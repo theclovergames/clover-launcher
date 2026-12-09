@@ -1,4 +1,4 @@
-//! Adresse publique des serveurs par playit.gg. L'agent tourne dans le launcher (bibliothèque
+//! Adresse publique des serveurs par playit.gg, quand la box n'ouvre pas leur port (`upnp`). L'agent tourne dans le launcher (bibliothèque
 //! officielle `playit-agent-core`) : ni service système, ni port à ouvrir sur la box, et l'adresse
 //! IP du joueur reste cachée. Le launcher est associé une fois au compte playit.gg du joueur (page
 //! ouverte dans le navigateur) ; chaque serveur public reçoit un tunnel « Minecraft Java » dont
@@ -17,6 +17,7 @@ use playit_api_client::api::{
 use playit_api_client::PlayitApi;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::game::Paths;
@@ -30,6 +31,8 @@ const CLAIM_TIMEOUT: Duration = Duration::from_secs(600);
 const REFRESH: Duration = Duration::from_secs(30);
 /// Le client de playit.gg n'a pas de délai : une API figée bloquerait « Démarrer ».
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Mesure de l'aller-retour par le tunnel, avant le démarrage du serveur.
+const ROUND_TRIP_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Tunnel d'un serveur et l'adresse à donner aux joueurs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,7 +97,16 @@ fn find(data: &AgentRunDataV1, known: Option<&Tunnel>, port: u16) -> Option<Tunn
     let found = |tunnel: &AgentTunnelV1, owned: bool| Tunnel { id: tunnel.id.to_string(), address: tunnel.display_address.clone(), owned };
     known
         .and_then(|known| data.tunnels.iter().filter(points_here).find(|tunnel| tunnel.id.to_string() == known.id).map(|tunnel| found(tunnel, known.owned)))
-        .or_else(|| data.tunnels.iter().filter(points_here).find(|tunnel| tunnel.tunnel_type.as_deref() == Some("minecraft-java")).map(|tunnel| found(tunnel, false)))
+        // Hors tunnels du launcher : celui d'un serveur supprimé reste listé le temps que playit.gg
+        // l'efface, et un serveur neuf sur le même port le reprendrait.
+        .or_else(|| {
+            data.tunnels.iter().filter(points_here).find(|tunnel| tunnel.tunnel_type.as_deref() == Some("minecraft-java") && !made_by_launcher(&tunnel.name)).map(|tunnel| found(tunnel, false))
+        })
+}
+
+/// Nom donné par `tunnel_name`.
+fn made_by_launcher(name: &str) -> bool {
+    name == "Clover" || name.starts_with("Clover ")
 }
 
 /// Nom du tunnel sur playit.gg : ASCII court, faute de quoi la création est refusée.
@@ -148,6 +160,51 @@ pub async fn ensure(secret: &str, name: &str, port: u16, known: Option<&Tunnel>)
         }
     }
     Err("playit.gg n'a pas encore attribué d'adresse à ce serveur : relance-le dans un instant.".into())
+}
+
+/// Aller-retour d'un joueur proche du PC à travers le tunnel `address` : un écho écoute sur `port`
+/// (serveur pas encore lancé) et playit.gg relaie jusqu'à lui. `None` sans mesure possible (port
+/// pris, tunnel pas encore relayé, tunnel fait à la main vers une autre adresse que 127.0.0.1).
+pub async fn round_trip(address: &str, port: u16) -> Option<Duration> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.ok()?;
+    let echo = async move {
+        let (mut stream, _) = listener.accept().await?;
+        let mut byte = [0];
+        loop {
+            stream.read_exact(&mut byte).await?;
+            stream.write_all(&byte).await?;
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), std::io::Error>(())
+    };
+    let measure = async {
+        let (host, port) = crate::status::target(address).await;
+        let mut stream = tokio::net::TcpStream::connect((host.as_str(), port)).await.ok()?;
+        let mut byte = [0];
+        let mut best: Option<Duration> = None;
+        // Le premier échange ouvre aussi le chemin jusqu'à l'agent : le meilleur des quatre.
+        for _ in 0..4 {
+            let sent = Instant::now();
+            stream.write_all(&[1]).await.ok()?;
+            stream.read_exact(&mut byte).await.ok()?;
+            best = Some(best.map_or(sent.elapsed(), |best| best.min(sent.elapsed())));
+        }
+        best
+    };
+    tokio::pin!(echo);
+    let measured = tokio::time::timeout(ROUND_TRIP_TIMEOUT, async {
+        tokio::select! {
+            measured = measure => (measured, false),
+            _ = &mut echo => (None, true),
+        }
+    })
+    .await;
+    let (measured, echo_done) = measured.unwrap_or((None, false));
+    // L'agent referme sa connexion le premier : le port du serveur ne reste pas en TIME_WAIT.
+    if !echo_done {
+        let _ = tokio::time::timeout(Duration::from_secs(1), echo).await;
+    }
+    measured
 }
 
 /// Supprime le tunnel d'un serveur supprimé ; sans conséquence s'il n'existe plus.
@@ -296,14 +353,24 @@ pub(crate) async fn claim(root: &Path, code: &str) -> Result<(), String> {
     }
 }
 
-/// Oublie l'association ; les tunnels restent sur le compte playit.gg.
+/// Oublie l'association et supprime les tunnels créés par le launcher. playit.gg n'offre pas de
+/// suppression de l'agent : le joueur le retire lui-même de son compte (page Agents).
 #[tauri::command]
 pub async fn unlink_playit(app: AppHandle, agent: State<'_, Agent>) -> Result<(), String> {
     if agent.0.lock().await.users > 0 {
         return Err("Arrête d'abord les serveurs publics.".into());
     }
-    let path = secret_path(&Paths::new(&app).map_err(|e| e.to_string())?.root);
-    match std::fs::remove_file(path) {
+    let root = Paths::new(&app).map_err(|e| e.to_string())?.root;
+    if let Some(secret) = secret(&root) {
+        for (mut server, _) in super::list(&root) {
+            let Some(tunnel) = server.tunnel.take() else { continue };
+            if tunnel.owned {
+                delete(&secret, &tunnel).await;
+            }
+            super::write(&super::servers_dir(&root).join(&server.id), &server)?;
+        }
+    }
+    match std::fs::remove_file(secret_path(&root)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => Ok(()),
     }
@@ -325,6 +392,20 @@ mod tests {
         assert_eq!(tunnel_name("Survie de Léa 🍀"), "Clover Survie de La");
         assert_eq!(tunnel_name("🍀"), "Clover");
         assert!(tunnel_name(&"a".repeat(100)).len() <= 31);
+        for name in ["Survie de Léa 🍀", "🍀", "Clover"] {
+            assert!(made_by_launcher(&tunnel_name(name)));
+        }
+        assert!(!made_by_launcher("Minecraft") && !made_by_launcher("Cloverfield"));
+    }
+
+    /// Mesure sans tunnel (l'adresse est l'écho lui-même) : le port reste libre pour le serveur.
+    #[tokio::test]
+    async fn measures_a_round_trip_and_frees_the_port() {
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let measured = round_trip(&format!("127.0.0.1:{port}"), port).await.expect("aller-retour mesuré");
+        assert!(measured < Duration::from_millis(100), "{measured:?}");
+        std::net::TcpListener::bind(("0.0.0.0", port)).expect("port libéré");
+        assert_eq!(round_trip("127.0.0.1:1", port).await, None);
     }
 
     /// Vérifie le dialogue avec l'API réelle : un code neuf attend la visite du joueur.
