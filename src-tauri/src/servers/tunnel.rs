@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use playit_agent_core::network::origin_lookup::OriginLookup;
 use playit_agent_core::playit_agent::{PlayitAgent, PlayitAgentSettings};
 use playit_api_client::api::{
-    AccountTunnelOriginCreate, AgentOrigin, AgentRunDataV1, AgentTunnelAttr, AgentTunnelConfig, AgentTunnelV1, ApiError, ClaimAgentType, ClaimExchangeError, ClaimSetupError,
-    ClaimSetupResponse, ReqClaimExchange, ReqClaimSetup, ReqTunnelsCreateV1, ReqTunnelsDelete, TunnelPortDetails, TunnelType,
+    AgentRunDataV1, AgentTunnelV1, ApiError, AssignedAgentCreate, ClaimAgentType, ClaimExchangeError, ClaimSetupError, ClaimSetupResponse, PortType, ReqClaimExchange,
+    ReqClaimSetup, ReqTunnelsCreate, ReqTunnelsDelete, TunnelOriginCreate, TunnelType,
 };
 use playit_api_client::PlayitApi;
 use serde::{Deserialize, Serialize};
@@ -115,22 +115,30 @@ pub async fn ensure(secret: &str, name: &str, port: u16, known: Option<&Tunnel>)
     if let Some(known) = known.filter(|known| known.owned) {
         delete(secret, known).await;
     }
-    let attr = |name: &str, value: String| AgentTunnelAttr { name: name.into(), value };
-    let created = call(api.v1_tunnels_create(ReqTunnelsCreateV1 {
-            ports: TunnelPortDetails::TunnelType(TunnelType::MinecraftJava),
-            origin: AccountTunnelOriginCreate::Agent(AgentOrigin {
-                agent_id: Some(data.agent_id),
-                config: AgentTunnelConfig { fields: vec![attr("local_ip", "127.0.0.1".into()), attr("local_port", port.to_string())] },
-            }),
-            enabled: true,
-            alloc: None,
-            name: Some(tunnel_name(name)),
-            firewall_id: None,
-        }))
-        .await
-        // Création refusée (compte sans droit, quota de tunnels…) : un tunnel fait à la main sur
-        // playit.gg vers ce port est repris au prochain démarrage par `find`.
-        .map_err(|error| format!("{error} Tu peux aussi créer sur playit.gg un tunnel « Minecraft Java » vers 127.0.0.1:{port}, il sera repris au prochain démarrage."))?;
+    // La route v1 refuse le corps de `ReqTunnelsCreateV1` (« failed to parse body », API au
+    // 9 décembre 2026) : l'ancienne route, qui veut un agent déjà connecté (`Agent::open`).
+    let request = || ReqTunnelsCreate {
+        name: Some(tunnel_name(name)),
+        tunnel_type: Some(TunnelType::MinecraftJava),
+        port_type: PortType::Tcp,
+        port_count: 1,
+        origin: TunnelOriginCreate::Agent(AssignedAgentCreate { agent_id: data.agent_id, local_ip: [127, 0, 0, 1].into(), local_port: Some(port) }),
+        enabled: true,
+        alloc: None,
+        firewall_id: None,
+        proxy_protocol: None,
+    };
+    let mut attempt = 0;
+    let created = loop {
+        match call(api.tunnels_create(request())).await {
+            // Version de l'agent pas encore connue de playit.gg juste après sa première connexion.
+            Err(error) if error.contains("AgentVersionTooOld") && attempt < 15 => attempt += 1,
+            // Création refusée (compte sans droit, quota de tunnels…) : un tunnel fait à la main sur
+            // playit.gg vers ce port est repris au prochain démarrage par `find`.
+            result => break result.map_err(|error| format!("{error} Tu peux aussi créer sur playit.gg un tunnel « Minecraft Java » vers 127.0.0.1:{port}, il sera repris au prochain démarrage."))?,
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
     // L'adresse est attribuée juste après la création.
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -200,6 +208,25 @@ impl Agent {
         }
         running.users += 1;
         Ok(())
+    }
+
+    /// Agent lancé puis tunnel du serveur prêt (retrouvé ou créé), relais compris : l'agent doit
+    /// s'être connecté pour que playit.gg accepte de créer un tunnel.
+    pub async fn open(&self, secret: &str, name: &str, port: u16, known: Option<&Tunnel>) -> Result<Tunnel, String> {
+        self.acquire(secret).await?;
+        let tunnel = match ensure(secret, name, port, known).await {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                self.release().await;
+                return Err(error);
+            }
+        };
+        // Sans attendre la relecture périodique : le relais connaît tout de suite le tunnel neuf.
+        let api = PlayitApi::create(API.into(), Some(secret.into()));
+        if let (Ok(data), Some(lookup)) = (call(api.v1_agents_rundata()).await, self.0.lock().await.lookup.clone()) {
+            lookup.update_from_run_data(&data).await;
+        }
+        Ok(tunnel)
     }
 
     pub async fn release(&self) {
@@ -310,3 +337,4 @@ mod tests {
         assert_eq!(api.claim_setup(setup).await.unwrap(), ClaimSetupResponse::WaitingForUserVisit);
     }
 }
+

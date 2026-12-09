@@ -579,12 +579,14 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
     // Tunnel prêt avant le serveur : un refus de playit.gg n'en laisse aucun tourner.
     let public = if server.public {
         let secret = tunnel::secret(&paths.root).ok_or("Associe le launcher à playit.gg pour rendre ce serveur public.")?;
-        let tunnel = tunnel::ensure(&secret, &server.name, port, server.tunnel.as_ref()).await?;
+        let tunnel = app.state::<tunnel::Agent>().open(&secret, &server.name, port, server.tunnel.as_ref()).await?;
         if server.tunnel.as_ref() != Some(&tunnel) {
             server.tunnel = Some(tunnel);
-            write(dir, &server)?;
+            if let Err(error) = write(dir, &server) {
+                app.state::<tunnel::Agent>().release().await;
+                return Err(error);
+            }
         }
-        app.state::<tunnel::Agent>().acquire(&secret).await?;
         true
     } else {
         false
@@ -1005,6 +1007,11 @@ mod tests {
         let public = timed(tunnel.address.clone()).await;
         let local = timed(format!("localhost:{}", port(&dir(&app, &id).unwrap()))).await;
         println!("statut Minecraft (connexion et échange) : médiane {public} ms par playit.gg, {local} ms en local");
+        // Laisse le serveur public ouvert pour des mesures depuis l'extérieur.
+        if let Some(seconds) = std::env::var("CLOVER_PLAYIT_HOLD").ok().and_then(|value| value.parse().ok()) {
+            println!("OUVERT {}", tunnel.address);
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+        }
 
         stop_server(id.clone(), false, app.state()).await.unwrap();
         while app.state::<Servers>().running(&id) {
