@@ -228,30 +228,30 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
         </div>
       </header>
 
-      <dl className="grid gap-2 rounded-lg border border-border bg-sunken px-4 py-3 text-sm sm:grid-cols-3">
+      <dl className="grid gap-2 rounded-lg border border-border bg-sunken px-4 py-3 text-sm">
         <div className="flex items-center gap-2">
-          <dt className="text-muted-foreground">Sur ce PC</dt>
-          <dd className="font-pixel">{local}</dd>
+          <dt className="w-32 shrink-0 text-muted-foreground">Sur ce PC</dt>
+          <dd className="min-w-0 truncate font-pixel">{local}</dd>
           <CopyButton text={local} />
         </div>
         {lanAddress && (
           <div className="flex items-center gap-2" title="Pour les joueurs connectés à la même box : le plus rapide, sans détour par Internet">
-            <dt className="flex items-center gap-1.5 text-muted-foreground">
+            <dt className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground">
               <House className="size-3.5" aria-hidden />
               Même réseau
             </dt>
-            <dd className="truncate font-pixel">{lanAddress}</dd>
+            <dd className="min-w-0 truncate font-pixel">{lanAddress}</dd>
             <CopyButton text={lanAddress} />
           </div>
         )}
         <div className="flex items-center gap-2">
-          <dt className="flex items-center gap-1.5 text-muted-foreground">
+          <dt className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground">
             <Globe className="size-3.5" aria-hidden />
             Sur Internet
           </dt>
           {internet ? (
             <>
-              <dd className="truncate font-pixel">{internet}</dd>
+              <dd className="min-w-0 truncate font-pixel">{internet}</dd>
               <CopyButton text={internet} />
             </>
           ) : (
