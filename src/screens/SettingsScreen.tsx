@@ -63,6 +63,8 @@ export type Settings = {
   // Stockage
   /** Journaux de toutes les instances supprimés au démarrage passé ce nombre de jours ; 0 : jamais. */
   logRetentionDays: number;
+  /** Fichiers téléchargés en même temps (1 à 64). */
+  parallelDownloads: number;
   /** Mods du catalogue choisis ; `null` = mods activés par défaut. */
   enabledMods?: string[] | null;
 };
@@ -636,6 +638,13 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
   );
 }
 
+const PARALLEL_DOWNLOADS = [
+  { value: 4, label: "4" },
+  { value: 8, label: "8" },
+  { value: 16, label: "16" },
+  { value: 32, label: "32" },
+];
+
 const RETENTION = [
   { value: 7, label: "7 jours" },
   { value: 14, label: "14 jours" },
@@ -668,6 +677,10 @@ function Storage({ settings, onChange, storage, onOpenGameDir, onImport, onChang
 
       <Row title="Garder les journaux" hint="Journaux et rapports de plantage de toutes les instances. Passé ce délai, ils sont supprimés au démarrage du launcher. Chaque instance peut aussi vider les siens dans ses paramètres.">
         <Segmented label="Durée de conservation des journaux" value={settings.logRetentionDays} options={RETENTION} onChange={(logRetentionDays) => onChange({ logRetentionDays })} />
+      </Row>
+
+      <Row title="Téléchargements simultanés" hint="Fichiers téléchargés en même temps pour le jeu, les mods, les modpacks et les serveurs. Baisse-le si ta connexion est lente ou partagée, monte-le sur la fibre.">
+        <Segmented label="Téléchargements simultanés" value={settings.parallelDownloads} options={PARALLEL_DOWNLOADS} onChange={(parallelDownloads) => onChange({ parallelDownloads })} />
       </Row>
 
       <Row title="Libérer de l'espace" hint="Journaux plus anciens que le délai choisi, versions de Minecraft et de Java qui ne servent plus. Tes mondes et tes captures ne sont jamais touchés.">

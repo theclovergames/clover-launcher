@@ -3,6 +3,57 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.8.0 (pas encore publiée)
+
+### Nouveautés
+
+- Nouvel onglet Serveurs : le launcher crée un serveur Minecraft Vanilla, Paper, Fabric, Forge ou
+  NeoForge sur ce PC, ou le serveur du modpack Modrinth d'une instance, avec le Java qu'il lui
+  faut, puis le démarre et l'arrête. La création affiche son avancement. La console du serveur
+  accepte les commandes, et les réglages comme les propriétés (`server.properties`) se modifient
+  depuis le launcher. Un serveur peut s'ouvrir sur Internet par playit.gg, avec une adresse fixe,
+  sans port à ouvrir sur la box ; l'adresse sur le réseau local est affichée pour les joueurs de
+  la même box. En se fermant, le launcher arrête ses serveurs proprement.
+- « Rejoindre » lance une instance de la même version (créée au besoin) directement sur le
+  serveur, qui s'ajoute à sa liste Multijoueur. Le Quick Play vers un serveur marche aussi pour
+  les instances personnelles, y compris avant Minecraft 1.20.
+- Les serveurs démarrent avec les réglages Java d'Aikar conseillés par Paper, écrivent leurs
+  régions sans bloquer le tick, et un serveur Fabric peut recevoir Lithium, FerriteCore et
+  Krypton. Pendant qu'un serveur tourne, l'ordinateur ne se met pas en veille et, sur Mac, App
+  Nap ne ralentit plus le relais playit.gg.
+- Sauvegardes des mondes en un clic, même serveur lancé, et restauration (les mondes remplacés
+  vont à la corbeille). L'onglet Fichiers parcourt le dossier du serveur, ouvre un fichier,
+  en ajoute ou en met à la corbeille.
+- Les anciens serveurs Paper qui demandent Java 8 tournent sur les Mac Apple Silicon, par
+  Rosetta 2.
+- Paramètres › Stockage : nombre de téléchargements simultanés (4 à 32, 16 par défaut).
+- Un second clic sur Console ramène à la page précédente.
+- Dans Jouer, l’activité s’affiche en barres sur les deux périodes, par jour sur 7 jours et
+  par semaine sur 3 mois.
+- Clover conserve le fichier précédent lors d’une mise à jour de mod personnel. Dans Instances ›
+  Mods, le bouton « Revenir à la version précédente » remet ce fichier et conserve l’état activé
+  ou désactivé du mod.
+- Découvrir propose les mods de CurseForge pour la version et le chargeur de l’instance. Les fichiers
+  autorisés s’installent avec leurs dépendances obligatoires. Pour les projets dont la distribution
+  est réservée à CurseForge, le launcher renvoie vers leur page.
+- Dans Instances › Mods, Clover signale les dépendances obligatoires déclarées sur Modrinth
+  qui manquent, sont désactivées ou ne correspondent pas à la version requise. L’onglet propose
+  d’activer ou d’installer la dépendance quand il peut le faire sans remplacer un mod.
+- Dans Instances › Mods, cherche un mod par son nom, son identifiant ou son fichier `.jar`.
+  Un filtre retrouve les mods activés, désactivés, indisponibles ou à mettre à jour. Tu peux
+  copier les résultats avec les versions et les états pour les envoyer au support.
+- Dans le catalogue Clover, « Reprendre les mods recommandés » remet l'instance sur la sélection
+  du serveur et ses prochaines mises à jour. Tes mods personnels gardent leurs réglages.
+
+### Corrections
+
+- Le défilement au trackpad reste dans les panneaux et ne fait plus rebondir la fenêtre entière.
+- La restauration du compte Minecraft et l’ouverture de la fenêtre continuent lorsque Discord
+  tarde à répondre. Clover met le statut Discord à jour en arrière-plan.
+- Au démarrage, la fenêtre principale propose 1 280 × 800, dans la limite de la zone disponible.
+  Elle retrouve cette taille si les dimensions mémorisées correspondent à la fenêtre agrandie ou
+  si son ancienne position la ferait sortir de l'écran.
+
 ## 0.7.13 (8 décembre 2026)
 
 ### Nouveautés

@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { opensWorldsDirectly } from "@/lib/game-versions";
-import { instanceSummary, loaderSummary } from "@/lib/instances";
+import { gameActive, instanceSummary, loaderSummary } from "@/lib/instances";
 import { formatDuration, playStats, topServers } from "@/lib/play-history";
 import { cn, formatSize } from "@/lib/utils";
 import { versionImage } from "@/lib/version-art";
@@ -144,7 +144,7 @@ export function InstanceDetail({ entry, play, running, onPlay, onPlayWorld, onEx
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {onUpdateModpack && <ModpackUpdateButton id={entry.id} disabled={play.kind !== "ready"} check={services.modpackUpdate} onUpdate={onUpdateModpack} />}
+              {onUpdateModpack && <ModpackUpdateButton id={entry.id} disabled={gameActive(play)} check={services.modpackUpdate} onUpdate={onUpdateModpack} />}
               <button type="button" onClick={() => onOpenFolder("game")} className={cn(secondaryButton, "h-11")}>
                 <FolderOpen className="size-4" aria-hidden />
                 Ouvrir le dossier
@@ -158,7 +158,7 @@ export function InstanceDetail({ entry, play, running, onPlay, onPlayWorld, onEx
                 </button>
               )}
               {onDelete && (
-                <button type="button" title="Supprimer l'instance" aria-label={`Supprimer ${entry.name}`} onClick={onDelete} disabled={play.kind !== "ready"} className={cn(iconButton, "hover:text-destructive")}>
+                <button type="button" title="Supprimer l'instance" aria-label={`Supprimer ${entry.name}`} onClick={onDelete} disabled={gameActive(play)} className={cn(iconButton, "hover:text-destructive")}>
                   <Trash2 className="size-4" aria-hidden />
                 </button>
               )}

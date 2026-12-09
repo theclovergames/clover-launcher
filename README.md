@@ -15,11 +15,14 @@ Linux et Microsoft Store).
   manifeste signé. Quand le serveur change de version, le launcher suit sans mise à jour.
 - Des instances personnelles Vanilla, Fabric, Quilt, Forge et NeoForge, avec un dossier de jeu partagé ou
   séparé.
-- Découvrir : mods, shaders, packs de ressources, datapacks et modpacks (Modrinth), mondes
-  (CurseForge), avec une page par projet. Import des modpacks `.mrpack` et CurseForge, export
+- Découvrir : mods (Modrinth et CurseForge), shaders, packs de ressources, datapacks et modpacks
+  (Modrinth), ainsi que mondes (CurseForge), avec une page par projet. Import des modpacks `.mrpack` et CurseForge, export
   d'une instance en `.mrpack`.
 - Reprise des installations du launcher officiel, de Modrinth App, de Prism Launcher, de MultiMC et
   de CurseForge.
+- Serveurs Vanilla, Paper, Fabric, Forge, NeoForge ou modpack Modrinth hébergés sur le PC du
+  joueur, avec console, réglages, sauvegardes, fichiers, adresse publique par playit.gg et
+  « Rejoindre » en un clic.
 - Skins et capes, console du jeu, partage du journal pour le support, notifications du site,
   statut Discord.
 - Liens `clover://play/<mode>` : un bouton du site lance directement un mode.

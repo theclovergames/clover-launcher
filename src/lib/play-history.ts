@@ -126,3 +126,23 @@ export function recentActivity(sessions: PlaySession[], now: Date, count: number
     streak,
   };
 }
+
+export type RecentActivityRange = "week" | "quarter";
+
+/** Une barre par jour sur 7 jours, ou par semaine sur 3 mois, jusqu'à aujourd'hui. */
+export function recentActivityChart(sessions: PlaySession[], now: Date, range: RecentActivityRange) {
+  const groupedByWeek = range === "quarter";
+  const daysPerBar = groupedByWeek ? 7 : 1;
+  const count = groupedByWeek ? 12 * 7 + ((now.getDay() + 6) % 7) + 1 : 7;
+  const { days, ...stats } = recentActivity(sessions, now, count);
+  const bars = Array.from({ length: Math.ceil(count / daysPerBar) }, (_, index) => {
+    const bucket = days.slice(index * daysPerBar, (index + 1) * daysPerBar);
+    return {
+      start: bucket[0].date,
+      end: bucket[bucket.length - 1].date,
+      seconds: bucket.reduce((sum, day) => sum + day.seconds, 0),
+      sessions: bucket.reduce((sum, day) => sum + day.sessions, 0),
+    };
+  });
+  return { ...stats, count, bars };
+}

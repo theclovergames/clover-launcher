@@ -1,33 +1,36 @@
-import { Boxes, Check, Download, ExternalLink, FileUp, Globe, Layers, Palette, Play, Puzzle, SlidersHorizontal, Sun, X } from "lucide-react";
+import { Boxes, Check, ExternalLink, FileUp, Globe, Layers, Palette, Play, Puzzle, SlidersHorizontal, Sun, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { acceptsMods, InstancePicker } from "@/components/InstancePicker";
-import { LoaderBadges } from "@/components/LoaderBadges";
-import { ModIcon } from "@/components/ModIcon";
 import { ModpackVersionSelect } from "@/components/ModpackVersionSelect";
 import { Page } from "@/components/Page";
+import { ProjectResult } from "@/components/ProjectResult";
 import { SearchField } from "@/components/SearchField";
+import { SearchPagination } from "@/components/SearchPagination";
 import { Tabs } from "@/components/Tabs";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { countBadge, primaryButton, secondaryButton } from "@/lib/buttons";
-import { CATEGORIES, CONTENT_KINDS, type ContentKind, installKey, KIND_ORDER, kindAllowed, LOADER_FILTERS, sortsFor } from "@/lib/content-kinds";
-import { opensWorldsDirectly, preferredModpackVersion } from "@/lib/game-versions";
+import { CATEGORIES, CONTENT_KINDS, type ContentKind, installKey, KIND_ORDER, kindAllowed, LOADER_FILTERS, needsLoader, sortsFor } from "@/lib/content-kinds";
+import { projectCreator } from "@/lib/creators";
+import { MODPACK_LOADERS, modpackOptions, opensWorldsDirectly } from "@/lib/game-versions";
 import { modLoader } from "@/lib/instances";
+import { DISCOVER_PAGE_SIZE } from "@/lib/pagination";
 import type { OpenProject, Route } from "@/lib/routes";
 import { cn, formatSize } from "@/lib/utils";
 import { type Confirmation, ConfirmDialog, ModpackDialog, type ModpackRequest } from "@/screens/Dialogs";
+import { CreatorScreen, type CreatorCatalog } from "@/screens/CreatorScreen";
 import { ModPage } from "@/screens/ModPage";
-import type { ContentEntry, ImportedModpack, InstanceEntry, ModpackVersion, ModrinthHit, ModrinthPage, ModrinthProject, SearchFilters, SearchSort } from "@/types";
+import type { ContentEntry, CreatorProject, CreatorRef, ImportedModpack, InstanceEntry, ModpackSelection, ModpackVersion, ModrinthHit, ModrinthPage, ModrinthProject, SearchFilters, SearchSort } from "@/types";
 
-const number = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
 const NO_FILTERS: SearchFilters = { sort: "relevance", categories: [] };
-/** Valeur de la liste des chargeurs sans filtre (une valeur vide n'est pas permise). */
+/** Onglet des modpacks sans filtre de chargeur. */
 const ALL_LOADERS = "all";
 
 const ICONS: Record<ContentKind, ComponentType<{ className?: string }>> = {
   mod: Puzzle,
+  "curseforge-mod": Puzzle,
   shader: Sun,
   resourcepack: Palette,
   datapack: Layers,
@@ -43,6 +46,8 @@ type Props = {
   onRoute: (route: DiscoverRoute) => void;
   /** Ouvre la page d'un projet. */
   onOpenProject: (project: OpenProject) => void;
+  onOpenCreator: (creator: CreatorRef) => void;
+  loadCreator: (creator: CreatorRef) => Promise<CreatorProject[]>;
   instances: InstanceEntry[];
   /** Instance visée sans autre choix : celle choisie dans le launcher. */
   defaultTarget: string;
@@ -51,9 +56,9 @@ type Props = {
   search: (kind: ContentKind, query: string, filters: SearchFilters, offset: number, instance: string) => Promise<ModrinthPage>;
   /**
    * Installe le projet ; rejette avec un message à afficher. Un monde renvoie le nom de son dossier.
-   * `version` : celle du modpack choisie sur sa page ; la dernière stable sans elle.
+   * `pack` : version et chargeur choisis pour le modpack.
    */
-  onInstall: (kind: ContentKind, projectId: string, instance: string, world?: string, version?: string) => Promise<string | void>;
+  onInstall: (kind: ContentKind, projectId: string, instance: string, world?: string, pack?: ModpackSelection) => Promise<string | void>;
   /** Installations en cours (`installKey`), tenues par `App` : elles survivent à un retour sur cet écran. */
   installing: ReadonlySet<string>;
   /** Change après chaque installation, même finie après un départ de cet écran : les « installés » sont relus. */
@@ -73,7 +78,7 @@ type Props = {
   onOpenLink: (url: string) => void;
 };
 
-type Results = { key: string; hits: ModrinthHit[]; total: number } | { key: string; error: string };
+type Results = { key: string; page: number; hits: ModrinthHit[]; total: number };
 
 /**
  * Découvrir : tout le contenu à installer (mods, shaders, packs, datapacks, mondes, modpacks), pour
@@ -81,11 +86,16 @@ type Results = { key: string; hits: ModrinthHit[]; total: number } | { key: stri
  * Le texte et les filtres de chaque type restent quand on va et vient entre la liste et une page.
  */
 export function DiscoverScreen(props: Props) {
-  const { route, instances, defaultTarget, installed, search, onInstall, installing, contentRevision, modpackVersions, worlds, progress, load, onPlayWorld, onOpenLink } = props;
-  const kind = route.kind;
+  const { route, onRoute, instances, defaultTarget, installed, search, onInstall, installing, contentRevision, modpackVersions, worlds, progress, load, loadCreator, onPlayWorld, onOpenLink } = props;
+  const kind = route.project?.kind ?? route.kind;
+  const page = route.page ?? 1;
+  const creator = route.creator;
+  const browsingCreator = Boolean(creator && !route.project);
+  const externalProject = Boolean(route.project?.external);
+  const source = creator?.source ?? (kind === "world" || kind === "curseforge-mod" ? "curseforge" : "modrinth");
   const text = CONTENT_KINDS[kind];
   // Mods et shaders demandent un loader : une instance Vanilla visée cède la place à une autre.
-  const choices = kind === "mod" || kind === "shader" ? instances.filter(acceptsMods) : instances;
+  const choices = needsLoader(kind) ? instances.filter(acceptsMods) : instances;
   const instance = choices.find((entry) => entry.id === (route.target ?? defaultTarget)) ?? choices.find((entry) => entry.id === defaultTarget) ?? choices[0];
   const id = instance?.id ?? "";
   const minecraft = instance?.minecraft ?? "";
@@ -95,13 +105,24 @@ export function DiscoverScreen(props: Props) {
   const [filtersByKind, setFiltersByKind] = useState<Partial<Record<ContentKind, SearchFilters>>>({});
   const query = queries[kind] ?? "";
   const filters = filtersByKind[kind] ?? NO_FILTERS;
-  const setFilters = (patch: Partial<SearchFilters>) => setFiltersByKind((current) => ({ ...current, [kind]: { ...filters, ...patch } }));
+  const goToPage = (next: number) => {
+    if (next === page) return;
+    setSearchError(null);
+    onRoute({ ...route, page: next === 1 ? undefined : next });
+  };
+  const setFilters = (patch: Partial<SearchFilters>) => {
+    setFiltersByKind((current) => ({ ...current, [kind]: { ...filters, ...patch } }));
+    goToPage(1);
+  };
   /** Modpacks : version de Minecraft de la nouvelle instance voulue (panneau « Nouvelle instance »). */
   const packMinecraft = kind === "modpack" ? route.minecraft : undefined;
   const searchFilters = useMemo(() => (packMinecraft ? { ...filters, version: packMinecraft } : filters), [filters, packMinecraft]);
 
   const [results, setResults] = useState<Results | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<{ key: string; page: number; message: string } | null>(null);
+  const [searchRetry, setSearchRetry] = useState(0);
+  const [creatorPage, setCreatorPage] = useState<{ creator: CreatorRef; catalog: CreatorCatalog } | null>(null);
+  const [creatorRetry, setCreatorRetry] = useState(0);
   const [installedSet, setInstalledSet] = useState<{ key: string; projects: Set<string> } | null>(null);
   const [added, setAdded] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Record<string, string>>({});
@@ -110,53 +131,65 @@ export function DiscoverScreen(props: Props) {
   /** Mondes de l'instance visée ; ceux d'une autre instance ne sont jamais proposés. */
   const [worldState, setWorldState] = useState<{ instance: string; list: ContentEntry[] } | null>(null);
   const worldList = worldState?.instance === id ? worldState.list : null;
-  /** Erreur de « Voir plus » : la liste déjà chargée reste affichée. */
-  const [moreError, setMoreError] = useState<{ key: string; message: string } | null>(null);
   const [imported, setImported] = useState<{ busy: true } | { busy: false; result?: ImportedModpack; error?: string } | null>(null);
   /** Versions du modpack ouvert (`null` : en lecture), et celle choisie pour chaque modpack. */
   const [packVersions, setPackVersions] = useState<{ project: string; list: ModpackVersion[] | null; error?: string } | null>(null);
-  const [chosenVersion, setChosenVersion] = useState<Record<string, string>>({});
+  const [chosenPack, setChosenPack] = useState<Partial<Record<string, Partial<ModpackSelection>>>>({});
   const [asking, setAsking] = useState<Confirmation | null>(null);
   const [packRequest, setPackRequest] = useState<ModpackRequest | null>(null);
   /** Résultats déjà vus, pour la page d'un projet : lien externe, taille, catalogue Clover. */
   const seen = useRef(new Map<string, ModrinthHit>());
-  /** Dernière recherche lancée : une réponse plus ancienne arrivée en retard est ignorée. */
-  const latest = useRef("");
+  const resultsList = useRef<HTMLDivElement>(null);
   const world = kind === "datapack" ? (route.world && worldList?.some((other) => other.name === route.world) ? route.world : (worldList?.[0]?.name ?? null)) : null;
-  const searchKey = `${id}:${kind}:${query}:${filters.sort}:${filters.categories.join(",")}:${packMinecraft ?? ""}`;
+  const searchKey = JSON.stringify([id, kind, query, searchFilters]);
+  const resultSet = results?.key === searchKey ? results : null;
+  const current = resultSet?.page === page ? resultSet : null;
+  const lastPage = Math.max(1, Math.ceil((resultSet?.total ?? 0) / DISCOVER_PAGE_SIZE));
+  const error = searchError?.key === searchKey && searchError.page === page ? searchError.message : null;
+  const loading = allowed && !error && !current;
 
-  const run = useCallback(async (key: string, searched: ContentKind, value: string, chosen: SearchFilters, offset: number, into: string) => {
-    latest.current = key;
-    setLoading(true);
-    setMoreError(null);
-    try {
-      const page = await search(searched, value, chosen, offset, into);
-      if (latest.current !== key) return;
-      for (const hit of page.hits) seen.current.set(`${searched}:${hit.projectId}`, hit);
-      setResults((current) =>
-        offset > 0 && current && "hits" in current && current.key === key
-          ? { key, hits: [...current.hits, ...page.hits], total: page.totalHits }
-          : { key, hits: page.hits, total: page.totalHits },
-      );
-    } catch (reason) {
-      if (latest.current !== key) return;
-      // « Voir plus » en échec : on garde les résultats et on affiche l'erreur dessous.
-      if (offset > 0) setMoreError({ key, message: String(reason) });
-      else setResults({ key, error: String(reason) });
-    } finally {
-      if (latest.current === key) setLoading(false);
-    }
-  }, [search]);
-
-  const loadedKey = results?.key;
   useEffect(() => {
-    // Retour d'une page : la liste déjà chargée reste, sans nouvelle recherche.
-    if (!allowed || !id || route.project || loadedKey === searchKey) return;
-    const timer = window.setTimeout(() => void run(searchKey, kind, query, searchFilters, 0, id), query ? 300 : 0);
-    return () => window.clearTimeout(timer);
-  }, [allowed, searchKey, loadedKey, kind, query, searchFilters, id, run, route.project]);
+    if (!creator) return;
+    let active = true;
+    setCreatorPage(null);
+    loadCreator(creator).then(
+      (projects) => active && setCreatorPage({ creator, catalog: { projects } }),
+      (reason) => active && setCreatorPage({ creator, catalog: { error: String(reason) } }),
+    );
+    return () => { active = false; };
+  }, [creator, creatorRetry, loadCreator]);
 
-  const openedPack = kind === "modpack" ? route.project?.id : undefined;
+  useEffect(() => {
+    if (!allowed || !id || creator || route.project || current) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const { hits, totalHits } = await search(kind, query, searchFilters, (page - 1) * DISCOVER_PAGE_SIZE, id);
+        if (!active) return;
+        for (const hit of hits) seen.current.set(`${kind}:${hit.projectId}`, hit);
+        setSearchError(null);
+        setResults({ key: searchKey, page, hits, total: totalHits });
+      } catch (reason) {
+        if (active) setSearchError({ key: searchKey, page, message: String(reason) });
+      }
+    }, query && !resultSet ? 300 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [allowed, current, creator, id, kind, page, query, resultSet, route.project, search, searchFilters, searchKey, searchRetry]);
+
+  useEffect(() => {
+    if (resultsList.current) resultsList.current.scrollTop = 0;
+  }, [page, searchKey]);
+
+  useEffect(() => {
+    if (!creator && !route.project && current && page > lastPage) {
+      onRoute({ ...route, page: lastPage === 1 ? undefined : lastPage });
+    }
+  }, [creator, current, lastPage, onRoute, page, route]);
+
+  const openedPack = kind === "modpack" && !externalProject ? route.project?.id : undefined;
   useEffect(() => {
     if (!openedPack) return;
     let alive = true;
@@ -170,7 +203,7 @@ export function DiscoverScreen(props: Props) {
   }, [openedPack, modpackVersions]);
 
   useEffect(() => {
-    if (kind !== "datapack" || !id) return;
+    if (kind !== "datapack" || !id || browsingCreator || externalProject) return;
     let alive = true;
     worlds(id)
       .then((list) => alive && setWorldState({ instance: id, list }))
@@ -178,11 +211,11 @@ export function DiscoverScreen(props: Props) {
     return () => {
       alive = false;
     };
-  }, [kind, id, worlds]);
+  }, [kind, id, worlds, browsingCreator, externalProject]);
 
   const installedKey = `${id}:${kind}:${world ?? ""}`;
   useEffect(() => {
-    if (!allowed || !id || kind === "modpack" || kind === "world" || (kind === "datapack" && !world)) return;
+    if (!allowed || !id || browsingCreator || externalProject || kind === "modpack" || kind === "world" || (kind === "datapack" && !world)) return;
     let alive = true;
     installed(kind, id, world ?? undefined)
       .then((projects) => alive && setInstalledSet({ key: installedKey, projects: new Set(projects) }))
@@ -190,18 +223,18 @@ export function DiscoverScreen(props: Props) {
     return () => {
       alive = false;
     };
-  }, [allowed, id, kind, world, installedKey, installed, contentRevision]);
+  }, [allowed, id, kind, world, installedKey, installed, contentRevision, browsingCreator, externalProject]);
 
   const keyOf = (projectId: string) => installKey(kind, projectId, id, world);
   const installedHere = installedSet?.key === installedKey ? installedSet.projects : null;
   const isDone = (hit: ModrinthHit) => Boolean(hit.providedByClover) || Boolean(installedHere?.has(hit.projectId)) || added.has(keyOf(hit.projectId));
 
-  const install = async (hit: ModrinthHit, version?: string) => {
+  const install = async (hit: ModrinthHit, pack?: ModpackSelection) => {
     const key = keyOf(hit.projectId);
     if (installing.has(key)) return;
     setFailed(({ [key]: _, ...rest }) => rest);
     try {
-      const folder = await onInstall(kind, hit.projectId, id, world ?? undefined, version);
+      const folder = await onInstall(kind, hit.projectId, id, world ?? undefined, pack);
       setAdded((current) => new Set(current).add(key));
       if (kind === "world" && folder) setPlayed((current) => ({ ...current, [key]: folder }));
     } catch (reason) {
@@ -216,21 +249,23 @@ export function DiscoverScreen(props: Props) {
    * déjà choisie, un modpack déjà installé demande confirmation : l'installer encore crée une
    * seconde instance.
    */
-  const requestInstall = (hit: ModrinthHit, version?: string) => {
-    if (kind !== "modpack") return void install(hit, version);
+  const packLoader = MODPACK_LOADERS.find((loader) => filters.categories.includes(loader));
+  const requestInstall = (hit: ModrinthHit, pack?: ModpackSelection) => {
+    if (kind !== "modpack") return void install(hit);
     const existing = existingPack(hit);
     if (!route.project) {
-      setPackRequest({ project: hit.projectId, title: hit.title, minecraft: packMinecraft, existing: existing?.name, onInstall: (chosen) => void install(hit, chosen) });
+      setPackRequest({ project: hit.projectId, title: hit.title, minecraft: packMinecraft, loader: packLoader, existing: existing?.name, onInstall: (chosen) => void install(hit, chosen) });
       return;
     }
-    if (!existing) return void install(hit, version);
+    if (!pack) return;
+    if (!existing) return void install(hit, pack);
     setAsking({
       title: "Modpack déjà installé",
       description: "Tu as déjà une instance de ce modpack. L'installer à nouveau en crée une seconde, sans toucher à la première.",
       detail: existing.name,
       confirm: "Installer quand même",
-      install: true,
-      onConfirm: () => void install(hit, version),
+      action: "install",
+      onConfirm: () => void install(hit, pack),
     });
   };
   const dialogs = (
@@ -250,7 +285,7 @@ export function DiscoverScreen(props: Props) {
     }
   };
   // Une fonction stable : la page d'un projet se recharge quand elle change.
-  const loadPage = useCallback((project: string) => load(kind, project), [load, kind]);
+  const loadPage = useCallback((project: string) => load(creator?.source === "curseforge" ? "world" : kind, project), [load, kind, creator?.source]);
   const importedName = imported && !imported.busy && imported.result && instances.find((entry) => entry.id === imported.result?.instance)?.name;
 
   /** Avancement affiché sur le bouton d'une installation en cours. */
@@ -261,20 +296,20 @@ export function DiscoverScreen(props: Props) {
     return "Installation…";
   };
 
-  /** Bouton d'installation d'un résultat, dans la liste et sur sa page (`version` : celle du modpack choisie). */
-  const control = (hit: ModrinthHit, version?: string, unavailable = false) => {
+  /** Bouton d'installation d'un résultat, dans la liste et sur sa page. */
+  const control = (hit: ModrinthHit, pack?: ModpackSelection, unavailable = false, className?: string) => {
     const key = keyOf(hit.projectId);
     if (hit.external) {
       const page = hit.external;
       return (
-        <button type="button" onClick={() => onOpenLink(page)} title="Son auteur ne permet de le télécharger que sur CurseForge" className={cn(secondaryButton, "relative shrink-0")}>
+        <button type="button" onClick={() => onOpenLink(page)} title="Voir le projet sur CurseForge" className={cn(secondaryButton, "relative shrink-0")}>
           <ExternalLink className="size-4" aria-hidden />
           Sur CurseForge
         </button>
       );
     }
     const folder = played[key];
-    if (kind === "world" && folder && onPlayWorld && opensWorldsDirectly(minecraft)) {
+    if (kind === "world" && folder && onPlayWorld && instance?.kind !== "quilt" && opensWorldsDirectly(minecraft)) {
       return (
         <button type="button" onClick={() => onPlayWorld(id, folder)} aria-label={`Jouer dans ${hit.title}`} className={cn(primaryButton, "relative shrink-0")}>
           <Play className="size-4 fill-current" aria-hidden />
@@ -295,9 +330,9 @@ export function DiscoverScreen(props: Props) {
       <button
         type="button"
         disabled={!allowed || busy || unavailable || (kind === "datapack" && !world)}
-        onClick={() => requestInstall(hit, version)}
+        onClick={() => requestInstall(hit, pack)}
         aria-label={`${text.install} : ${hit.title}`}
-        className={cn(primaryButton, "relative shrink-0")}
+        className={cn(primaryButton, "relative shrink-0", className)}
       >
         {busy && <Spinner className="size-4" aria-hidden />}
         {busy ? busyText() : text.install}
@@ -308,32 +343,53 @@ export function DiscoverScreen(props: Props) {
   const picker = kind !== "modpack" && choices.length > 0 && (
     <span className="flex items-center gap-2 text-xs text-muted-foreground">
       Pour
-      <InstancePicker instances={choices} value={id} onChange={(target) => props.onRoute({ ...route, target })} label="Instance où installer" className="w-60" />
+      <InstancePicker instances={choices} value={id} onChange={(target) => onRoute({ ...route, target, page: undefined })} label="Instance où installer" className="w-60" />
     </span>
   );
 
+  if (creator && !route.project) {
+    return (
+      <CreatorScreen
+        creator={creator}
+        catalog={creatorPage?.creator === creator ? creatorPage.catalog : null}
+        filter={route.creatorTab ?? "all"}
+        onFilter={(filter) => props.onRoute({ ...route, creatorTab: filter === "all" ? undefined : filter })}
+        onOpen={({ hit }, kind) => props.onOpenProject({ id: hit.projectId, title: hit.title, icon: hit.iconUrl, kind, external: hit.external })}
+        onRetry={() => setCreatorRetry((attempt) => attempt + 1)}
+      />
+    );
+  }
+
   if (route.project) {
     const project = route.project;
-    const hit = seen.current.get(`${kind}:${project.id}`) ?? { projectId: project.id, slug: project.id, title: project.title, description: "", author: "", iconUrl: project.icon, downloads: 0 };
+    const hit = (!creator ? seen.current.get(`${kind}:${project.id}`) : undefined) ?? { projectId: project.id, slug: project.id, title: project.title, description: "", author: "", iconUrl: project.icon, downloads: 0, external: project.external };
     const error = failed[keyOf(project.id)];
     // Modpack : la version à installer, la dernière stable (pour la version de Minecraft voulue) d'office.
     const versions = kind === "modpack" && packVersions?.project === project.id ? packVersions : null;
-    const chosen = chosenVersion[project.id] ?? (versions?.list ? preferredModpackVersion(versions.list, packMinecraft)?.id : undefined);
-    const noVersion = versions?.list?.length === 0;
-    const versionPicker = kind === "modpack" && (
-      <ModpackVersionSelect versions={versions?.list ?? null} value={chosen} onChange={(value) => setChosenVersion((current) => ({ ...current, [project.id]: value }))} className="h-9 w-80" />
+    const options = modpackOptions(versions?.list ?? null, packMinecraft, chosenPack[project.id] ?? { loader: packLoader });
+    const noVersion = options.versions?.length === 0;
+    const installation = kind === "modpack" && !externalProject && (
+      <div role="group" aria-label="Installation du modpack" className="w-[23rem] min-w-0 max-w-full">
+        <ModpackVersionSelect
+          options={options}
+          onChange={(choice) => setChosenPack((current) => ({ ...current, [project.id]: choice }))}
+          className="h-11 w-full"
+          detailed
+          action={control(hit, options.selection, !options.selection, "h-11")}
+        />
+      </div>
     );
     return (
       <Page>
         <ModPage
-          kind={kind === "world" ? undefined : kind}
+          kind={kind === "world" || kind === "curseforge-mod" ? undefined : kind}
           project={project.id}
           name={project.title}
           icon={project.icon}
           version={null}
           notice={
             <>
-              {kind !== "modpack" && instance && (
+              {kind !== "modpack" && !externalProject && instance && (
                 <p className="mt-4 text-[13px] text-muted-foreground">
                   S'installe dans <span className="font-semibold text-foreground">{instance.name}</span>
                   {world && ` · monde ${worldList?.find((other) => other.name === world)?.level?.name ?? world}`}
@@ -342,28 +398,23 @@ export function DiscoverScreen(props: Props) {
               )}
               {noVersion && (
                 <p className="mt-4 text-[13px] text-muted-foreground">
-                  {versions?.error ?? "Aucune version pour Fabric, Quilt, Forge ou NeoForge : ce modpack ne s'installe pas dans le launcher."}
+                  {versions?.error ?? "Aucune version pour Fabric, Forge ou NeoForge."}
                 </p>
               )}
-              {error && <p className="mt-3 rounded-lg border border-error/30 bg-error/8 px-4 py-3 text-[13px] text-error">{error}</p>}
+              {error && <p role="alert" className="mt-3 rounded-lg border border-error/30 bg-error/8 px-4 py-3 text-[13px] text-error">{error}</p>}
             </>
           }
-          actions={
-            <>
-              {versionPicker}
-              {control(hit, chosen, noVersion)}
-            </>
-          }
+          actions={installation || control(hit)}
           load={loadPage}
           onOpenLink={onOpenLink}
+          creatorSource={source}
+          onOpenCreator={props.onOpenCreator}
         />
         {dialogs}
       </Page>
     );
   }
 
-  const current = results?.key === searchKey ? results : null;
-  const hits = current && "hits" in current ? current.hits : [];
   const noWorld = kind === "datapack" && worldList !== null && worldList.length === 0;
 
   return (
@@ -383,7 +434,11 @@ export function DiscoverScreen(props: Props) {
           autoFocus
           value={query}
           disabled={!allowed}
-          onChange={(event) => setQueries((all) => ({ ...all, [kind]: event.target.value }))}
+          onChange={(event) => {
+            const value = event.target.value;
+            setQueries((all) => ({ ...all, [kind]: value }));
+            goToPage(1);
+          }}
           placeholder={text.placeholder}
         />
         {kind === "modpack" && (
@@ -412,9 +467,9 @@ export function DiscoverScreen(props: Props) {
           kind={kind}
           filters={filters}
           onChange={setFilters}
-          instanceLoader={kind === "mod" && instance ? (instance.kind === "quilt" ? "Quilt et Fabric" : modLoader(instance.kind)) : null}
+          instanceLoader={(kind === "mod" || kind === "curseforge-mod") && instance ? (instance.kind === "quilt" ? "Quilt et Fabric" : modLoader(instance.kind)) : null}
           minecraft={packMinecraft}
-          onClearMinecraft={() => props.onRoute({ ...route, minecraft: undefined })}
+          onClearMinecraft={() => onRoute({ ...route, minecraft: undefined, page: undefined })}
         />
       )}
 
@@ -444,79 +499,57 @@ export function DiscoverScreen(props: Props) {
       )}
       {noWorld && <p className="mt-3 text-xs text-error">Aucun monde dans {instance?.name ?? "cette instance"} : crée-en un en jeu, puis reviens ajouter des datapacks.</p>}
 
-      <div className="mt-4 -mx-2 min-h-0 flex-1 overflow-y-auto px-2" aria-busy={loading}>
+      <div ref={resultsList} className="mt-5 -mx-2 min-h-0 flex-1 overflow-y-auto px-2" aria-busy={loading}>
         {!allowed ? (
           <p className="px-3 py-10 text-center text-sm text-muted-foreground">
             {instance?.name ?? "Cette instance"} se lance sans mods. Choisis une autre instance pour y ajouter des {text.label.toLowerCase()}.
           </p>
-        ) : current && "error" in current ? (
-          <p className="px-3 py-10 text-center text-sm text-error">{current.error}</p>
-        ) : !current ? (
+        ) : error ? (
+          <div className="flex flex-col items-center gap-3 px-3 py-10 text-center text-sm">
+            <p role="alert" className="text-error">{error}</p>
+            <button type="button" className={secondaryButton} onClick={() => {
+              setSearchError(null);
+              setSearchRetry((attempt) => attempt + 1);
+            }}>
+              Réessayer
+            </button>
+          </div>
+        ) : !current || page > lastPage ? (
           // Frappe en attente (300 ms) ou première recherche : pas de « Aucun résultat » qui clignote.
           <p role="status" className="flex items-center justify-center gap-2 px-3 py-10 text-sm text-muted-foreground">
             <Spinner className="size-4" aria-hidden />
             Recherche…
           </p>
-        ) : hits.length === 0 && !loading ? (
+        ) : current.hits.length === 0 ? (
           <p className="px-3 py-10 text-center text-sm text-muted-foreground">Aucun résultat{kind === "modpack" ? "" : ` pour Minecraft ${minecraft}`}.</p>
         ) : (
-          <ul className="flex flex-col gap-1.5">
-            {hits.map((hit) => {
-              const error = failed[keyOf(hit.projectId)];
+          <ul className="flex flex-col gap-3 pb-2">
+            {current.hits.map((hit) => {
+              const author = projectCreator(source, hit.author, hit.authorId);
               return (
-                <li key={hit.projectId} className="relative flex items-center gap-4 px-4 py-3 [contain-intrinsic-size:auto_76px] [content-visibility:auto]">
-                  <button
-                    type="button"
-                    onClick={() => props.onOpenProject({ id: hit.projectId, title: hit.title, icon: hit.iconUrl })}
-                    aria-label={`Ouvrir la page de ${hit.title}`}
-                    className="absolute inset-0 rounded-lg border border-border bg-card transition-colors hover:bg-card-hover"
-                  />
-                  <ModIcon src={hit.iconUrl} className="pointer-events-none relative" />
-                  <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col gap-0.5">
-                    <p className="flex items-baseline gap-2 text-sm font-semibold">
-                      <span className="truncate">{hit.title}</span>
-                      {hit.author && <span className="shrink-0 text-[11px] font-normal text-muted-foreground">par {hit.author}</span>}
-                    </p>
-                    <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">{hit.description}</p>
-                    <p className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[11px] text-muted-foreground">
-                      <Download className="size-3" aria-hidden />
-                      {number.format(hit.downloads)} téléchargements
-                      {hit.size != null && ` · ${formatSize(hit.size)}`}
-                      <LoaderBadges loaders={hit.loaders} className="ml-1.5" />
-                    </p>
-                    {error && <p className="text-xs text-error">{error}</p>}
-                  </div>
-                  {control(hit)}
-                </li>
+                <ProjectResult
+                  key={hit.projectId}
+                  hit={hit}
+                  onOpen={() => props.onOpenProject({ id: hit.projectId, title: hit.title, icon: hit.iconUrl, external: hit.external })}
+                  onOpenAuthor={author ? () => props.onOpenCreator(author) : undefined}
+                  actions={control(hit)}
+                  error={failed[keyOf(hit.projectId)]}
+                />
               );
             })}
           </ul>
         )}
 
-        {moreError?.key === searchKey && <p role="alert" className="px-3 py-3 text-center text-sm text-error">{moreError.message}</p>}
-        {loading && hits.length > 0 && (
-          <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-            <Spinner className="size-4" aria-hidden />
-            Recherche…
-          </p>
-        )}
-        {!loading && current && "hits" in current && hits.length < current.total && (
-          <div className="flex justify-center py-3">
-            <button type="button" onClick={() => void run(searchKey, kind, query, searchFilters, hits.length, id)} className={secondaryButton}>
-              {moreError?.key === searchKey ? "Réessayer" : "Voir plus"}
-            </button>
-          </div>
-        )}
       </div>
+      {allowed && lastPage > 1 && page <= lastPage && <SearchPagination page={page} total={lastPage} onChange={goToPage} />}
       {dialogs}
     </Page>
   );
 }
 
-/** Tri et catégories du type ; les catégories choisies restent visibles, chacune retirable. */
 /**
  * Tri, chargeur (modpacks) et catégories de la recherche. Le chargeur est une catégorie Modrinth
- * comme les autres, choisi dans sa propre liste ; pour les mods, c'est celui de l'instance visée.
+ * comme les autres, choisi dans ses onglets ; pour les mods, c'est celui de l'instance visée.
  * `minecraft` : version voulue pour un modpack, retirable comme une catégorie.
  */
 function Filters({ kind, filters, onChange, instanceLoader, minecraft, onClearMinecraft }: { kind: ContentKind; filters: SearchFilters; onChange: (patch: Partial<SearchFilters>) => void; instanceLoader: string | null; minecraft?: string; onClearMinecraft: () => void }) {
@@ -528,7 +561,7 @@ function Filters({ kind, filters, onChange, instanceLoader, minecraft, onClearMi
   const label = (category: string) => groups.flatMap((group) => group.items).find(([id]) => id === category)?.[1] ?? category;
   const toggle = (category: string) =>
     onChange({ categories: filters.categories.includes(category) ? filters.categories.filter((other) => other !== category) : [...filters.categories, category] });
-  const chooseLoader = (value: string) => onChange({ categories: [...filters.categories.filter((category) => !isLoader(category)), ...(value === ALL_LOADERS ? [] : [value])] });
+  const chooseLoader = (value: string) => onChange({ categories: value === ALL_LOADERS ? others : [...others, value] });
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -545,19 +578,13 @@ function Filters({ kind, filters, onChange, instanceLoader, minecraft, onClearMi
         </SelectContent>
       </Select>
       {loaders.length > 0 && (
-        <Select value={loader} onValueChange={(value) => value && chooseLoader(value)}>
-          <SelectTrigger aria-label="Chargeur" className="h-8 w-44 text-[13px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL_LOADERS}>Tous les chargeurs</SelectItem>
-            {loaders.map(([id, name]) => (
-              <SelectItem key={id} value={id}>
-                {name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Tabs
+          label="Chargeur de mods"
+          className="self-center"
+          value={loader}
+          onChange={chooseLoader}
+          items={[{ id: ALL_LOADERS, label: "Tous" }, ...loaders.map(([id, label]) => ({ id, label }))]}
+        />
       )}
       {instanceLoader && (
         <span className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground" title="Seuls les mods de ce chargeur s'installent dans l'instance visée : change d'instance avec « Pour ».">

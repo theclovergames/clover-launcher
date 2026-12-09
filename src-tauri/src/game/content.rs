@@ -29,6 +29,10 @@ fn safe_archive(name: &str) -> Option<&str> {
 /// Fichier principal d'une version, vérifié par son empreinte une fois téléchargé.
 fn primary_download(version: &modrinth::Version, path: PathBuf) -> Result<Download> {
     let file = version.primary_file().ok_or(GameError::NoUpdate)?;
+    checked_download(file, path)
+}
+
+fn checked_download(file: &modrinth::File, path: PathBuf) -> Result<Download> {
     let sha512 = file.hashes.get("sha512").ok_or(GameError::NoUpdate)?;
     Ok(Download { url: file.url.clone(), path, checksum: Some(Checksum::Sha512(sha512.clone())), size: Some(file.size), executable: false })
 }
@@ -144,6 +148,8 @@ struct PackFile {
 #[derive(Debug, Deserialize)]
 struct Env {
     client: String,
+    #[serde(default)]
+    server: String,
 }
 
 impl Index {
@@ -167,15 +173,24 @@ impl Index {
         }
         Ok((minecraft.clone(), loader, version))
     }
+
+    fn check_loader(&self, wanted: ModLoader) -> Result<()> {
+        let (_, actual, _) = self.versions()?;
+        if actual != wanted {
+            return Err(GameError::InvalidVersion(format!("cette archive demande {}. Choisis une autre version du modpack pour {}.", actual.label(), wanted.label())));
+        }
+        Ok(())
+    }
 }
 
 /// Télécharge le `.mrpack` de `project` dans `dir` et lit son index : la version `version`
-/// (identifiant Modrinth) ou, sans elle, la dernière stable.
-pub async fn fetch_modpack(http: &reqwest::Client, project: &str, version: Option<&str>, dir: &Path) -> Result<(PathBuf, Index)> {
+/// (identifiant Modrinth) ou, sans elle, la dernière stable. L'index fixe le loader réel de chaque archive.
+pub async fn fetch_modpack(http: &reqwest::Client, project: &str, version: Option<&str>, loader: Option<ModLoader>, dir: &Path) -> Result<(PathBuf, Index)> {
     let version = match version {
         Some(version) => modrinth::project_version(http, project, version).await?,
         None => {
-            let mut versions = modrinth::modpack_versions(http, project).await?;
+            let loaders = loader.map_or(modrinth::MODPACK_LOADERS.as_slice(), |loader| &loader.modrinth_loaders()[..1]);
+            let mut versions = modrinth::modpack_versions(http, project, loaders).await?;
             let stable = versions.iter().position(|version| version.version_type == "release").unwrap_or(0);
             if versions.is_empty() {
                 return Err(GameError::NoUpdate);
@@ -183,11 +198,31 @@ pub async fn fetch_modpack(http: &reqwest::Client, project: &str, version: Optio
             versions.swap_remove(stable)
         }
     };
+    let primary = version.primary_file().ok_or(GameError::NoUpdate)?;
     std::fs::create_dir_all(dir)?;
-    let archive = dir.join(format!("{project}.mrpack"));
-    download_all(http, vec![primary_download(&version, archive.clone())?], &|_, _| {}).await?;
-    let index = read_index(&archive)?.ok_or_else(|| GameError::Corrupted("modrinth.index.json absent".into()))?;
-    Ok((archive, index))
+    let archive = dir.join(format!("{project}-{:016x}.mrpack", rand::random::<u64>()));
+    let alternatives = version.files.iter().filter(|file| {
+        loader.is_some() && !std::ptr::eq(*file, primary) && file.filename.to_ascii_lowercase().ends_with(".mrpack")
+    });
+    let mut first_error = None;
+    for file in std::iter::once(primary).chain(alternatives) {
+        let result = async {
+            download_all(http, vec![checked_download(file, archive.clone())?], &|_, _| {}).await?;
+            let index = read_index(&archive)?.ok_or_else(|| GameError::Corrupted("modrinth.index.json absent".into()))?;
+            if let Some(loader) = loader {
+                index.check_loader(loader)?;
+            }
+            Ok(index)
+        }.await;
+        match result {
+            Ok(index) => return Ok((archive, index)),
+            Err(error) => {
+                first_error.get_or_insert(error);
+                let _ = std::fs::remove_file(&archive);
+            }
+        }
+    }
+    Err(first_error.unwrap_or(GameError::NoUpdate))
 }
 
 /// Index d'un `.mrpack` ; `None` si l'archive n'en a pas (ce n'est pas un modpack Modrinth).
@@ -221,10 +256,12 @@ fn allowed(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some_and(|host| ALLOWED_HOSTS.contains(&host)))
 }
 
-/// Téléchargements de l'index (sauf ceux réservés au serveur), à leur place dans `game` et `mods`.
-fn pack_downloads(index: &Index, game: &Path, mods: &Path) -> Result<Vec<Download>> {
+/// Téléchargements de l'index pour le client (`server` faux) ou le serveur (sans ceux réservés à
+/// l'autre côté), à leur place dans `game` et `mods`.
+fn pack_downloads(index: &Index, server: bool, game: &Path, mods: &Path) -> Result<Vec<Download>> {
     let mut downloads = Vec::new();
-    for file in index.files.iter().filter(|file| file.env.as_ref().is_none_or(|env| env.client != "unsupported")) {
+    let wanted = |env: &Env| if server { env.server != "unsupported" } else { env.client != "unsupported" };
+    for file in index.files.iter().filter(|file| file.env.as_ref().is_none_or(wanted)) {
         let path = relative(&file.path).ok_or_else(|| GameError::InvalidVersion(format!("chemin refusé « {} »", file.path)))?;
         let url = file.downloads.iter().find(|url| allowed(url)).ok_or_else(|| GameError::InvalidVersion(format!("source refusée pour « {} »", file.path)))?;
         let checksum = match (file.hashes.get("sha512"), file.hashes.get("sha1")) {
@@ -240,8 +277,16 @@ fn pack_downloads(index: &Index, game: &Path, mods: &Path) -> Result<Vec<Downloa
 /// Pose les fichiers du modpack dans `game` et `mods` : téléchargements de l'index, puis fichiers
 /// inclus (`overrides`, puis `client-overrides` qui l'emporte).
 pub async fn install_modpack(http: &reqwest::Client, archive: &Path, index: &Index, game: &Path, mods: &Path, on_progress: &(dyn Fn(usize, usize) + Sync)) -> Result<()> {
-    download_all(http, pack_downloads(index, game, mods)?, on_progress).await?;
+    download_all(http, pack_downloads(index, false, game, mods)?, on_progress).await?;
     copy_overrides(archive, &["overrides", "client-overrides"], game, mods, true)
+}
+
+/// Pose les fichiers du modpack dans le dossier d'un serveur : téléchargements côté serveur, puis
+/// fichiers inclus (`overrides`, puis `server-overrides`).
+pub async fn install_server_pack(http: &reqwest::Client, archive: &Path, index: &Index, dir: &Path, on_progress: &(dyn Fn(usize, usize) + Sync)) -> Result<()> {
+    let mods = dir.join("mods");
+    download_all(http, pack_downloads(index, true, dir, &mods)?, on_progress).await?;
+    copy_overrides(archive, &["overrides", "server-overrides"], dir, &mods, true)
 }
 
 /// Copie les fichiers inclus dans l'archive, dossier par dossier de `folders` (le dernier l'emporte),
@@ -327,11 +372,20 @@ fn pick(versions: &[modrinth::Version], present: &HashSet<&str>) -> Result<(usiz
 /// Versions du modpack `project` faites pour `minecraft` et `loader`, de la plus récente à la plus ancienne.
 async fn pack_versions(http: &reqwest::Client, project: &str, minecraft: &str, loader: ModLoader) -> Result<Vec<modrinth::Version>> {
     let name = loader.modrinth_loaders()[0];
-    Ok(modrinth::modpack_versions(http, project)
+    Ok(modrinth::modpack_versions(http, project, &[name])
         .await?
         .into_iter()
-        .filter(|version| version.game_versions.iter().any(|game| game == minecraft) && version.loaders.iter().any(|known| known == name))
+        .filter(|version| version.game_versions.iter().any(|game| game == minecraft))
         .collect())
+}
+
+/// Version du modpack installée dans une instance (d'après ses mods `mods`), pour installer la
+/// même sur un serveur ; la dernière pour `minecraft` et `loader` si aucune ne correspond.
+pub async fn installed_pack_version(http: &reqwest::Client, project: &str, minecraft: &str, loader: ModLoader, mods: &Path) -> Result<String> {
+    let versions = pack_versions(http, project, minecraft, loader).await?;
+    let present = present_mods(http, mods).await.unwrap_or_default();
+    let index = pick(&versions, &present.iter().map(|entry| entry.version.as_str()).collect()).map_or(0, |(installed, _)| installed);
+    versions.get(index).map(|version| version.id.clone()).ok_or(GameError::NoUpdate)
 }
 
 /// Mise à jour proposée pour l'instance d'un modpack. Mêmes noms que le type `ModpackUpdate` du front.
@@ -374,13 +428,13 @@ pub async fn update_modpack(http: &reqwest::Client, project: &str, version: &str
     let versions = pack_versions(http, project, minecraft, loader).await?;
     let (installed, _) = pick(&versions, &present.iter().map(|entry| entry.version.as_str()).collect())?;
     let old = embedded(&versions[installed]);
-    let (archive, index) = fetch_modpack(http, project, Some(version), staging).await?;
+    let (archive, index) = fetch_modpack(http, project, Some(version), Some(loader), staging).await?;
     let result = async {
         let (pack_minecraft, pack_loader, loader_version) = index.versions()?;
         if pack_minecraft != minecraft || pack_loader != loader {
             return Err(GameError::InvalidVersion(format!("cette version du modpack demande Minecraft {pack_minecraft} : crée une nouvelle instance pour en changer")));
         }
-        let downloads = pack_downloads(&index, game, mods)?;
+        let downloads = pack_downloads(&index, false, game, mods)?;
         // Nouveau fichier de chaque mod, par projet : un ancien fichier désactivé le reste.
         let new_mods: HashMap<String, String> = downloads
             .iter()
@@ -462,6 +516,10 @@ mod tests {
         assert!(index(r#"{"minecraft":"1.21.1","liteloader":"1"}"#).versions().is_err());
         assert!(index(r#"{"minecraft":"1.21.1"}"#).versions().is_err());
         assert!(index(r#"{"minecraft":"1.21.1","fabric-loader":"0.16.0","forge":"52"}"#).versions().is_err());
+        let fabric = index(r#"{"minecraft":"1.21.1","fabric-loader":"0.16.0"}"#);
+        assert!(fabric.check_loader(ModLoader::Fabric).is_ok());
+        assert!(fabric.check_loader(ModLoader::Quilt).is_err());
+        assert!(fabric.check_loader(ModLoader::Forge).is_err());
     }
 
     /// Réseau : un vrai modpack et un vrai pack de ressources, posés dans un dossier temporaire.
@@ -470,7 +528,7 @@ mod tests {
     async fn installs_a_real_modpack_and_resource_pack() {
         let http = super::super::download::client();
         let dir = std::env::temp_dir().join(format!("clover-content-{}", std::process::id()));
-        let (archive, index) = fetch_modpack(&http, "fabulously-optimized", None, &dir).await.unwrap();
+        let (archive, index) = fetch_modpack(&http, "fabulously-optimized", None, Some(ModLoader::Fabric), &dir).await.unwrap();
         let (minecraft, _, _) = index.versions().unwrap();
         install_modpack(&http, &archive, &index, &dir.join("game"), &dir.join("mods"), &|_, _| {}).await.unwrap();
         assert!(std::fs::read_dir(dir.join("mods")).unwrap().count() > 10);

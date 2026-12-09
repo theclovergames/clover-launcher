@@ -1,0 +1,295 @@
+//! Adresse publique des serveurs par playit.gg. L'agent tourne dans le launcher (bibliothèque
+//! officielle `playit-agent-core`) : ni service système, ni port à ouvrir sur la box, et l'adresse
+//! IP du joueur reste cachée. Le launcher est associé une fois au compte playit.gg du joueur (page
+//! ouverte dans le navigateur) ; chaque serveur public reçoit un tunnel « Minecraft Java » dont
+//! l'adresse (`….joinmc.link`) ne change plus d'un lancement à l'autre.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use playit_agent_core::network::origin_lookup::OriginLookup;
+use playit_agent_core::playit_agent::{PlayitAgent, PlayitAgentSettings};
+use playit_api_client::api::{
+    AccountTunnelOriginCreate, AgentOrigin, AgentRunDataV1, AgentTunnelAttr, AgentTunnelConfig, AgentTunnelV1, ApiError, ClaimAgentType, ClaimExchangeError, ClaimSetupError,
+    ClaimSetupResponse, ReqClaimExchange, ReqClaimSetup, ReqTunnelsCreateV1, ReqTunnelsDelete, TunnelPortDetails, TunnelType,
+};
+use playit_api_client::PlayitApi;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+
+use crate::game::Paths;
+
+const API: &str = "https://api.playit.gg";
+/// Clé de l'agent, dans un fichier lisible du seul joueur.
+const SECRET_FILE: &str = "playit.secret";
+/// Temps laissé au joueur pour valider l'association dans son navigateur.
+const CLAIM_TIMEOUT: Duration = Duration::from_secs(600);
+/// Fréquence de relecture des tunnels de l'agent pendant qu'il tourne.
+const REFRESH: Duration = Duration::from_secs(30);
+/// Le client de playit.gg n'a pas de délai : une API figée bloquerait « Démarrer ».
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Tunnel d'un serveur et l'adresse à donner aux joueurs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tunnel {
+    pub id: String,
+    pub address: String,
+    /// Créé par le launcher : supprimé avec le serveur. Un tunnel fait à la main sur playit.gg et
+    /// repris par le serveur reste sur le compte.
+    #[serde(default)]
+    pub owned: bool,
+}
+
+/// Appel à playit.gg borné par `CALL_TIMEOUT`, erreur en français.
+async fn call<T, E: std::fmt::Debug>(request: impl std::future::Future<Output = Result<T, E>>) -> Result<T, String> {
+    tokio::time::timeout(CALL_TIMEOUT, request)
+        .await
+        .map_err(|_| "playit.gg ne répond pas : réessaie dans un instant.".to_owned())?
+        .map_err(refused)
+}
+
+fn secret_path(root: &Path) -> PathBuf {
+    root.join("servers").join(SECRET_FILE)
+}
+
+pub fn secret(root: &Path) -> Option<String> {
+    std::fs::read_to_string(secret_path(root)).ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty())
+}
+
+fn save_secret(root: &Path, secret: &str) -> std::io::Result<()> {
+    let path = secret_path(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path)?.write_all(secret.as_bytes())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, secret)
+}
+
+fn refused(error: impl std::fmt::Debug) -> String {
+    let detail = format!("{error:?}");
+    if detail.contains("RequiresVerifiedAccount") {
+        return "Vérifie l'adresse e-mail de ton compte playit.gg, puis réessaie.".into();
+    }
+    format!("playit.gg a refusé la demande ({detail}).")
+}
+
+/// Port local vers lequel pointe un tunnel (champ `local_port` de sa configuration).
+fn local_port(tunnel: &AgentTunnelV1) -> Option<u16> {
+    tunnel.agent_config.fields.iter().find(|field| field.name == "local_port").and_then(|field| field.value.trim().parse().ok())
+}
+
+/// Tunnel du serveur parmi ceux de l'agent : celui déjà noté s'il pointe toujours vers `port`,
+/// sinon un tunnel Minecraft Java vers ce port (créé à la main sur playit.gg, par exemple).
+fn find(data: &AgentRunDataV1, known: Option<&Tunnel>, port: u16) -> Option<Tunnel> {
+    let points_here = |tunnel: &&AgentTunnelV1| local_port(tunnel) == Some(port) && tunnel.disabled_reason.is_none();
+    let found = |tunnel: &AgentTunnelV1, owned: bool| Tunnel { id: tunnel.id.to_string(), address: tunnel.display_address.clone(), owned };
+    known
+        .and_then(|known| data.tunnels.iter().filter(points_here).find(|tunnel| tunnel.id.to_string() == known.id).map(|tunnel| found(tunnel, known.owned)))
+        .or_else(|| data.tunnels.iter().filter(points_here).find(|tunnel| tunnel.tunnel_type.as_deref() == Some("minecraft-java")).map(|tunnel| found(tunnel, false)))
+}
+
+/// Nom du tunnel sur playit.gg : ASCII court, faute de quoi la création est refusée.
+fn tunnel_name(name: &str) -> String {
+    let ascii: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_')).take(24).collect();
+    let ascii = ascii.trim();
+    if ascii.is_empty() { "Clover".into() } else { format!("Clover {ascii}") }
+}
+
+/// Tunnel prêt pour le serveur `name` qui écoute sur `port` : retrouvé, ou créé.
+pub async fn ensure(secret: &str, name: &str, port: u16, known: Option<&Tunnel>) -> Result<Tunnel, String> {
+    let api = PlayitApi::create(API.into(), Some(secret.into()));
+    let data = call(api.v1_agents_rundata()).await?;
+    if let Some(tunnel) = find(&data, known, port) {
+        return Ok(tunnel);
+    }
+    // Port changé depuis : l'ancien tunnel du launcher ne sert plus.
+    if let Some(known) = known.filter(|known| known.owned) {
+        delete(secret, known).await;
+    }
+    let attr = |name: &str, value: String| AgentTunnelAttr { name: name.into(), value };
+    let created = call(api.v1_tunnels_create(ReqTunnelsCreateV1 {
+            ports: TunnelPortDetails::TunnelType(TunnelType::MinecraftJava),
+            origin: AccountTunnelOriginCreate::Agent(AgentOrigin {
+                agent_id: Some(data.agent_id),
+                config: AgentTunnelConfig { fields: vec![attr("local_ip", "127.0.0.1".into()), attr("local_port", port.to_string())] },
+            }),
+            enabled: true,
+            alloc: None,
+            name: Some(tunnel_name(name)),
+            firewall_id: None,
+        }))
+        .await
+        // Création refusée (compte sans droit, quota de tunnels…) : un tunnel fait à la main sur
+        // playit.gg vers ce port est repris au prochain démarrage par `find`.
+        .map_err(|error| format!("{error} Tu peux aussi créer sur playit.gg un tunnel « Minecraft Java » vers 127.0.0.1:{port}, il sera repris au prochain démarrage."))?;
+    // L'adresse est attribuée juste après la création.
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let data = call(api.v1_agents_rundata()).await?;
+        if let Some(tunnel) = data.tunnels.iter().find(|tunnel| tunnel.id == created.id) {
+            return Ok(Tunnel { id: tunnel.id.to_string(), address: tunnel.display_address.clone(), owned: true });
+        }
+    }
+    Err("playit.gg n'a pas encore attribué d'adresse à ce serveur : relance-le dans un instant.".into())
+}
+
+/// Supprime le tunnel d'un serveur supprimé ; sans conséquence s'il n'existe plus.
+pub async fn delete(secret: &str, tunnel: &Tunnel) {
+    let Ok(tunnel_id) = tunnel.id.parse() else { return };
+    let api = PlayitApi::create(API.into(), Some(secret.into()));
+    if let Err(error) = call(api.tunnels_delete(ReqTunnelsDelete { tunnel_id })).await {
+        eprintln!("[serveurs] tunnel playit.gg non supprimé : {error}");
+    }
+}
+
+#[derive(Default)]
+struct Running {
+    users: usize,
+    lookup: Option<Arc<OriginLookup>>,
+    stop: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// Agent playit.gg partagé par les serveurs publics lancés : démarré avec le premier, arrêté avec
+/// le dernier.
+#[derive(Default)]
+pub struct Agent(tokio::sync::Mutex<Running>);
+
+impl Agent {
+    pub async fn acquire(&self, secret: &str) -> Result<(), String> {
+        // Lu avant le verrou : un playit.gg lent ne retient pas l'arrêt des autres serveurs.
+        let api = PlayitApi::create(API.into(), Some(secret.into()));
+        let data = call(api.v1_agents_rundata()).await?;
+        let mut running = self.0.lock().await;
+        if let Some(lookup) = &running.lookup {
+            // Agent déjà lancé : il apprend le tunnel du serveur qui arrive.
+            lookup.update_from_run_data(&data).await;
+        } else {
+            let lookup = Arc::new(OriginLookup::default());
+            lookup.update_from_run_data(&data).await;
+            let settings = PlayitAgentSettings { api_url: API.into(), secret_key: secret.into(), tcp_settings: Default::default(), udp_settings: Default::default() };
+            let agent = tokio::time::timeout(CALL_TIMEOUT, PlayitAgent::new(settings, lookup.clone()))
+                .await
+                .map_err(|_| "playit.gg ne répond pas : réessaie dans un instant.".to_owned())?
+                .map_err(|error| format!("Connexion à playit.gg impossible ({error:?})."))?;
+            let token = agent.cancellation_token();
+            tauri::async_runtime::spawn(agent.run());
+            let (refresh_token, refresh_lookup) = (token.clone(), lookup.clone());
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::select! {
+                        () = refresh_token.cancelled() => break,
+                        () = tokio::time::sleep(REFRESH) => {
+                            if let Ok(data) = call(api.v1_agents_rundata()).await {
+                                refresh_lookup.update_from_run_data(&data).await;
+                            }
+                        }
+                    }
+                }
+            });
+            running.lookup = Some(lookup);
+            running.stop = Some(Box::new(move || token.cancel()));
+        }
+        running.users += 1;
+        Ok(())
+    }
+
+    pub async fn release(&self) {
+        let mut running = self.0.lock().await;
+        running.users = running.users.saturating_sub(1);
+        if running.users == 0 {
+            if let Some(stop) = running.stop.take() {
+                stop();
+            }
+            running.lookup = None;
+        }
+    }
+}
+
+/// Le launcher est-il associé à un compte playit.gg ?
+#[tauri::command]
+pub fn playit_linked(app: AppHandle) -> Result<bool, String> {
+    Ok(secret(&Paths::new(&app).map_err(|e| e.to_string())?.root).is_some())
+}
+
+/// Associe le launcher au compte playit.gg du joueur : la page de validation s'ouvre dans le
+/// navigateur, la commande rend la main une fois l'association acceptée.
+#[tauri::command]
+pub async fn link_playit(app: AppHandle) -> Result<(), String> {
+    let root = Paths::new(&app).map_err(|e| e.to_string())?.root;
+    let code = format!("{:010x}", rand::random::<u64>() & 0xff_ffff_ffff);
+    app.opener().open_url(format!("https://playit.gg/claim/{code}"), None::<&str>).map_err(|e| e.to_string())?;
+    let api = PlayitApi::create(API.into(), None);
+    let deadline = Instant::now() + CLAIM_TIMEOUT;
+    let timed_out = || "L'association à playit.gg n'a pas été validée à temps : recommence.".to_owned();
+    loop {
+        let setup = ReqClaimSetup { code: code.clone(), agent_type: ClaimAgentType::SelfManaged, version: concat!("Clover Launcher ", env!("CARGO_PKG_VERSION")).into() };
+        match tokio::time::timeout(CALL_TIMEOUT, api.claim_setup(setup)).await {
+            Ok(Ok(ClaimSetupResponse::UserAccepted)) => break,
+            Ok(Ok(ClaimSetupResponse::UserRejected)) => return Err("Association refusée sur playit.gg.".into()),
+            Ok(Ok(_)) => {}
+            Ok(Err(ApiError::Fail(ClaimSetupError::CodeExpired))) => return Err(timed_out()),
+            Ok(Err(ApiError::Fail(error))) => return Err(refused(error)),
+            // Réseau ou API momentanément indisponibles : on réessaie jusqu'au délai.
+            Ok(Err(error)) => eprintln!("[playit] attente de l'association : {error:?}"),
+            Err(_) => eprintln!("[playit] attente de l'association : pas de réponse"),
+        }
+        if Instant::now() > deadline {
+            return Err(timed_out());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    loop {
+        match tokio::time::timeout(CALL_TIMEOUT, api.claim_exchange(ReqClaimExchange { code: code.clone() })).await {
+            Ok(Ok(key)) => return save_secret(&root, &key.secret_key).map_err(|e| format!("Clé playit.gg non enregistrée : {e}")),
+            Ok(Err(ApiError::Fail(ClaimExchangeError::UserRejected))) => return Err("Association refusée sur playit.gg.".into()),
+            Ok(Err(ApiError::Fail(ClaimExchangeError::CodeExpired))) => return Err(timed_out()),
+            // Pas encore acceptée, réseau ou API momentanément indisponibles : on attend encore.
+            _ if Instant::now() < deadline => tokio::time::sleep(Duration::from_secs(2)).await,
+            _ => return Err(timed_out()),
+        }
+    }
+}
+
+/// Oublie l'association ; les tunnels restent sur le compte playit.gg.
+#[tauri::command]
+pub async fn unlink_playit(app: AppHandle, agent: State<'_, Agent>) -> Result<(), String> {
+    if agent.0.lock().await.users > 0 {
+        return Err("Arrête d'abord les serveurs publics.".into());
+    }
+    let path = secret_path(&Paths::new(&app).map_err(|e| e.to_string())?.root);
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_names_stay_short_and_ascii() {
+        assert_eq!(tunnel_name("Survie de Léa 🍀"), "Clover Survie de La");
+        assert_eq!(tunnel_name("🍀"), "Clover");
+        assert!(tunnel_name(&"a".repeat(100)).len() <= 31);
+    }
+
+    /// Vérifie le dialogue avec l'API réelle : un code neuf attend la visite du joueur.
+    #[tokio::test]
+    #[ignore = "réseau"]
+    async fn a_fresh_claim_waits_for_the_player() {
+        let api = PlayitApi::create(API.into(), None);
+        let code = format!("{:010x}", rand::random::<u64>() & 0xff_ffff_ffff);
+        let setup = ReqClaimSetup { code, agent_type: ClaimAgentType::SelfManaged, version: "Clover Launcher test".into() };
+        assert_eq!(api.claim_setup(setup).await.unwrap(), ClaimSetupResponse::WaitingForUserVisit);
+    }
+}

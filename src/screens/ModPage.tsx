@@ -1,17 +1,20 @@
-import { Download, ExternalLink, RotateCcw } from "lucide-react";
+import { ExternalLink, RotateCcw } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { LoaderBadges, loaderLabel } from "@/components/LoaderBadges";
 import { ModIcon } from "@/components/ModIcon";
+import { ProjectCredits } from "@/components/ProjectCredits";
+import { ProjectGallery } from "@/components/ProjectGallery";
 import { secondaryButton } from "@/lib/buttons";
-import { minecraftRange } from "@/lib/game-versions";
+import { minecraftRange, MODPACK_LOADERS } from "@/lib/game-versions";
 import { openLink, safeHtml } from "@/lib/safe-html";
 import { cn } from "@/lib/utils";
-import type { ModrinthKind, ModrinthProject } from "@/types";
+import type { CreatorRef, CreatorSource, ModrinthKind, ModrinthProject } from "@/types";
 
 const number = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
 const day = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
+const card = "min-w-0 rounded-xl border border-border bg-card p-4";
 
 /** Mise en forme des textes longs, reprise de la fiche produit du site. */
 const prose = cn(
@@ -35,9 +38,11 @@ type Props = {
   /** Avertissement propre au mod : pas disponible, mauvaise version… */
   notice?: ReactNode;
   /** Interrupteur et boutons du mod, fournis par l'écran Mods. */
-  actions: ReactNode;
+  actions?: ReactNode;
   load: (project: string) => Promise<ModrinthProject>;
   onOpenLink: (url: string) => void;
+  onOpenCreator?: (creator: CreatorRef) => void;
+  creatorSource?: CreatorSource;
   /** Type du projet, pour le lien vers sa page Modrinth. */
   kind?: ModrinthKind;
 };
@@ -45,7 +50,7 @@ type Props = {
 type State = { kind: "loading" } | { kind: "ready"; page: ModrinthProject } | { kind: "error"; message: string };
 
 /** Page d'un mod : ce que le launcher sait déjà, complété par sa page Modrinth (galerie, liens). */
-export function ModPage({ project, name, icon, version, summary, notice, actions, load, onOpenLink, kind = "mod" }: Props) {
+export function ModPage({ project, name, icon, version, summary, notice, actions, load, onOpenLink, onOpenCreator, creatorSource = "modrinth", kind = "mod" }: Props) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -62,110 +67,85 @@ export function ModPage({ project, name, icon, version, summary, notice, actions
   }, [project, load, attempt]);
 
   const page = state.kind === "ready" ? state.page : null;
+  const loaders = page?.loaders?.filter((loader) => kind !== "modpack" || MODPACK_LOADERS.some((supported) => supported === loader));
   const descriptionHtml = useMemo(() => (page?.descriptionHtml ? safeHtml(page.descriptionHtml) : ""), [page]);
 
   return (
-    <div className="flex flex-col">
-      <header className="flex flex-wrap items-center gap-5">
-        <ModIcon src={page?.iconUrl ?? icon} className="size-16 [--mc-radius:8px]" />
-        <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <h1 className="truncate font-display text-[30px] leading-none">{name}</h1>
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            {page?.author && <span>par {page.author}</span>}
-            {page && (
-              <span className="flex items-center gap-1">
-                <Download className="size-3" aria-hidden />
-                {number.format(page.downloads)} téléchargements
-              </span>
-            )}
-            {version && <span className="font-pixel text-[10px] text-muted-foreground">{version}</span>}
-            <LoaderBadges loaders={page?.loaders} />
-          </p>
+    <div className="flex flex-col gap-4">
+      <header className={cn(card, "p-5")}>
+        <div className="flex flex-wrap items-center gap-4">
+          <ModIcon src={page?.iconUrl ?? icon} className="size-16 [--mc-radius:8px]" />
+          <div className="flex min-w-0 flex-1 basis-36 flex-col gap-2">
+            <h1 className="truncate font-display text-[30px] leading-none">{name}</h1>
+            {(version || loaders?.length) ? (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                {version && <span className="font-pixel text-[10px]">{version}</span>}
+                <LoaderBadges loaders={loaders} />
+              </p>
+            ) : null}
+          </div>
+          {actions && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </div>
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        {notice}
+        {(summary ?? page?.description) && <p className="mt-4 max-w-[70ch] text-sm leading-relaxed">{summary ?? page?.description}</p>}
       </header>
 
-      {notice}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+          {state.kind !== "ready" || state.page.gallery.length > 0 ? (
+            <section aria-label="Images" aria-busy={state.kind === "loading"} className={cn(card, "order-1")}>
+              {state.kind === "loading" && (
+                <p className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
+                  <Spinner className="size-4" aria-hidden />
+                  Chargement de la page…
+                </p>
+              )}
+              {state.kind === "error" && (
+                <div className="flex min-h-40 flex-col items-center justify-center gap-3 px-6 text-center">
+                  <p className="text-sm text-error">Impossible de charger la page du projet : {state.message}</p>
+                  <button type="button" onClick={() => setAttempt((count) => count + 1)} className={secondaryButton}>
+                    <RotateCcw className="size-4" aria-hidden />
+                    Réessayer
+                  </button>
+                </div>
+              )}
+              {state.kind === "ready" && (
+                <>
+                  <h2 className="mb-3 font-display text-lg">Galerie</h2>
+                  <div className="mx-auto max-w-[720px]">
+                    <ProjectGallery key={project} images={state.page.gallery} onOpenLink={onOpenLink} />
+                  </div>
+                </>
+              )}
+            </section>
+          ) : null}
 
-      {(summary ?? page?.description) && <p className="mt-5 max-w-[70ch] text-sm leading-relaxed">{summary ?? page?.description}</p>}
-
-      <div className="mt-6 grid grid-cols-[minmax(0,1fr)_220px] items-start gap-8">
-        <div className="flex min-w-0 flex-col gap-8">
-        <section aria-label="Images" aria-busy={state.kind === "loading"}>
-          {state.kind === "loading" && (
-            <p className="flex aspect-video items-center justify-center gap-2 rounded-lg border border-border bg-sunken text-sm text-muted-foreground">
-              <Spinner className="size-4" aria-hidden />
-              Chargement de la page…
-            </p>
+          {descriptionHtml && (
+            <section aria-labelledby="mod-description" className={cn(card, "order-3 flex flex-col gap-3")}>
+              <h2 id="mod-description" className="font-display text-lg">Description</h2>
+              <div
+                className={cn(prose, "select-text")}
+                // HTML nettoyé côté Rust, puis filtré ici par liste blanche.
+                dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+                onClick={(event) => openLink(event, onOpenLink)}
+                onAuxClick={(event) => openLink(event, onOpenLink)}
+              />
+            </section>
           )}
-          {state.kind === "error" && (
-            <div className="flex aspect-video flex-col items-center justify-center gap-3 rounded-lg border border-border bg-sunken px-6 text-center">
-              <p className="text-sm text-error">Impossible de charger la page du projet : {state.message}</p>
-              <button type="button" onClick={() => setAttempt((count) => count + 1)} className={secondaryButton}>
-                <RotateCcw className="size-4" aria-hidden />
-                Réessayer
-              </button>
-            </div>
-          )}
-          {page && page.gallery.length > 0 && <Gallery images={page.gallery} />}
-        </section>
-
-        {descriptionHtml && (
-          <section aria-labelledby="mod-description" className="flex flex-col gap-3">
-            <h2 id="mod-description" className="font-display text-xl">
-              Description
-            </h2>
-            <div
-              className={cn(prose, "select-text")}
-              // HTML nettoyé côté Rust (`modrinth::description_html`), puis filtré ici par liste blanche.
-              dangerouslySetInnerHTML={{ __html: descriptionHtml }}
-              onClick={(event) => openLink(event, onOpenLink)}
-              onAuxClick={(event) => openLink(event, onOpenLink)}
-            />
-          </section>
-        )}
         </div>
 
-        {page && <Details page={page} version={version} kind={kind} onOpenLink={onOpenLink} />}
+        {page && (
+          <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-4">
+            <ProjectCredits page={page} source={creatorSource} onOpen={onOpenCreator} className={cn(card, "order-2")} />
+            <Details page={page} version={version} kind={kind} loaders={loaders} onOpenLink={onOpenLink} />
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function Gallery({ images }: { images: ModrinthProject["gallery"] }) {
-  const [index, setIndex] = useState(0);
-  const image = images[Math.min(index, images.length - 1)];
-  return (
-    <div className="flex flex-col gap-2.5">
-      <figure className="overflow-hidden rounded-lg border border-border bg-sunken">
-        <img src={image.rawUrl ?? image.url} alt={image.title ?? ""} className="aspect-video w-full object-contain" />
-        {image.title && <figcaption className="border-t border-border px-3 py-2 text-xs text-muted-foreground">{image.title}</figcaption>}
-      </figure>
-      {images.length > 1 && (
-        <ul className="flex gap-2 overflow-x-auto p-1">
-          {images.map((other, position) => (
-            <li key={other.url} className="shrink-0">
-              <button
-                type="button"
-                aria-label={other.title ?? `Image ${position + 1}`}
-                aria-pressed={other === image}
-                onClick={() => setIndex(position)}
-                className={cn(
-                  "block overflow-hidden rounded-md border border-border opacity-60 transition-opacity hover:opacity-100",
-                  other === image && "opacity-100 outline-2 outline-offset-2 outline-[#e9e3d4] outline-solid",
-                )}
-              >
-                <img src={other.url} alt="" loading="lazy" className="h-14 w-24 object-cover" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function Details({ page, version, kind, onOpenLink }: { page: ModrinthProject; version: string | null; kind: ModrinthKind; onOpenLink: (url: string) => void }) {
+function Details({ page, version, kind, loaders, onOpenLink }: { page: ModrinthProject; version: string | null; kind: ModrinthKind; loaders?: string[]; onOpenLink: (url: string) => void }) {
   // Licence maison (« LicenseRef-Polyform-Shield-1.0.0 ») : Modrinth ne donne pas de nom.
   const license = page.license && (page.license.name || page.license.id.replace(/^LicenseRef-/, "").replace(/-/g, " "));
   const minecraft = minecraftRange(page.gameVersions ?? []);
@@ -178,25 +158,32 @@ function Details({ page, version, kind, onOpenLink }: { page: ModrinthProject; v
   ];
 
   return (
-    <aside className="flex flex-col gap-5">
-      <dl className="flex flex-col gap-3 text-[13px]">
-        {version && <Info label="Version installée">{version}</Info>}
-        {page.loaders && page.loaders.length > 0 && <Info label="Chargeurs">{page.loaders.map(loaderLabel).join(", ")}</Info>}
-        {minecraft && <Info label="Minecraft">{minecraft}</Info>}
-        {license && <Info label="Licence">{license}</Info>}
-        <Info label="Mis à jour">{day.format(new Date(page.updated))}</Info>
-      </dl>
-      <ul className="flex flex-col gap-1.5">
-        {links.map(([label, url]) => url && (
-          <li key={label}>
-            <button type="button" onClick={() => onOpenLink(url)} className={cn(secondaryButton, "w-full justify-start")}>
-              <ExternalLink className="size-4" aria-hidden />
-              {label}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </aside>
+    <>
+      <section aria-label="Informations du projet" className={cn(card, "order-4")}>
+        <h2 className="mb-3 font-display text-lg">Informations</h2>
+        <dl className="flex flex-col gap-3 text-[13px]">
+          {version && <Info label="Version installée">{version}</Info>}
+          {loaders && loaders.length > 0 && <Info label="Chargeurs">{loaders.map(loaderLabel).join(", ")}</Info>}
+          {minecraft && <Info label="Minecraft">{minecraft}</Info>}
+          {license && <Info label="Licence">{license}</Info>}
+          <Info label="Téléchargements">{number.format(page.downloads)}</Info>
+          <Info label="Mis à jour">{day.format(new Date(page.updated))}</Info>
+        </dl>
+      </section>
+      <section aria-label="Liens du projet" className={cn(card, "order-5")}>
+        <h2 className="mb-3 font-display text-lg">Liens</h2>
+        <ul className="flex flex-col gap-1.5">
+          {links.map(([label, url]) => url && (
+            <li key={label}>
+              <button type="button" onClick={() => onOpenLink(url)} className={cn(secondaryButton, "w-full justify-start")}>
+                <ExternalLink className="size-4" aria-hidden />
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
 

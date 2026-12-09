@@ -24,6 +24,13 @@ export function GameButton({
   disabled?: boolean;
   className?: string;
 }) {
+  if (state.kind === "blocked") {
+    return (
+      <button type="button" disabled title={state.reason} aria-label={`${name}. ${state.reason}`} className={cn(secondaryButton, "px-2", className)}>
+        Quilt retiré
+      </button>
+    );
+  }
   if (state.kind === "running") {
     if (state.closing === "slow") {
       return (

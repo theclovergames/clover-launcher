@@ -575,6 +575,12 @@ html[data-surface="tray-menu"] #root {
   #root {
     height: 100%;
   }
+  /* Le trackpad fait défiler les panneaux, le document ne rebondit pas autour d'eux. */
+  html,
+  body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
   body {
     @apply bg-background font-sans text-foreground antialiased;
     user-select: none;

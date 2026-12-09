@@ -51,16 +51,31 @@ trash = { version = "5", default-features = false, features = ["coinit_apartment
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
+# Tunnel playit.gg des serveurs créés dans le launcher (servers/tunnel.rs), agent embarqué : ni
+# service système ni programme à part. La version publiée sur crates.io (0.20) est dépréciée.
+playit-agent-core = { git = "https://github.com/playit-cloud/playit-agent", tag = "v2.1.0" }
+playit-api-client = { git = "https://github.com/playit-cloud/playit-agent", tag = "v2.1.0" }
+uuid = "1"
 
 
-# Paquet MSIX du Microsoft Store : détection et tâche de démarrage (msix.rs).
+# Paquet MSIX du Microsoft Store : détection et tâche de démarrage (msix.rs) ; PC gardé éveillé
+# pendant qu'un serveur tourne (servers/awake.rs).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 windows = { version = "0.61", features = ["ApplicationModel", "ApplicationModel_Activation", "Foundation", "Win32_Graphics_Dxgi"] }
+
+# Mac gardé éveillé et sans App Nap pendant qu'un serveur tourne (servers/awake.rs), déjà tirées par Tauri.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
 
 # Lanceurs du navigateur (auth.rs), déjà tirée par tauri-plugin-opener.
 [target.'cfg(target_os = "linux")'.dependencies]
 open = "5"
+
+# Application simulée pour tester les commandes de bout en bout (servers/mod.rs).
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

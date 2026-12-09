@@ -16,11 +16,17 @@ document.addEventListener("contextmenu", (event) => {
 });
 
 const surface = getCurrentWindow().label;
+const nativeWindowControls = navigator.userAgent.includes("Macintosh");
 if (surface === "tray-menu") document.documentElement.dataset.surface = "tray-menu";
 
 // Erreurs de rendu React : vers Sentry si les rapports de plantage sont acceptés, sinon ignorées.
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement, { onUncaughtError: reactErrorHandler(), onCaughtError: reactErrorHandler() }).render(
   <React.StrictMode>
-    {surface === "tray-menu" ? <TrayMenu /> : surface === "splash" ? <Splash /> : <><ErrorBoundary><App /></ErrorBoundary><ResizeHandles /></>}
+    {surface === "tray-menu" ? <TrayMenu /> : surface === "splash" ? <Splash /> : (
+      <>
+        <ErrorBoundary><App nativeWindowControls={nativeWindowControls} /></ErrorBoundary>
+        {!nativeWindowControls && <ResizeHandles />}
+      </>
+    )}
   </React.StrictMode>,
 );

@@ -95,6 +95,8 @@ async fn download_and_install(app: &AppHandle, update: &Update, downloading: &st
         .await
         .map_err(|e| format!("Téléchargement de la mise à jour impossible : {e}"))?;
     crate::splash::set(app, &format!("Installation de la version {}…", update.version), None);
+    // Sous Windows, l'installation quitte le launcher sans passer par sa fermeture habituelle.
+    crate::servers::stop_all(app).await;
     update.install(bytes).map_err(|e| format!("Installation de la mise à jour impossible : {e}"))?;
     app.restart()
 }

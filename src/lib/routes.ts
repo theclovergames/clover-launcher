@@ -5,7 +5,7 @@
  */
 import type { ContentKind } from "@/lib/content-kinds";
 import { readerTitle, type ReaderTarget } from "./news.ts";
-import type { ContentFolder, Tab } from "@/types";
+import type { ContentFolder, CreatorKind, CreatorRef, Tab } from "@/types";
 
 /** Onglet de la page d'une instance. */
 export type InstanceSection = "overview" | "mods" | ContentFolder | "settings";
@@ -14,13 +14,13 @@ export type InstanceSection = "overview" | "mods" | ContentFolder | "settings";
 export type OpenMod = { list: "catalogue" | "personal"; id: string };
 
 /** Projet ouvert depuis Découvrir : son titre et son logo s'affichent avant que sa page arrive. */
-export type OpenProject = { id: string; title: string; icon: string | null };
+export type OpenProject = { id: string; title: string; icon: string | null; kind?: ContentKind; external?: string | null };
 
 export type Route =
   | { tab: Exclude<Tab, "instances" | "discover" | "messages" | "player" | "shop" | "news"> }
   | { tab: "instances"; instance?: string; section?: InstanceSection; mod?: OpenMod }
-  /** `minecraft` : version de la nouvelle instance voulue, qui filtre les modpacks. */
-  | { tab: "discover"; kind: ContentKind; target?: string; world?: string; minecraft?: string; project?: OpenProject }
+  /** `minecraft` filtre les modpacks par version. `page` est le numéro de la page de résultats. */
+  | { tab: "discover"; kind: ContentKind; target?: string; world?: string; minecraft?: string; page?: number; creator?: CreatorRef; creatorTab?: CreatorKind; project?: OpenProject }
   /** `friend` : UUID de l'ami dont la conversation est ouverte. */
   | { tab: "messages"; friend?: string }
   /** Profil d'un autre joueur, ouvert depuis le Classement, les Messages ou les amis. */
@@ -35,13 +35,23 @@ export type OpenProduct = { id: string; name: string };
 
 export const route = (tab: Exclude<Tab, "player">): Route => (tab === "discover" ? { tab, kind: "mod" } : { tab } as Route);
 
+function discoverList({ project: _project, creator: _creator, creatorTab: _creatorTab, ...list }: Extract<Route, { tab: "discover" }>): Route {
+  return { ...list, target: list.target, world: list.world, minecraft: list.minecraft };
+}
+
 /** Page qui contient celle-ci (la liste au-dessus d'une fiche, l'instance au-dessus de son mod). */
 export function parent(current: Route): Route | null {
   if (current.tab === "instances") {
     if (current.mod) return { tab: "instances", instance: current.instance, section: current.section };
     if (current.instance) return { tab: "instances" };
   }
-  if (current.tab === "discover" && current.project) return { tab: "discover", kind: current.kind, target: current.target, world: current.world, minecraft: current.minecraft };
+  if (current.tab === "discover" && current.project) {
+    const { project: _, ...page } = current;
+    return current.creator ? page : discoverList(current);
+  }
+  if (current.tab === "discover" && current.creator) {
+    return discoverList(current);
+  }
   if (current.tab === "shop" && current.product) return { tab: "shop", category: current.category };
   if (current.tab === "news" && current.article) return { tab: "news" };
   return null;
@@ -55,6 +65,12 @@ export function back(stack: Route[]): Route[] {
 }
 
 export const canGoBack = (stack: Route[]) => stack.length > 1 || parent(stack[0]) !== null;
+
+/** Le bouton Console s'ouvre au-dessus de la page actuelle et revient à cette page au second clic. */
+export function toggleConsole(stack: Route[]): Route[] {
+  if (stack[stack.length - 1].tab !== "console") return [...stack, route("console")];
+  return stack.length > 1 ? back(stack) : [route("home")];
+}
 
 /** Noms affichés dans le fil d'Ariane. */
 export type Names = {
@@ -85,8 +101,13 @@ export function trail(current: Route, names: Names): Crumb[] {
       if (current.mod) crumbs.push({ label: names.mod(current.mod) });
     }
   } else if (current.tab === "discover") {
-    const list: Route = { tab: "discover", kind: current.kind, target: current.target, world: current.world, minecraft: current.minecraft };
-    crumbs.push({ label: names.tab("discover"), to: list }, { label: names.kind(current.kind), to: list });
+    const list = discoverList(current);
+    crumbs.push({ label: names.tab("discover"), to: list });
+    if (current.creator) {
+      crumbs.push({ label: current.creator.name, to: current.project ? parent(current) ?? undefined : undefined });
+    } else {
+      crumbs.push({ label: names.kind(current.kind), to: list });
+    }
     if (current.project) crumbs.push({ label: current.project.title });
   } else if (current.tab === "messages") {
     crumbs.push({ label: names.tab("messages"), to: { tab: "messages" } });

@@ -1,6 +1,6 @@
 import { Anvil, Box, Clover, Grid2x2, Hammer, Layers } from "lucide-react";
 
-import type { InstanceEntry, InstanceKind } from "@/types";
+import type { InstanceEntry, InstanceKind, PlayState } from "@/types";
 
 export const KINDS: Record<InstanceKind, { label: string; hint: string; Icon: typeof Box }> = {
   clover: { label: "Clover", hint: "Version et mods du serveur, toujours à jour", Icon: Clover },
@@ -13,6 +13,8 @@ export const KINDS: Record<InstanceKind, { label: string; hint: string; Icon: ty
 
 /** Instance personnelle avec son loader (Fabric, Quilt, Forge ou NeoForge) : ses mods sont ceux du joueur. */
 export const ownLoader = (kind: InstanceKind | undefined): kind is "fabric" | "quilt" | "forge" | "neoforge" => kind === "fabric" || kind === "quilt" || kind === "forge" || kind === "neoforge";
+
+export const gameActive = (play: PlayState) => play.kind === "installing" || play.kind === "running";
 
 /** Loader qui charge les mods d'une instance : Fabric pour Clover, aucun pour Vanilla. */
 export const modLoader = (kind: InstanceKind): string | null => (ownLoader(kind) ? KINDS[kind].label : kind === "clover" ? "Fabric" : null);

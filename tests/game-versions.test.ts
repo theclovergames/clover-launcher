@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupVersions, minecraftRange, opensWorldsDirectly, preferredModpackVersion, versionFamily } from "../src/lib/game-versions.ts";
+import { groupVersions, minecraftRange, modpackOptions, opensWorldsDirectly, preferredModpackVersion, versionFamily } from "../src/lib/game-versions.ts";
 
 test("les correctifs restent dans leur famille et gardent leur numéro de lancement", () => {
   const ids = ["26.1", "26.1.1", "26.1.2", "1.21", "1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.8", "1.21.10", "1.21.11", "1.20.1", "1.8.9", "1.12.2", "1.16.5", "1.17.1", "1.18.2", "1.19.4"];
@@ -40,6 +40,26 @@ test("la version d'un modpack proposée suit la version de Minecraft voulue", ()
   assert.equal(preferredModpackVersion(versions, "1.12.2")?.id, "b");
   assert.equal(preferredModpackVersion(versions)?.id, "b");
   assert.equal(preferredModpackVersion([]), undefined);
+});
+
+test("changer de chargeur conserve une version compatible ou choisit la meilleure pour Minecraft", () => {
+  const version = (id: string, loaders: string[], minecraft: string, release = true) => ({ id, name: id, number: id, loaders, gameVersions: [minecraft], release, published: "" });
+  const versions = [
+    version("fabric", ["fabric"], "1.21"),
+    version("forge", ["forge"], "1.21"),
+    version("shared", ["forge", "fabric"], "1.20.1"),
+    version("quilt", ["quilt"], "1.20.1", false),
+    version("unsupported", ["liteloader"], "1.20.1"),
+  ];
+
+  assert.deepEqual(modpackOptions(versions, "1.21").selection, { loader: "fabric", version: "fabric" });
+  const forge = modpackOptions(versions, "1.21", { loader: "forge", version: "fabric" });
+  assert.deepEqual(forge.loaders, ["fabric", "forge"]);
+  assert.deepEqual(forge.versions?.map((row) => row.id), ["forge", "shared"]);
+  assert.deepEqual(forge.selection, { loader: "forge", version: "forge" });
+  assert.deepEqual(modpackOptions(versions, "1.21", { loader: "forge", version: "shared" }).selection, { loader: "forge", version: "shared" });
+  assert.deepEqual(modpackOptions([versions[3]]), { loaders: [], versions: [], selection: undefined });
+  assert.equal(modpackOptions(null).versions, null);
 });
 
 test("préversions, snapshots et anciennes versions rejoignent leur famille, dans l'ordre", () => {

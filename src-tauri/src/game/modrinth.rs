@@ -9,10 +9,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use super::creators::{self, Member};
 use super::{GameError, Result};
 
 const API: &str = "https://api.modrinth.com/v2";
+const ORGANIZATIONS_API: &str = "https://api.modrinth.com/v3/organization";
 const TIMEOUT: Duration = Duration::from_secs(10);
+const CREDITS_TIMEOUT: Duration = Duration::from_secs(4);
 /// Résultats par page de recherche.
 const PAGE: u32 = 20;
 
@@ -69,6 +72,8 @@ pub struct Hit {
     pub title: String,
     pub description: String,
     pub author: String,
+    #[serde(default)]
+    pub author_id: Option<String>,
     pub icon_url: Option<String>,
     pub downloads: u64,
     /// Chargeurs du projet (Fabric, Forge…, Iris pour un shader), tirés de ses catégories.
@@ -125,6 +130,14 @@ pub struct Project {
     /// Auteur tel que la recherche l'affiche ; absent si elle n'a pas répondu.
     #[serde(default)]
     pub author: Option<String>,
+    #[serde(default)]
+    pub author_id: Option<String>,
+    #[serde(default, rename(deserialize = "organization"), skip_serializing)]
+    organization_id: Option<String>,
+    #[serde(skip_deserializing)]
+    pub organization: Option<Organization>,
+    #[serde(default, skip_deserializing)]
+    pub members: Vec<Member>,
     pub downloads: u64,
     pub license: Option<License>,
     pub updated: String,
@@ -138,6 +151,28 @@ pub struct Project {
     /// Page du projet hors de Modrinth (CurseForge) ; absente : sa page Modrinth.
     #[serde(default, skip_deserializing)]
     pub page_url: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct Organization {
+    id: String,
+    name: String,
+    icon_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TeamMember {
+    user: PublicUser,
+    role: String,
+    accepted: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct PublicUser {
+    id: String,
+    username: String,
+    avatar_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -196,13 +231,16 @@ impl Kind {
             Kind::Resourcepack => serde_json::json!([["project_type:resourcepack"], [version]]),
             Kind::Shader => serde_json::json!([["project_type:shader"], ["categories:iris"], [version]]),
             Kind::Datapack => serde_json::json!([["project_type:datapack"], [version]]),
-            Kind::Modpack => serde_json::json!([["project_type:modpack"], MODPACK_LOADERS.map(|loader| format!("categories:{loader}"))]),
+            Kind::Modpack => {
+                let loaders = if loaders.is_empty() { MODPACK_LOADERS.as_slice() } else { loaders };
+                serde_json::json!([["project_type:modpack"], loaders.iter().map(|loader| format!("categories:{loader}")).collect::<Vec<_>>()])
+            }
         }
     }
 }
 
-/// Chargeurs des modpacks que le launcher sait installer.
-pub const MODPACK_LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
+/// Chargeurs proposés pour l'installation de nouveaux modpacks.
+pub const MODPACK_LOADERS: [&str; 3] = ["fabric", "forge", "neoforge"];
 
 /// Chargeurs affichés, dans cet ordre : ceux des mods, puis ceux des shaders. Le reste des
 /// catégories Modrinth (« minecraft » des packs, « datapack », thèmes) n'en est pas.
@@ -301,24 +339,33 @@ pub async fn search(http: &reqwest::Client, kind: Kind, query: &str, minecraft: 
         .await?
         .error_for_status()?;
     let mut page: SearchPage = response.json().await?;
-    page.hits.iter_mut().for_each(|hit| known_loaders(&mut hit.loaders));
+    for hit in &mut page.hits {
+        known_loaders(&mut hit.loaders);
+        if kind == Kind::Modpack && loaders.is_empty() {
+            hit.loaders.retain(|loader| MODPACK_LOADERS.contains(&loader.as_str()));
+        }
+    }
     Ok(page)
 }
 
 /// Modpack qui porte exactement ce nom (casse ignorée), s'il existe.
 pub async fn modpack_named(http: &reqwest::Client, name: &str) -> Result<Option<Hit>> {
-    let page = search(http, Kind::Modpack, name, "", &[], &Filters::default(), 0).await?;
+    let page = search(http, Kind::Modpack, name, "", &["fabric", "quilt", "forge", "neoforge"], &Filters::default(), 0).await?;
     Ok(page.hits.into_iter().find(|hit| hit.title.trim().eq_ignore_ascii_case(name.trim())))
 }
 
 /// Versions d'un modpack que le launcher sait installer, de la plus récente à la plus ancienne.
-pub async fn modpack_versions(http: &reqwest::Client, project: &str) -> Result<Vec<Version>> {
+pub async fn modpack_versions(http: &reqwest::Client, project: &str, loaders: &[&str]) -> Result<Vec<Version>> {
     if !valid_project(project) {
         return Err(GameError::InvalidVersion(format!("projet Modrinth « {project} »")));
     }
-    let url = endpoint(&format!("project/{project}/version"), &[("loaders", &serde_json::json!(MODPACK_LOADERS).to_string())])?;
+    let url = endpoint(&format!("project/{project}/version"), &[("loaders", &serde_json::json!(loaders).to_string())])?;
     let mut versions: Vec<Version> = http.get(url).timeout(TIMEOUT).send().await?.error_for_status()?.json().await?;
-    versions.iter_mut().for_each(|version| known_loaders(&mut version.loaders));
+    versions.retain_mut(|version| {
+        version.loaders.retain(|loader| loaders.contains(&loader.as_str()));
+        known_loaders(&mut version.loaders);
+        !version.loaders.is_empty()
+    });
     Ok(versions)
 }
 
@@ -328,6 +375,12 @@ pub async fn project_version(http: &reqwest::Client, project: &str, version: &st
         return Err(GameError::InvalidVersion(format!("version Modrinth « {version} »")));
     }
     Ok(http.get(format!("{API}/project/{project}/version/{version}")).timeout(TIMEOUT).send().await?.error_for_status()?.json().await?)
+}
+
+/// Versions qui n'indiquent que leur identifiant dans les dépendances d'un mod.
+pub async fn versions(http: &reqwest::Client, ids: &[String]) -> Result<Vec<Version>> {
+    let url = endpoint("versions", &[("ids", &serde_json::json!(ids).to_string())])?;
+    Ok(http.get(url).timeout(TIMEOUT).send().await?.error_for_status()?.json().await?)
 }
 
 /// Dernière version de `project` (identifiant ou slug) pour l'un des `loaders` et `minecraft`
@@ -354,9 +407,7 @@ pub async fn compatible_version(http: &reqwest::Client, project: &str, loaders: 
     Ok((!versions.is_empty()).then(|| versions.swap_remove(stable)))
 }
 
-/// Page d'un mod, par identifiant ou slug. L'auteur vient de la recherche, comme dans la liste
-/// de résultats (les rôles d'équipe sont libres et ne désignent pas toujours un propriétaire) ;
-/// il est facultatif : sans lui, la page s'affiche quand même.
+/// Page d'un mod, par identifiant ou slug. Les crédits sont facultatifs pour afficher la fiche.
 pub async fn project(http: &reqwest::Client, project: &str) -> Result<Project> {
     if !valid_project(project) {
         return Err(GameError::InvalidVersion(format!("projet Modrinth « {project} »")));
@@ -366,8 +417,35 @@ pub async fn project(http: &reqwest::Client, project: &str) -> Result<Project> {
     known_loaders(&mut page.loaders);
     page.gallery.sort_by_key(|image| (!image.featured, image.ordering));
     page.description_html = description_html(&page.body);
-    page.author = author(http, &page.id).await;
+    let (author, members, organization) = tokio::join!(
+        author(http, &page.id),
+        team_members(http, &page.id),
+        organization(http, page.organization_id.as_deref()),
+    );
+    if let Some(author) = author {
+        page.author = Some(author.author);
+        page.author_id = author.author_id;
+    }
+    page.members = members.unwrap_or_default();
+    page.organization = organization;
     Ok(page)
+}
+
+async fn team_members(http: &reqwest::Client, id: &str) -> Result<Vec<Member>> {
+    let members: Vec<TeamMember> = http.get(format!("{API}/project/{id}/members")).timeout(CREDITS_TIMEOUT)
+        .send().await?.error_for_status()?.json().await?;
+    Ok(members.into_iter().filter(|member| member.accepted != Some(false)).map(|member| Member {
+        id: Some(member.user.id),
+        name: member.user.username,
+        avatar_url: member.user.avatar_url,
+        role: Some(member.role),
+    }).collect())
+}
+
+async fn organization(http: &reqwest::Client, id: Option<&str>) -> Option<Organization> {
+    let id = id.filter(|id| valid_project(id))?;
+    http.get(format!("{ORGANIZATIONS_API}/{id}")).timeout(CREDITS_TIMEOUT)
+        .send().await.ok()?.error_for_status().ok()?.json().await.ok()
 }
 
 /// Markdown de Modrinth (HTML brut permis) en HTML sûr : la page l'insère tel quel dans la
@@ -389,12 +467,126 @@ pub fn clean_html(raw: &str, base: &str) -> String {
         .to_string()
 }
 
-async fn author(http: &reqwest::Client, project_id: &str) -> Option<String> {
+async fn author(http: &reqwest::Client, project_id: &str) -> Option<Hit> {
     let facets = serde_json::json!([[format!("project_id:{project_id}")]]).to_string();
     let url = endpoint("search", &[("facets", &facets)]).ok()?;
     let response = http.get(url).timeout(TIMEOUT).send().await.ok()?.error_for_status().ok()?;
     let page: SearchPage = response.json().await.ok()?;
-    page.hits.into_iter().next().map(|hit| hit.author)
+    page.hits.into_iter().next()
+}
+
+#[derive(Deserialize)]
+struct CreatorListing {
+    id: String,
+    slug: String,
+    title: String,
+    description: String,
+    icon_url: Option<String>,
+    downloads: u64,
+    status: String,
+    project_type: String,
+    #[serde(default)]
+    all_project_types: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
+}
+
+/// Les organisations sont exposées en v3, où le résumé et les types ont des champs différents.
+#[derive(Deserialize)]
+struct OrganizationListing {
+    id: String,
+    slug: String,
+    name: String,
+    summary: String,
+    icon_url: Option<String>,
+    downloads: u64,
+    status: String,
+    project_types: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
+}
+
+impl From<OrganizationListing> for CreatorListing {
+    fn from(listing: OrganizationListing) -> Self {
+        Self {
+            id: listing.id,
+            slug: listing.slug,
+            title: listing.name,
+            description: listing.summary,
+            icon_url: listing.icon_url,
+            downloads: listing.downloads,
+            status: listing.status,
+            project_type: String::new(),
+            all_project_types: listing.project_types,
+            loaders: listing.loaders,
+        }
+    }
+}
+
+fn creator_kinds(project_type: &str, types: &[String], loaders: &[String]) -> Vec<super::creators::Kind> {
+    use super::creators::Kind;
+    let has_type = |name| if types.is_empty() { project_type == name } else { types.iter().any(|kind| kind == name) };
+    let datapack_loader = loaders.iter().any(|loader| loader == "datapack");
+    // L'API v2 peut déclarer un datapack seul comme « mod », sans chargeur de mods.
+    let legacy_datapack = types.is_empty() && datapack_loader
+        && !loaders.iter().any(|loader| ["fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str()));
+    [
+        (Kind::Mod, has_type("mod") && !legacy_datapack),
+        (Kind::Modpack, has_type("modpack")),
+        (Kind::Shader, has_type("shader")),
+        (Kind::Resourcepack, has_type("resourcepack")),
+        (Kind::Datapack, has_type("datapack") || datapack_loader),
+    ].into_iter().filter_map(|(kind, included)| included.then_some(kind)).collect()
+}
+
+/// Projets publics du compte, toutes versions de Minecraft et tous chargeurs confondus.
+pub async fn creator_projects(http: &reqwest::Client, user: &str) -> Result<Vec<creators::Project>> {
+    if !valid_project(user) {
+        return Err(GameError::InvalidVersion("identifiant de créateur Modrinth invalide".into()));
+    }
+    let url = endpoint(&format!("user/{user}/projects"), &[])?;
+    let listings: Vec<CreatorListing> = http.get(url).timeout(TIMEOUT).send().await?.error_for_status()?.json().await?;
+    Ok(published_creator_projects(listings))
+}
+
+pub async fn organization_projects(http: &reqwest::Client, id: &str) -> Result<Vec<creators::Project>> {
+    if !valid_project(id) {
+        return Err(GameError::InvalidVersion("identifiant d’organisation Modrinth invalide".into()));
+    }
+    let listings: Vec<OrganizationListing> = http.get(format!("{ORGANIZATIONS_API}/{id}/projects")).timeout(TIMEOUT)
+        .send().await?.error_for_status()?.json().await?;
+    Ok(published_creator_projects(listings.into_iter().map(CreatorListing::from)))
+}
+
+fn published_creator_projects(listings: impl IntoIterator<Item = CreatorListing>) -> Vec<creators::Project> {
+    listings
+        .into_iter()
+        .filter(|listing| matches!(listing.status.as_str(), "approved" | "archived"))
+        .filter_map(|mut listing| {
+            let kinds = creator_kinds(&listing.project_type, &listing.all_project_types, &listing.loaders);
+            if kinds.is_empty() {
+                return None;
+            }
+            known_loaders(&mut listing.loaders);
+            Some(creators::Project {
+                kinds,
+                hit: Hit {
+                    project_id: listing.id,
+                    slug: listing.slug,
+                    title: listing.title,
+                    description: listing.description,
+                    author: String::new(),
+                    author_id: None,
+                    icon_url: listing.icon_url,
+                    downloads: listing.downloads,
+                    loaders: listing.loaders,
+                    provided_by_clover: false,
+                    external: None,
+                    size: None,
+                },
+            })
+        })
+        .collect()
 }
 
 /// Projet d'un fichier du CDN de Modrinth, lu dans son adresse (`cdn.modrinth.com/data/<projet>/versions/…`).
@@ -479,6 +671,25 @@ pub async fn updates(http: &reqwest::Client, hashes: Vec<String>, minecraft: &st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn groups_creator_projects_by_published_types() {
+        use super::super::creators::Kind;
+        assert_eq!(super::creator_kinds("mod", &[], &["datapack".into()]), [Kind::Datapack]);
+        assert_eq!(super::creator_kinds("mod", &[], &["fabric".into(), "datapack".into()]), [Kind::Mod, Kind::Datapack]);
+        assert_eq!(
+            super::creator_kinds("mod", &["mod".into(), "resourcepack".into(), "plugin".into()], &[]),
+            [Kind::Mod, Kind::Resourcepack],
+        );
+        assert!(super::creator_kinds("plugin", &[], &[]).is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "réseau"]
+    async fn creator_catalog_reads_modrinth() {
+        let projects = super::creator_projects(&super::super::download::client(), "jellysquid3").await.unwrap();
+        assert!(projects.iter().any(|project| project.hit.title == "Sodium"));
+    }
+
     use super::*;
 
     #[test]
@@ -525,15 +736,22 @@ mod tests {
         assert!(!valid_project("sodium?x=1"));
     }
 
-    /// Réseau : lit la page de Sodium, auteur et galerie compris.
+    /// Réseau : lit la page de Sodium, ses membres, son organisation et le catalogue associé.
     #[tokio::test]
     #[ignore]
     async fn reads_a_real_project_page() {
-        let page = project(&reqwest::Client::new(), "sodium").await.unwrap();
+        let http = super::super::download::client();
+        let page = project(&http, "sodium").await.unwrap();
         assert_eq!(page.id, "AANobbMI");
         assert!(page.author.is_some());
         assert!(!page.gallery.is_empty());
         assert!(page.description_html.contains("<p>"));
+        assert!(page.members.iter().any(|member| member.avatar_url.is_some() && member.role.is_some()));
+        let organization = page.organization.expect("organisation de Sodium");
+        assert_eq!(organization.name, "CaffeineMC");
+        assert!(organization.icon_url.is_some());
+        let catalog = organization_projects(&http, &organization.id).await.unwrap();
+        assert!(catalog.iter().any(|entry| entry.hit.project_id == page.id));
     }
 
     #[test]
@@ -580,7 +798,7 @@ mod tests {
     #[ignore = "réseau"]
     async fn lists_modpacks_on_forge_and_neoforge() {
         let http = super::super::download::client();
-        let versions = modpack_versions(&http, "battlearmorytacz").await.unwrap();
+        let versions = modpack_versions(&http, "battlearmorytacz", &MODPACK_LOADERS).await.unwrap();
         assert!(versions.iter().any(|version| version.loaders.iter().any(|loader| loader == "forge")));
         assert!(versions.iter().all(|version| !version.id.is_empty() && version.loaders.iter().all(|loader| MODPACK_LOADERS.contains(&loader.as_str()))));
         let version = project_version(&http, "battlearmorytacz", &versions[0].id).await.unwrap();

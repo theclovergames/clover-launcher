@@ -3,9 +3,10 @@
  * Les erreurs arrivent en texte français, prêtes à afficher.
  */
 import { type Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { Instance, InstanceEntry, InstanceInput, InstanceKind, AvailableVersion, ContentEntry, ContentFolder, PlaySession } from "@/types";
+import type { Instance, InstanceEntry, InstanceInput, InstanceKind, AvailableVersion, ContentEntry, ContentFolder, CreatorProject, CreatorRef, ModpackSelection, PlaySession } from "@/types";
 
 import type { Settings, SteamState } from "@/screens/SettingsScreen";
+import type { ServerBackup, ServerEntry, ServerFile, ServerInput } from "@/lib/servers";
 import type { Availability, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
 
 export type AccountRef = { uuid: string; name: string; skinUrl: string | null };
@@ -93,6 +94,38 @@ export const api = {
   setTrayState: (available: boolean, canPlay: boolean) => invoke<void>("set_tray_state", { available, canPlay }),
   setUnreadBadge: (count: number) => invoke<void>("set_unread_badge", { count }),
   listInstances: () => invoke<InstanceEntry[]>("list_instances"),
+  listServers: () => invoke<ServerEntry[]>("list_servers"),
+  /** Installe le serveur et son Java : peut durer le temps d'un téléchargement. */
+  createServer: (input: ServerInput) => invoke<string>("create_server", { input }),
+  startServer: (id: string) => invoke<void>("start_server", { id }),
+  /** `force` coupe le serveur sans lui laisser enregistrer ses mondes. */
+  stopServer: (id: string, force = false) => invoke<void>("stop_server", { id, force }),
+  serverCommand: (id: string, command: string) => invoke<void>("server_command", { id, command }),
+  serverConsole: (id: string, after: number) => invoke<ConsoleSnapshot>("server_console", { id, after }),
+  serverProperties: (id: string) => invoke<[string, string][]>("server_properties", { id }),
+  saveServerProperties: (id: string, values: [string, string][]) => invoke<void>("save_server_properties", { id, values }),
+  updateServer: (id: string, name: string, memoryMb: number, isPublic: boolean) => invoke<void>("update_server", { id, name, memoryMb, public: isPublic }),
+  deleteServer: (id: string) => invoke<void>("delete_server", { id }),
+  openServerFolder: (id: string) => invoke<void>("open_server_folder", { id }),
+  /** Adresse IP du PC sur le réseau local, `null` hors réseau. */
+  lanAddress: () => invoke<string | null>("lan_address"),
+  serverBackups: (id: string) => invoke<ServerBackup[]>("server_backups", { id }),
+  /** Serveur lancé : ses mondes sont écrits avant l'archive (`save-off`, `save-all flush`). */
+  backupServer: (id: string) => invoke<ServerBackup>("backup_server", { id }),
+  restoreBackup: (id: string, name: string) => invoke<void>("restore_backup", { id, name }),
+  deleteBackup: (id: string, name: string) => invoke<void>("delete_backup", { id, name }),
+  /** `path` : dossier relatif au serveur, `""` pour sa racine. */
+  serverFiles: (id: string, path: string) => invoke<ServerFile[]>("server_files", { id, path }),
+  openServerFile: (id: string, path: string) => invoke<void>("open_server_file", { id, path }),
+  trashServerFile: (id: string, path: string) => invoke<void>("trash_server_file", { id, path }),
+  /** Fichiers choisis par le joueur copiés dans `path` ; renvoie leur nombre (0 s'il annule). */
+  addServerFiles: (id: string, path: string) => invoke<number>("add_server_files", { id, path }),
+  /** Instance qui rejoint le serveur (trouvée ou créée) et l'adresse à lui donner. */
+  prepareJoin: (id: string) => invoke<{ instance: string; address: string }>("prepare_join", { id }),
+  playitLinked: () => invoke<boolean>("playit_linked"),
+  /** Ouvre la page de validation playit.gg et attend que le joueur l'accepte. */
+  linkPlayit: () => invoke<void>("link_playit"),
+  unlinkPlayit: () => invoke<void>("unlink_playit"),
   instanceVersions: () => invoke<AvailableVersion[]>("instance_versions"),
   /** Octets à télécharger avant de jouer à cette version (0 si déjà installée). */
   downloadSize: (minecraft: string) => invoke<number>("download_size", { minecraft }),
@@ -105,7 +138,7 @@ export const api = {
   deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
   /** `world` : dossier d'un monde précis (ou ses datapacks). */
   openInstanceFolder: (id: string, folder: string, world?: string) => invoke<void>("open_instance_folder", { id, folder, world: world ?? null }),
-  setInstanceCatalogue: (mods: string[], instance: string) => invoke<void>("set_instance_catalogue", { mods, instance }),
+  setInstanceCatalogue: (mods: string[] | null, instance: string) => invoke<void>("set_instance_catalogue", { mods, instance }),
   playHistory: (id: string) => invoke<PlaySession[]>("play_history", { id }),
   /** Les chemins d'image deviennent des adresses du protocole `asset`, seules lisibles par la WebView. */
   instanceContent: async (id: string, folder: ContentFolder) =>
@@ -129,6 +162,8 @@ export const api = {
   playInstance: (id: string) => invoke<void>("play", { mode: null, server: null, instanceId: id }),
   /** Ouvre directement un monde solo de l'instance (Minecraft 1.20 et suivantes). */
   playWorld: (id: string, world: string) => invoke<void>("play", { mode: null, server: null, world, instanceId: id }),
+  /** Serveur créé dans le launcher (`prepareJoin`), rejoint par Quick Play. */
+  playOnServer: (id: string, address: string) => invoke<void>("play", { mode: null, server: address, instanceId: id }),
   /** Publie le journal sur mclo.gs ; renvoie l'adresse de sa page. */
   shareLog: (log: string) => invoke<string>("share_log", { log }),
   getStored: () => invoke<Stored>("get_stored"),
@@ -279,7 +314,9 @@ export const api = {
   nameAvailability: (name: string) => invoke<NameAvailability>("name_availability", { name }),
   changeName: (name: string) => invoke<Profile>("change_name", { name }),
   /** « Mes mods » de `instance`, de l'instance choisie sans elle. */
-  personalMods: (instance?: string) => invoke<PersonalMod[]>("list_personal_mods", { instance: instance ?? null }),
+  personalMods: (instance?: string, diagnose = false) => invoke<PersonalMod[]>("list_personal_mods", { instance: instance ?? null, diagnose }),
+  installModDependency: (project: string, version: string | null, instance: string) =>
+    invoke<void>("install_mod_dependency", { project, version, instance }),
   /** Octets bruts plutôt qu'un tableau JSON : un .jar pèse souvent plusieurs Mo. Dans `instance`, l'instance choisie sans elle. */
   addPersonalMod: async (file: File, instance?: string) =>
     invoke<void>("add_personal_mod", new Uint8Array(await file.arrayBuffer()), { headers: { "x-filename": encodeURIComponent(file.name), "x-instance": encodeURIComponent(instance ?? "") } }),
@@ -289,14 +326,24 @@ export const api = {
   setPersonalModEnabled: (id: string, enabled: boolean, instance?: string) => invoke<void>("set_personal_mod_enabled", { id, enabled, instance: instance ?? null }),
   /** Met à jour le mod `id`, ou sans lui tous ceux qui ont une version à installer ; renvoie leur nombre. */
   updatePersonalMods: (id: string | null, instance?: string) => invoke<number>("update_personal_mods", { id, instance: instance ?? null }),
+  rollbackPersonalMod: (id: string, instance: string) => invoke<string>("rollback_personal_mod", { id, instance }),
   /** Filtrée sur la version de Minecraft de `instance`, de l'instance choisie sans elle. */
   searchModrinth: (kind: ModrinthKind, query: string, filters: SearchFilters, offset: number, instance?: string) =>
     invoke<ModrinthPage>("search_modrinth", { kind, query, filters, offset, instance: instance ?? null }),
   modrinthProject: (project: string) => invoke<ModrinthProject>("modrinth_project", { project }),
+  creatorProjects: ({ source, id, organization }: CreatorRef) => invoke<CreatorProject[]>("creator_projects", {
+    source: organization ? "modrinth-organization" : source,
+    creator: id,
+  }),
   /** Mondes CurseForge pour la version de `instance`, de l'instance choisie sans elle. */
   searchWorlds: (query: string, filters: SearchFilters, offset: number, instance?: string) =>
     invoke<ModrinthPage>("search_worlds", { query, filters, offset, instance: instance ?? null }),
   worldPage: (project: string) => invoke<ModrinthProject>("world_page", { project }),
+  searchCurseForgeMods: (query: string, filters: SearchFilters, offset: number, instance: string) =>
+    invoke<ModrinthPage>("search_curseforge_mods", { query, filters, offset, instance }),
+  curseForgeModPage: (project: string) => invoke<ModrinthProject>("curseforge_mod_page", { project }),
+  installedCurseForgeMods: (instance: string) => invoke<string[]>("installed_curseforge_mods", { instance }),
+  installCurseForgeMod: (project: string, instance: string) => invoke<void>("install_curseforge_mod", { project, instance }),
   /** Renvoie le nom du dossier du monde posé dans l'instance. Avancement : évènement `world-progress`. */
   installWorld: (project: string, instance?: string) => invoke<string>("install_world", { project, instance: instance ?? null }),
   /** Renvoie les fichiers ajoutés (le mod et ses dépendances absentes). */
@@ -305,10 +352,14 @@ export const api = {
   installModrinthContent: (kind: ModrinthKind, project: string, world?: string, instance?: string) =>
     invoke<string>("install_modrinth_content", { kind, project, world: world ?? null, instance: instance ?? null }),
   /** Crée et choisit une instance à partir du modpack ; renvoie son identifiant. */
-  /** Versions installables d'un modpack (Fabric, Quilt, Forge, NeoForge). */
+  /** Versions installables d'un modpack (Fabric, Forge, NeoForge). */
   modpackVersions: (project: string) => invoke<ModpackVersion[]>("modpack_versions", { project }),
   /** `version` : celle choisie sur la page du modpack ; la dernière stable sans elle. */
-  installModpack: (project: string, version?: string) => invoke<string>("install_modpack", { project, version: version ?? null }),
+  installModpack: (project: string, pack?: ModpackSelection) => invoke<string>("install_modpack", {
+    project,
+    version: pack?.version ?? null,
+    loader: pack?.loader ?? null,
+  }),
   /** Version plus récente du modpack de l'instance, pour sa version de Minecraft ; `null` si elle est à jour. */
   modpackUpdate: (id: string) => invoke<ModpackUpdate | null>("modpack_update", { id }),
   /** Installe la version `version` du modpack ; les réglages du joueur et ses propres mods restent. */

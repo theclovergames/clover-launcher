@@ -15,6 +15,7 @@ mod notifications;
 mod player_name;
 mod profile;
 mod presence;
+mod servers;
 mod shop;
 mod shortcut;
 mod site;
@@ -26,6 +27,7 @@ mod storage;
 mod store;
 mod update; mod vault;
 mod weather;
+mod window_geometry;
 #[cfg(windows)]
 mod tray_popup;
 
@@ -42,7 +44,6 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Listener, Manager, State, WindowEvent};
-use tauri_plugin_window_state::StateFlags;
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
@@ -217,7 +218,7 @@ fn account_ref(profile: &auth::Profile) -> store::AccountRef {
 async fn activate(current: &CurrentSession, presence: &Presence, session: Option<auth::Session>) {
     let player = session.as_ref().map(|s| presence::Player { uuid: s.profile.uuid.clone(), name: s.profile.name.clone() });
     *current.0.lock().await = session;
-    presence.set_player(player).await;
+    presence.set_player(player);
 }
 
 #[tauri::command]
@@ -297,8 +298,9 @@ async fn save_settings(settings: store::Settings, app: AppHandle, state: State<'
     game::launch::validate_java_args(&settings.java_args)?;
     let previous = state.update(|stored| std::mem::replace(&mut stored.settings, settings.clone()))?;
     crash::set(settings.crash_reports, settings.beta_channel);
+    game::download::set_parallel(settings.parallel_downloads);
     if previous.discord_presence != settings.discord_presence {
-        presence.set_enabled(settings.discord_presence).await;
+        presence.set_enabled(settings.discord_presence);
     }
     if previous.start_with_system != settings.start_with_system {
         let enabled = settings.start_with_system;
@@ -657,9 +659,13 @@ fn remove_skin(id: String, state: State<'_, AppState>) -> Result<(), skins::Skin
 
 /// « Mes mods » de l'instance `instance`, de l'instance choisie sans elle.
 #[tauri::command]
-async fn list_personal_mods(instance: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<Vec<game::personal::PersonalMod>, game::GameError> {
+async fn list_personal_mods(instance: Option<String>, diagnose: Option<bool>, app: AppHandle, state: State<'_, AppState>) -> Result<Vec<game::personal::PersonalMod>, game::GameError> {
     let context = instances::mod_context(&app, &state.snapshot(), instance.as_deref()).await?;
-    Ok(game::personal::list(&game::download::client(), &context.paths.personal_mods, &context.disabled, &context.minecraft, context.loader).await)
+    let catalogue = diagnose.unwrap_or(false).then_some(game::mod_dependencies::Catalogue {
+        manifest: context.manifest.as_ref(),
+        enabled: Some(&context.enabled),
+    });
+    Ok(game::personal::list(&game::download::client(), &context.paths.personal_mods, &context.disabled, &context.minecraft, context.loader, catalogue).await)
 }
 
 /// Recherche sur Modrinth pour la version de Minecraft de l'instance `instance` (l'instance choisie
@@ -725,6 +731,16 @@ async fn modrinth_project(project: String, app: AppHandle) -> Result<game::modri
     Ok(page)
 }
 
+#[tauri::command]
+async fn creator_projects(source: game::creators::Source, creator: String) -> Result<Vec<game::creators::Project>, game::GameError> {
+    let http = game::download::client();
+    match source {
+        game::creators::Source::Modrinth => game::modrinth::creator_projects(&http, &creator).await,
+        game::creators::Source::ModrinthOrganization => game::modrinth::organization_projects(&http, &creator).await,
+        game::creators::Source::Curseforge => game::curseforge::creator_projects(&http, &creator).await,
+    }
+}
+
 /// Mondes CurseForge pour la version de Minecraft de l'instance `instance` (l'instance choisie
 /// sans elle).
 #[tauri::command]
@@ -744,6 +760,37 @@ async fn search_worlds(
 #[tauri::command]
 async fn world_page(project: String) -> Result<game::modrinth::Project, game::GameError> {
     game::curseforge::world_page(&game::download::client(), &project).await
+}
+
+#[tauri::command]
+async fn search_curseforge_mods(query: String, filters: game::modrinth::Filters, offset: u32, instance: String, app: AppHandle, state: State<'_, AppState>) -> Result<game::modrinth::SearchPage, game::GameError> {
+    let context = instances::mod_context(&app, &state.snapshot(), Some(&instance)).await?;
+    let mut page = game::curseforge::search_mods(&game::download::client(), &query, &context.minecraft, context.loader, &filters, offset).await?;
+    if let Some(manifest) = &context.manifest {
+        page.mark_provided(&manifest.mods_to_install(&context.enabled));
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+async fn curseforge_mod_page(project: String) -> Result<game::modrinth::Project, game::GameError> {
+    game::curseforge::project_page(&game::download::client(), game::curseforge::mod_id(&project)?).await
+}
+
+#[tauri::command]
+async fn installed_curseforge_mods(instance: String, app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>, game::GameError> {
+    let (_, paths, _) = instances::game_context(&app, &state.snapshot(), Some(&instance)).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        game::curseforge::installed_mods(&paths.personal_mods).into_keys().map(|id| id.to_string()).collect()
+    }).await.map_err(|error| game::GameError::Io(std::io::Error::other(error)))
+}
+
+#[tauri::command]
+async fn install_curseforge_mod(project: String, instance: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), game::GameError> {
+    let gate = app.state::<LaunchGate>();
+    let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning)?;
+    let context = instances::mod_context(&app, &state.snapshot(), Some(&instance)).await?;
+    game::curseforge::install_mod(&game::download::client(), game::curseforge::mod_id(&project)?, &context).await
 }
 
 /// Télécharge le monde CurseForge `project` dans les mondes de l'instance `instance` (l'instance
@@ -772,6 +819,17 @@ async fn install_world(project: String, instance: Option<String>, app: AppHandle
 async fn install_modrinth_mod(project: String, instance: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<Vec<String>, game::GameError> {
     let context = instances::mod_context(&app, &state.snapshot(), instance.as_deref()).await?;
     game::personal::install(&game::download::client(), &context.paths.personal_mods, &project, &context.minecraft, context.loader, &context.provided()).await
+}
+
+#[tauri::command]
+async fn install_mod_dependency(project: String, version: Option<String>, instance: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), game::GameError> {
+    let gate = app.state::<LaunchGate>();
+    let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning)?;
+    let context = instances::mod_context(&app, &state.snapshot(), Some(&instance)).await?;
+    game::personal::install_dependency(
+        &game::download::client(), &context.paths.personal_mods, &project, version.as_deref(),
+        (&context.minecraft, context.loader), &context.provided(),
+    ).await
 }
 
 /// Corps brut : les octets du `.jar` ; en-tête `x-filename` : son nom, encodé pour l'URL ; en-tête
@@ -825,23 +883,45 @@ async fn install_personal_dependencies(files: Vec<String>, instance: Option<Stri
 /// est donné) : celle pour la version de l'instance, ou une plus récente. Renvoie leur nombre.
 #[tauri::command]
 async fn update_personal_mods(id: Option<String>, instance: Option<String>, app: AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
+    let gate = app.state::<LaunchGate>();
+    let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning.to_string())?;
     let snapshot = state.snapshot();
     let instance = instances::resolve(&snapshot, instance.as_deref()).map_err(|e| e.to_string())?;
     let context = instances::mod_context(&app, &snapshot, Some(&instance.id)).await.map_err(|e| e.to_string())?;
     let http = game::download::client();
-    let updated = game::personal::update(&http, &context.paths.personal_mods, id.as_deref(), &context.minecraft, context.loader).await.map_err(|e| e.to_string())?;
-    if id.is_some() && updated.is_empty() {
+    let updated = game::personal::update(
+        &http, &context.paths.personal_mods, id.as_deref(), &context.minecraft, context.loader,
+        |old, new| persist_mod_rename(&state, &instance.id, old, new),
+    ).await.map_err(|e| e.to_string())?;
+    if id.is_some() && updated == 0 {
         return Err(game::GameError::NoUpdate.to_string());
     }
-    // Le nouveau fichier garde l'état activé ou désactivé de l'ancien.
+    Ok(updated)
+}
+
+#[tauri::command]
+fn rollback_personal_mod(id: String, instance: String, app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let gate = app.state::<LaunchGate>();
+    let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning.to_string())?;
+    let entry = instances::resolve(&state.snapshot(), Some(&instance)).map_err(|e| e.to_string())?;
+    let paths = instances::paths(game::Paths::new(&app).map_err(|e| e.to_string())?, &entry).map_err(|e| e.to_string())?;
+    game::mod_rollback::restore(&paths.personal_mods, &id, |old, new| {
+        persist_mod_rename(&state, &entry.id, old, new)
+    }).map_err(|e| e.to_string())
+}
+
+/// Les deux versions gardent l'état d'activation du mod sous son nouveau nom.
+fn persist_mod_rename(state: &AppState, instance: &str, old: &str, new: &str) -> game::Result<()> {
+    if old == new { return Ok(()); }
     state.update(|stored| {
-        if let Some(disabled) = instances::disabled_mut(stored, &instance.id) {
-            for name in disabled.iter_mut() {
-                if let Some((_, new)) = updated.iter().find(|(old, _)| old == name) { name.clone_from(new); }
+        if let Some(disabled) = instances::disabled_mut(stored, instance) {
+            let was_disabled = disabled.iter().any(|name| name == old);
+            disabled.retain(|name| name != old && name != new);
+            if was_disabled {
+                disabled.push(new.to_owned());
             }
         }
-    })?;
-    Ok(updated.len())
+    }).map_err(game::GameError::Refused)
 }
 
 /// Applique un skin (et une cape) au compte actif ; seul appel à l'API de skins de Mojang.
@@ -891,7 +971,7 @@ async fn change_name(name: String, state: State<'_, AppState>, current: State<'_
         *guard = Some(updated);
     }
     drop(guard);
-    presence.set_player(Some(presence::Player { uuid: profile.uuid.clone(), name: profile.name.clone() })).await;
+    presence.set_player(Some(presence::Player { uuid: profile.uuid.clone(), name: profile.name.clone() }));
     Ok(profile)
 }
 
@@ -908,9 +988,10 @@ async fn play(
 ) -> Result<(), game::GameError> {
     let gate = app.state::<LaunchGate>();
     let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning)?;
-    let session = current.fresh().await.ok_or(game::GameError::NotSignedIn)?;
     let stored = state.snapshot();
     let instance = instances::resolve(&stored, instance_id.as_deref())?;
+    instance.kind.check_play()?;
+    let session = current.fresh().await.ok_or(game::GameError::NotSignedIn)?;
     // Plusieurs instances jouent ensemble, jamais deux dans le même dossier de jeu.
     let games = app.state::<game::games::Games>();
     if games.find(&instance.id).is_some_and(|game| game.running()) {
@@ -929,6 +1010,8 @@ async fn play(
     // L'interface ne propose que des serveurs du journal Quick Play : rien d'autre n'est lancé.
     let destination = match (server, world) {
         (Some(address), _) if stored.recent_servers.iter().any(|known| known.address == address) => game::Destination::Server(address),
+        // Ou un serveur créé dans le launcher, par son adresse locale ou publique.
+        (Some(address), _) if servers::is_own_address(&state.root, &address) => game::Destination::Server(address),
         (Some(_), _) => return Err(game::GameError::UnknownServer),
         // Seulement un monde existant de ce dossier de jeu.
         (None, Some(world)) => {
@@ -968,11 +1051,12 @@ async fn play(
     let result = if instance.kind == instances::Kind::Clover {
         game::play(&app, &session, options, destination, on_join, &instance).await
     } else {
-        let world = match destination {
-            game::Destination::World(world) => Some(world),
-            _ => None,
+        let quick_play = match destination {
+            game::Destination::World(world) => Some(game::launch::QuickPlay::World(world)),
+            game::Destination::Server(address) => Some(game::launch::QuickPlay::Server(address)),
+            game::Destination::Menu | game::Destination::Mode(_) => None,
         };
-        instances::play_personal(&app, &session, options, &instance, world, on_join).await
+        instances::play_personal(&app, &session, options, &instance, quick_play, on_join).await
     };
     if result.is_err() {
         app.state::<history::History>().cancel(&state.root, &instance.id);
@@ -1058,6 +1142,18 @@ pub fn run() {
     // Rapports de plantage : client prêt dès le départ, muet tant que les réglages (lus dans
     // `setup`) ne donnent pas l'accord du joueur.
     let _crash_reports = crash::init();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        if let Some(window) = context.config_mut().app.windows.iter_mut().find(|window| window.label == "main") {
+            window.decorations = true;
+            window.title_bar_style = tauri::TitleBarStyle::Overlay;
+            window.hidden_title = true;
+            window.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: 16.0, y: 20.0 });
+        }
+        context
+    };
     tauri::Builder::default()
         // En premier : une seconde instance réaffiche la fenêtre existante puis se ferme.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -1078,7 +1174,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_denylist(&["tray-menu", "splash"])
-                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .skip_initial_state("main")
+                .with_state_flags(window_geometry::FLAGS)
                 .build(),
         )
         .manage(CurrentSession::default())
@@ -1086,11 +1183,18 @@ pub fn run() {
         .manage(AccountSwitch::default())
         .manage(shortcut::LaunchRequest::from_env())
         .manage(import::Detected::default())
-        .manage(Presence::default())
+        .manage(Presence::start())
         .manage(notifications::SiteTokens::default())
         .manage(update::PendingUpdate::default())
         .manage(splash::Splash::default())
+        .manage(servers::Servers::default())
+        .manage(servers::tunnel::Agent::default())
         .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = window_geometry::restore(&window) {
+                    eprintln!("[fenêtre] restauration impossible : {error}");
+                }
+            }
             // Liens `clover://` : sous macOS, ils arrivent par le plugin et non en argument. Sous
             // Windows et Linux, l'installeur déclare le schéma ; l'AppImage (et le développement
             // sous Windows) le déclarent à l'exécution.
@@ -1138,6 +1242,7 @@ pub fn run() {
                 tauri::async_runtime::spawn_blocking(move || storage::purge_logs(&root, retention));
             }
             crash::set(stored.settings.crash_reports, stored.settings.beta_channel);
+            game::download::set_parallel(stored.settings.parallel_downloads);
             app.manage(AppState { stored: SyncMutex::new(stored), path, root: root.clone() });
             // Parties laissées par un launcher fermé entre-temps : la console d'un jeu toujours
             // ouvert est reprise ; sinon on repart à vide, la partie précédente reste dans les
@@ -1244,21 +1349,14 @@ pub fn run() {
             // Dernier Minecraft fermé : retour à « Dans le launcher ».
             let handle = app.handle().clone();
             app.listen("game-exited", move |_| {
-                let handle = handle.clone();
                 if handle.state::<game::games::Games>().any_running() {
                     return;
                 }
-                tauri::async_runtime::spawn(async move {
-                    handle.state::<Presence>().set_state(presence::State::Launcher).await;
-                });
+                handle.state::<Presence>().set_state(presence::State::Launcher);
             });
-            let handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let presence = handle.state::<Presence>();
-                presence.set_state(presence::State::Launcher).await;
-                presence.set_enabled(discord).await;
-                presence.keep_alive().await;
-            });
+            let presence = app.state::<Presence>();
+            presence.set_state(presence::State::Launcher);
+            presence.set_enabled(discord);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1351,12 +1449,19 @@ pub fn run() {
             remove_personal_mod,
             set_personal_mod_enabled,
             update_personal_mods,
+            rollback_personal_mod,
             install_personal_dependencies,
             search_modrinth,
             modrinth_project,
             install_modrinth_mod,
+            install_mod_dependency,
             search_worlds,
             world_page,
+            creator_projects,
+            search_curseforge_mods,
+            curseforge_mod_page,
+            installed_curseforge_mods,
+            install_curseforge_mod,
             install_world,
             play,
             instances::list_instances,
@@ -1398,9 +1503,39 @@ pub fn run() {
             install_update,
             app_ready,
             splash_status,
+            servers::list_servers,
+            servers::create_server,
+            servers::start_server,
+            servers::stop_server,
+            servers::server_command,
+            servers::server_console,
+            servers::server_properties,
+            servers::save_server_properties,
+            servers::update_server,
+            servers::delete_server,
+            servers::open_server_folder,
+            servers::lan_address,
+            servers::prepare_join,
+            servers::files::server_backups,
+            servers::files::backup_server,
+            servers::files::restore_backup,
+            servers::files::delete_backup,
+            servers::files::server_files,
+            servers::files::open_server_file,
+            servers::files::trash_server_file,
+            servers::files::add_server_files,
+            servers::tunnel::playit_linked,
+            servers::tunnel::link_playit,
+            servers::tunnel::unlink_playit,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // Les serveurs lancés enregistrent leurs mondes avant que le launcher ne se ferme.
+            if let tauri::RunEvent::Exit = event {
+                servers::shutdown(app);
+            }
+        });
 }
 
 #[cfg(test)]

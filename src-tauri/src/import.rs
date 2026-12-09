@@ -8,7 +8,7 @@
 //! leur empreinte, sont activés par l'interface plutôt que copiés ; les autres mods Fabric sont
 //! copiés dans « Mes mods » de l'instance Clover, avec les réglages des mods (`config/`).
 //!
-//! Une installation Vanilla, Fabric, Quilt, Forge ou NeoForge peut aussi devenir une nouvelle instance
+//! Une installation Vanilla, Fabric, Forge ou NeoForge peut aussi devenir une nouvelle instance
 //! personnelle (`import_as_instance`) : même version, dossier séparé, tous les mods faits pour son
 //! loader copiés, et le logo du modpack pour la reconnaître.
 
@@ -982,17 +982,18 @@ fn found(detected: &Detected, id: &str) -> Result<Found, String> {
     detected.0.lock().expect("import").installations.iter().find(|found| found.id == id).cloned().ok_or_else(|| "Installation introuvable : relance la recherche.".into())
 }
 
-/// Type d'instance Clover pour le loader d'une installation : l'import reprend Vanilla, Fabric,
-/// Quilt, Forge et NeoForge.
+/// Type de la nouvelle instance pour le loader d'une installation détectée.
 fn instance_kind(loader: Option<&str>) -> Result<instances::Kind, String> {
     let Some(loader) = loader else { return Ok(instances::Kind::Vanilla) };
-    match loader.to_ascii_lowercase().as_str() {
-        "fabric" => Ok(instances::Kind::Fabric),
-        "quilt" => Ok(instances::Kind::Quilt),
-        "forge" => Ok(instances::Kind::Forge),
-        "neoforge" => Ok(instances::Kind::NeoForge),
-        _ => Err(format!("Instance {loader} : l'import reprend Vanilla, Fabric, Quilt, Forge et NeoForge. Crée une instance à la main puis ajoute-y ses mods.")),
-    }
+    let kind = match loader.to_ascii_lowercase().as_str() {
+        "fabric" => instances::Kind::Fabric,
+        "quilt" => instances::Kind::Quilt,
+        "forge" => instances::Kind::Forge,
+        "neoforge" => instances::Kind::NeoForge,
+        _ => return Err(format!("Instance {loader} : l'import prend en charge les nouvelles instances Vanilla, Fabric, Forge et NeoForge.")),
+    };
+    kind.check_new().map_err(|error| error.to_string())?;
+    Ok(kind)
 }
 
 /// Version du loader d'une nouvelle instance : celle de l'autre launcher si elle est encore publiée
@@ -1225,7 +1226,7 @@ mod tests {
         assert_eq!(pick_loader(&versions, None).as_deref(), Some("47.4.0"));
         assert_eq!(pick_loader(&[], Some("47.2.0")), None);
         assert_eq!(instance_kind(Some("NeoForge")), Ok(instances::Kind::NeoForge));
-        assert_eq!(instance_kind(Some("Quilt")), Ok(instances::Kind::Quilt));
+        assert!(instance_kind(Some("Quilt")).is_err());
         assert!(instance_kind(Some("LiteLoader")).is_err());
     }
 

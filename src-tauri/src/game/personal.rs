@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::download::{download_all, Checksum, Download};
+use super::mod_dependencies::{self, Catalogue, Issue};
+use super::mod_rollback;
 use super::modrinth;
 use super::{GameError, Result};
 
@@ -38,6 +40,9 @@ pub struct PersonalMod {
     /// Version plus récente publiée sur Modrinth pour la version et le loader de l'instance, pour un
     /// mod qui se charge déjà.
     pub newer: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_issues: Vec<Issue>,
+    pub can_rollback: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -52,7 +57,8 @@ pub enum Status {
 }
 
 /// Loader qui charge les mods d'une instance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ModLoader {
     Fabric,
     Quilt,
@@ -71,7 +77,7 @@ impl ModLoader {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             ModLoader::Fabric => "Fabric",
             ModLoader::Quilt => "Quilt",
@@ -228,7 +234,7 @@ fn filename(path: &Path) -> String {
 
 /// Liste les mods du joueur. Pour ceux qui ne se chargent pas en `minecraft`, demande à Modrinth
 /// s'il existe une version compatible ; sans réponse, ils restent signalés comme incompatibles.
-pub async fn list(http: &reqwest::Client, dir: &Path, disabled: &[String], minecraft: &str, loader: ModLoader) -> Vec<PersonalMod> {
+pub async fn list(http: &reqwest::Client, dir: &Path, disabled: &[String], minecraft: &str, loader: ModLoader, diagnosis: Option<Catalogue<'_>>) -> Vec<PersonalMod> {
     let mut mods: Vec<PersonalMod> = jars(dir)
         .into_iter()
         .filter_map(|path| {
@@ -249,17 +255,24 @@ pub async fn list(http: &reqwest::Client, dir: &Path, disabled: &[String], minec
                 source: None,
                 project_id: None,
                 newer: None,
+                dependency_issues: Vec::new(),
+                can_rollback: false,
             })
         })
         .collect();
 
     let hashes: Vec<String> = mods.iter().map(|m| sha512(&dir.join(&m.filename)).unwrap_or_default()).collect();
-    let identified = modrinth::identify(http, hashes.clone()).await.unwrap_or_else(|e| {
+    if mods.is_empty() {
+        return mods;
+    }
+    let lookup = hashes.iter().cloned().chain(diagnosis.iter().flat_map(Catalogue::hashes)).collect();
+    let identified = modrinth::identify(http, lookup).await.unwrap_or_else(|e| {
         eprintln!("[mods] Modrinth injoignable pour identifier les mods : {e}");
         HashMap::new()
     });
     for (m, hash) in mods.iter_mut().zip(&hashes) {
         m.project_id = identified.get(hash).map(|version| version.project_id.clone());
+        m.can_rollback = mod_rollback::previous(dir, &m.filename, hash).is_some();
     }
     // Le nom du `.jar` est souvent technique (« essential-container ») : celui de Modrinth est
     // celui que le joueur a vu en l'installant.
@@ -279,6 +292,10 @@ pub async fn list(http: &reqwest::Client, dir: &Path, disabled: &[String], minec
     }
     for m in mods.iter_mut().filter(|m| m.icon.is_none()) {
         m.icon = jar_icon(&dir.join(&m.filename));
+    }
+
+    if let Some(catalogue) = diagnosis {
+        mod_dependencies::diagnose(http, &mut mods, &hashes, &identified, catalogue).await;
     }
 
     let files: Vec<(&Status, String)> = mods.iter().map(|m| &m.status).zip(hashes).collect();
@@ -348,7 +365,12 @@ pub fn remove(dir: &Path, id: &str) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
-    trash::delete(&path).map_err(|e| GameError::Io(std::io::Error::other(e.to_string())))
+    let hash = sha512(&path).ok();
+    trash::delete(&path).map_err(|e| GameError::Io(std::io::Error::other(e.to_string())))?;
+    if let Some(hash) = hash {
+        mod_rollback::forget(dir, filename, &hash);
+    }
+    Ok(())
 }
 
 /// Télécharge le fichier principal de `version` dans le dossier ; renvoie son nom.
@@ -368,8 +390,8 @@ pub(crate) async fn download(http: &reqwest::Client, dir: &Path, version: &modri
 }
 
 /// Remplace chaque mod du dossier (seulement `only` s'il est donné) qui a une version à installer
-/// (voir `replacements`) ; renvoie les paires (ancien fichier, nouveau fichier).
-pub async fn update(http: &reqwest::Client, dir: &Path, only: Option<&str>, minecraft: &str, loader: ModLoader) -> Result<Vec<(String, String)>> {
+/// (voir `replacements`). Chaque mise à jour conserve le JAR précédent.
+pub async fn update(http: &reqwest::Client, dir: &Path, only: Option<&str>, minecraft: &str, loader: ModLoader, save_state: impl Fn(&str, &str) -> Result<()>) -> Result<usize> {
     let paths = match only {
         Some(id) => vec![dir.join(safe_filename(id).ok_or_else(|| GameError::NotAMod(id.to_owned()))?)],
         None => jars(dir),
@@ -382,14 +404,16 @@ pub async fn update(http: &reqwest::Client, dir: &Path, only: Option<&str>, mine
     let identified = modrinth::identify(http, files.iter().map(|(_, _, hash)| hash.clone()).collect()).await?;
     let statuses: Vec<(&Status, String)> = files.iter().map(|(_, status, hash)| (status, hash.clone())).collect();
     let found = replacements(http, &statuses, &identified, minecraft, loader).await?;
-    let mut updated = Vec::new();
+    let mut updated = 0;
     for (old, _, hash) in &files {
         let Some(version) = found.get(hash) else { continue };
-        let new = download(http, dir, version).await?;
-        if new != *old {
-            std::fs::remove_file(dir.join(old))?;
+        if version.primary_file().and_then(|file| file.hashes.get("sha512")) == Some(hash) {
+            continue;
         }
-        updated.push((old.clone(), new));
+        let stage = mod_rollback::Staging::new(dir)?;
+        let new = download(http, stage.path(), version).await?;
+        stage.install(dir, (old, hash), &new, || save_state(old, &new))?;
+        updated += 1;
     }
     Ok(updated)
 }
@@ -459,6 +483,35 @@ pub async fn install(http: &reqwest::Client, dir: &Path, project: &str, minecraf
     Ok(resolve(http, dir, vec![project.to_owned()], &mut present, (minecraft, loader), true).await?.added)
 }
 
+/// Installe une dépendance signalée sans remplacer une autre version déjà présente.
+pub async fn install_dependency(
+    http: &reqwest::Client,
+    dir: &Path,
+    project: &str,
+    exact: Option<&str>,
+    (minecraft, loader): (&str, ModLoader),
+    provided: &[String],
+) -> Result<()> {
+    let version = match exact {
+        Some(id) => modrinth::project_version(http, project, id).await?,
+        None => modrinth::compatible_version(http, project, loader.modrinth_loaders(), Some(minecraft))
+            .await?.ok_or_else(|| GameError::Refused("Aucune version de cette dépendance ne convient à l’instance.".into()))?,
+    };
+    if !version.game_versions.iter().any(|entry| entry == minecraft)
+        || !version.loaders.iter().any(|entry| loader.modrinth_loaders().contains(&entry.as_str()))
+    {
+        return Err(GameError::Refused("Aucune version de cette dépendance ne convient à l’instance.".into()));
+    }
+    let installed = identify_present(http, dir, provided).await?;
+    let file = version.primary_file().ok_or(GameError::NoUpdate)?;
+    let filename = safe_filename(&file.filename).ok_or_else(|| GameError::NotAMod(file.filename.clone()))?;
+    if dir.join(filename).exists() || installed.values().any(|entry| entry.project_id == version.project_id) {
+        return Err(GameError::Refused("Cette dépendance est déjà présente. Vérifie sa version et son état dans l’onglet Mods.".into()));
+    }
+    download(http, dir, &version).await?;
+    Ok(())
+}
+
 /// Dépendances obligatoires des mods `files` du dossier (ajoutés à la main ou importés), d'après
 /// leur version sur Modrinth : celles qui manquent au dossier et à la sélection Clover sont
 /// téléchargées pour `minecraft`. Un mod inconnu de Modrinth est laissé tel quel.
@@ -493,8 +546,12 @@ pub fn loadable(dir: &Path, disabled: &[String], minecraft: &str, loader: ModLoa
     jars(dir)
         .into_iter()
         .filter(|path| !disabled.contains(&filename(path)))
-        .filter(|path| read_jar_file(path).is_some_and(|jar| status(&jar, minecraft, loader) == Status::Ok))
+        .filter(|path| compatible_jar(path, minecraft, loader))
         .collect()
+}
+
+pub fn compatible_jar(path: &Path, minecraft: &str, loader: ModLoader) -> bool {
+    read_jar_file(path).is_some_and(|jar| status(&jar, minecraft, loader) == Status::Ok)
 }
 
 pub(crate) use super::download::sha512;
@@ -723,6 +780,31 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Vérifie le diagnostic et sa réparation avec deux fichiers publiés sur Modrinth.
+    #[tokio::test]
+    #[ignore]
+    async fn repairs_a_reported_dependency() {
+        let http = crate::game::download::client();
+        let dir = std::env::temp_dir().join(format!("clover-dependency-qa-{}", rand::random::<u64>()));
+        let loader = ModLoader::Fabric;
+        let minecraft = "26.2";
+        let version = modrinth::compatible_version(&http, "appleskin", &["fabric"], Some(minecraft)).await.unwrap().unwrap();
+        let target = modrinth::compatible_version(&http, "fabric-api", &["fabric"], Some(minecraft)).await.unwrap().unwrap();
+        let file = download(&http, &dir, &version).await.unwrap();
+        let scan = |disabled| list(&http, &dir, disabled, minecraft, loader, Some(Catalogue::default()));
+        let issues = |mods: Vec<PersonalMod>| {
+            let source = mods.iter().find(|entry| entry.id == file).unwrap();
+            serde_json::to_value(&source.dependency_issues).unwrap()
+        };
+        assert_eq!(issues(scan(&[]).await)[0]["action"]["kind"], "install");
+        install_dependency(&http, &dir, &target.project_id, Some(&target.id), (minecraft, loader), &[]).await.unwrap();
+        assert_eq!(issues(scan(&[]).await), serde_json::json!([]));
+        let disabled = [target.primary_file().unwrap().filename.clone()];
+        assert_eq!(issues(scan(&disabled).await)[0]["action"]["kind"], "enablePersonal");
+        assert!(install_dependency(&http, &dir, &target.project_id, Some(&target.id), (minecraft, loader), &[]).await.is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn only_a_later_version_is_newer() {
         let version = |id: &str, date: &str| -> modrinth::Version {
@@ -741,19 +823,21 @@ mod tests {
         let http = crate::game::download::client();
         let dir = std::env::temp_dir().join(format!("clover-updates-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let versions = modrinth::modpack_versions(&http, "sodium").await.unwrap();
+        let versions = modrinth::modpack_versions(&http, "sodium", &modrinth::MODPACK_LOADERS).await.unwrap();
         let old = versions.iter().rev().find(|version| version.version_type == "release" && version.loaders.iter().any(|loader| loader == "fabric") && version.game_versions.iter().any(|game| game == "1.21.1")).unwrap();
         let file = download(&http, &dir, old).await.unwrap();
-        let listed = list(&http, &dir, &[], "1.21.1", ModLoader::Fabric).await;
+        let listed = list(&http, &dir, &[], "1.21.1", ModLoader::Fabric, None).await;
         assert!(listed[0].newer.is_some() || matches!(listed[0].status, Status::Update { .. }), "{listed:?}");
 
-        let updated = update(&http, &dir, None, "1.21.1", ModLoader::Fabric).await.unwrap();
-        assert_eq!(updated.len(), 1);
-        assert_eq!(updated[0].0, file);
+        let updated = update(&http, &dir, None, "1.21.1", ModLoader::Fabric, |_, _| Ok(())).await.unwrap();
+        assert_eq!(updated, 1);
         assert_eq!(jars(&dir).len(), 1);
-        let listed = list(&http, &dir, &[], "1.21.1", ModLoader::Fabric).await;
+        let listed = list(&http, &dir, &[], "1.21.1", ModLoader::Fabric, None).await;
         assert!(listed[0].newer.is_none() && listed[0].status == Status::Ok, "{listed:?}");
-        assert!(update(&http, &dir, None, "1.21.1", ModLoader::Fabric).await.unwrap().is_empty());
+        assert_eq!(update(&http, &dir, None, "1.21.1", ModLoader::Fabric, |_, _| Ok(())).await.unwrap(), 0);
+        assert!(listed[0].can_rollback);
+        assert_eq!(mod_rollback::restore(&dir, &listed[0].id, |_, _| Ok(())).unwrap(), file);
+        assert_eq!(jars(&dir), [dir.join(file)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

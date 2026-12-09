@@ -10,18 +10,26 @@ use std::path::{Path, PathBuf};
 
 use futures_util::{stream, StreamExt};
 use sha1::{Digest, Sha1};
-use sha2::Sha512;
+use sha2::{Sha256, Sha512};
 use tokio::io::AsyncWriteExt;
 
 use super::{GameError, Result};
 
-const PARALLEL_DOWNLOADS: usize = 16;
+/// Téléchargements simultanés, réglés dans les paramètres (`Settings::parallel_downloads`).
+static PARALLEL_DOWNLOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(16);
+
+/// Applique le réglage, borné de 1 à 64 : au-delà, les serveurs de Mojang et de Modrinth limitent.
+pub fn set_parallel(count: u32) {
+    PARALLEL_DOWNLOADS.store(usize::try_from(count.clamp(1, 64)).unwrap_or(16), std::sync::atomic::Ordering::Relaxed);
+}
 const ATTEMPTS: usize = 3;
 
 /// Empreinte attendue, en hexadécimal minuscule.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Checksum {
     Sha1(String),
+    /// Builds de Paper (serveurs créés dans le launcher).
+    Sha256(String),
     Sha512(String),
 }
 
@@ -36,6 +44,7 @@ pub struct Download {
 
 enum Hasher {
     Sha1(Sha1),
+    Sha256(Sha256),
     Sha512(Sha512),
 }
 
@@ -43,6 +52,7 @@ impl Hasher {
     fn new(checksum: &Checksum) -> Self {
         match checksum {
             Checksum::Sha1(_) => Self::Sha1(Sha1::new()),
+            Checksum::Sha256(_) => Self::Sha256(Sha256::new()),
             Checksum::Sha512(_) => Self::Sha512(Sha512::new()),
         }
     }
@@ -50,6 +60,7 @@ impl Hasher {
     fn update(&mut self, bytes: &[u8]) {
         match self {
             Self::Sha1(hasher) => hasher.update(bytes),
+            Self::Sha256(hasher) => hasher.update(bytes),
             Self::Sha512(hasher) => hasher.update(bytes),
         }
     }
@@ -69,6 +80,7 @@ impl Hasher {
     fn finish(self) -> String {
         match self {
             Self::Sha1(hasher) => hex(&hasher.finalize()),
+            Self::Sha256(hasher) => hex(&hasher.finalize()),
             Self::Sha512(hasher) => hex(&hasher.finalize()),
         }
     }
@@ -76,7 +88,7 @@ impl Hasher {
     fn matches(self, checksum: &Checksum) -> bool {
         match checksum {
             // Mojang et Modrinth écrivent en minuscules, un `.mrpack` d'ailleurs peut être en majuscules.
-            Checksum::Sha1(expected) | Checksum::Sha512(expected) => self.finish().eq_ignore_ascii_case(expected),
+            Checksum::Sha1(expected) | Checksum::Sha256(expected) | Checksum::Sha512(expected) => self.finish().eq_ignore_ascii_case(expected),
         }
     }
 }
@@ -124,7 +136,7 @@ pub async fn download_all(
     // Chaque future possède son `Download` : un emprunt ici empêche le futur d'être `Send`.
     let mut pending = stream::iter(downloads)
         .map(|download| async move { ensure(http, &download).await })
-        .buffer_unordered(PARALLEL_DOWNLOADS);
+        .buffer_unordered(PARALLEL_DOWNLOADS.load(std::sync::atomic::Ordering::Relaxed));
     let mut done = 0;
     while let Some(result) = pending.next().await {
         result?;

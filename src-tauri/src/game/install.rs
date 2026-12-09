@@ -14,7 +14,7 @@ use super::{java, GameError, Paths, Progress, Result};
 const VERSION_MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
 /// Java des versions dont le profil n'en nomme aucun (les plus anciennes Alpha) : Java 8 de Mojang.
-const LEGACY_JAVA: &str = "jre-legacy";
+pub(crate) const LEGACY_JAVA: &str = "jre-legacy";
 const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2/versions/loader";
 const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3/versions/loader";
 /// Legacy Fabric : le même Fabric Loader, pour les versions de Minecraft d'avant la 1.14 (1.3 à 1.13.2).
@@ -292,7 +292,7 @@ fn copy_named_assets(assets: &Path, target: &Path, index: &AssetIndex) -> Result
 }
 
 /// Le JSON d'une version publiée ne change jamais : une copie locale suffit, même hors ligne.
-async fn vanilla_json(http: &reqwest::Client, paths: &Paths, id: &str) -> Result<VersionJson> {
+pub(crate) async fn vanilla_json(http: &reqwest::Client, paths: &Paths, id: &str) -> Result<VersionJson> {
     let path = paths.versions.join(id).join(format!("{id}.json"));
     if tokio::fs::metadata(&path).await.is_err() {
         let entry = version_manifest(http)

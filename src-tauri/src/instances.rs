@@ -24,6 +24,20 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub(crate) fn check_new(self) -> game::Result<()> {
+        if self == Self::Quilt {
+            return Err(GameError::Refused("Quilt est réservé aux instances existantes.".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_play(self) -> game::Result<()> {
+        if self == Self::Quilt {
+            return Err(GameError::Refused("Le lancement des instances Quilt est désactivé.".into()));
+        }
+        Ok(())
+    }
+
     /// Loader qui charge les mods de l'instance ; aucun pour Vanilla.
     pub fn mod_loader(self) -> Option<ModLoader> {
         match self {
@@ -550,9 +564,6 @@ pub async fn save_instance(
     if id.as_deref() == Some(BUILTIN) {
         return Err("L'instance Clover intégrée se règle dans les paramètres du launcher.".into());
     }
-    validate_input(&state.root, &mut input)
-        .await
-        .map_err(|e| e.to_string())?;
     let mut instance = match id {
         Some(ref id) => resolve(&state.snapshot(), Some(id)).map_err(|e| e.to_string())?,
         None => Instance {
@@ -560,6 +571,12 @@ pub async fn save_instance(
             ..Instance::builtin()
         },
     };
+    if input.kind != instance.kind {
+        input.kind.check_new().map_err(|e| e.to_string())?;
+    }
+    validate_input(&state.root, &mut input)
+        .await
+        .map_err(|e| e.to_string())?;
     instance.name = input.name;
     instance.kind = input.kind;
     instance.minecraft = input.minecraft;
@@ -637,6 +654,7 @@ pub async fn duplicate_instance(id: String, app: AppHandle, state: State<'_, App
         return Err("Clover Games ne se duplique pas : crée une instance Fabric de la même version.".into());
     }
     let source = resolve(&state.snapshot(), Some(&id)).map_err(|e| e.to_string())?;
+    source.kind.check_new().map_err(|e| e.to_string())?;
     if app.state::<game::games::Games>().find(&id).is_some_and(|game| game.running()) {
         return Err("Ferme cette instance avant de la dupliquer.".into());
     }
@@ -1106,7 +1124,7 @@ pub async fn game_context(app: &AppHandle, stored: &crate::store::Stored, id: Op
     Ok((instance, paths, minecraft))
 }
 
-/// Versions d'un modpack Modrinth que le launcher sait installer (Fabric, Quilt, Forge, NeoForge), de la
+/// Versions d'un modpack Modrinth que le launcher sait installer (Fabric, Forge, NeoForge), de la
 /// plus récente à la plus ancienne. Mêmes noms que le type `ModpackVersion` du front.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1122,7 +1140,7 @@ pub struct ModpackVersion {
 
 #[tauri::command]
 pub async fn modpack_versions(project: String) -> game::Result<Vec<ModpackVersion>> {
-    let versions = game::modrinth::modpack_versions(&game::download::client(), &project).await?;
+    let versions = game::modrinth::modpack_versions(&game::download::client(), &project, &game::modrinth::MODPACK_LOADERS).await?;
     Ok(versions
         .into_iter()
         .map(|version| ModpackVersion {
@@ -1137,16 +1155,17 @@ pub async fn modpack_versions(project: String) -> game::Result<Vec<ModpackVersio
         .collect())
 }
 
-/// Crée une instance séparée (Fabric, Quilt, Forge ou NeoForge, comme le pack) à partir d'un modpack
+/// Crée une instance séparée (Fabric, Forge ou NeoForge, comme le pack) à partir d'un modpack
 /// Modrinth et la choisit ; renvoie son identifiant. `version` : identifiant de la version du pack
-/// choisie, la dernière stable sans elle. En cas d'échec, rien ne reste : ni l'instance, ni ses
+/// choisie, la dernière stable sans elle. `loader` doit correspondre à l'archive du modpack.
+/// En cas d'échec, rien ne reste : ni l'instance, ni ses
 /// fichiers.
 #[tauri::command]
-pub async fn install_modpack(project: String, version: Option<String>, app: AppHandle, state: State<'_, AppState>) -> game::Result<String> {
+pub async fn install_modpack(project: String, version: Option<String>, loader: Option<ModLoader>, app: AppHandle, state: State<'_, AppState>) -> game::Result<String> {
     let http = game::download::client();
     let base = Paths::new(&app)?;
     let staging = base.root.join("downloads").join("modpacks");
-    let (archive, index) = game::content::fetch_modpack(&http, &project, version.as_deref(), &staging).await?;
+    let (archive, index) = game::content::fetch_modpack(&http, &project, version.as_deref(), loader, &staging).await?;
     let progress = |done, total| {
         let _ = app.emit("modpack-progress", (done, total));
     };
@@ -1341,6 +1360,7 @@ where
         ModLoader::Forge => Kind::Forge,
         ModLoader::NeoForge => Kind::NeoForge,
     };
+    kind.check_new()?;
     let mut input = InstanceInput { name: name.chars().take(64).collect(), kind, minecraft: Some(minecraft), loader: Some(loader), separate: true, memory_mb: None };
     validate_input(&state.root, &mut input).await?;
     let instance = Instance {
@@ -1465,7 +1485,7 @@ pub async fn play_personal(
     session: &crate::auth::Session,
     options: game::LaunchOptions,
     instance: &Instance,
-    world: Option<String>,
+    quick_play: Option<game::launch::QuickPlay>,
     on_join: impl Fn(crate::store::RecentServer) + Send + 'static,
 ) -> game::Result<()> {
     use tauri::Emitter;
@@ -1533,20 +1553,23 @@ pub async fn play_personal(
             options.clover_mods.extend(game::client_mod::fabric_api(&http, &client_mods, minecraft, &personal).await);
         }
     }
-    game::launch::spawn(app, &instance.id, &paths, installation, session, world.map(game::launch::QuickPlay::World).as_ref(), &options, on_join).await
+    game::launch::spawn(app, &instance.id, &paths, installation, session, quick_play.as_ref(), &options, on_join).await
 }
 
 #[tauri::command]
-pub fn set_instance_catalogue(mods: Vec<String>, instance: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
-    let instance = resolve(&state.snapshot(), instance.as_deref()).map_err(|e| e.to_string())?;
-    state.update(|stored| apply_catalogue(stored, &instance.id, mods))
+pub fn set_instance_catalogue(mods: Option<Vec<String>>, instance: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    state.update(|stored| {
+        let target = resolve(stored, instance.as_deref()).map_err(|e| e.to_string())?;
+        apply_catalogue(stored, &target.id, mods);
+        Ok(())
+    })?
 }
 
-/// Écrit le catalogue de l'instance `id` ; Clover Games, absente de la liste, garde le sien dans les réglages.
-fn apply_catalogue(stored: &mut crate::store::Stored, id: &str, mods: Vec<String>) {
+/// `None` reprend les choix du manifeste, y compris lors de ses prochaines mises à jour.
+fn apply_catalogue(stored: &mut crate::store::Stored, id: &str, mods: Option<Vec<String>>) {
     match stored.instances.iter_mut().find(|entry| entry.id == id) {
-        Some(entry) => entry.enabled_mods = Some(mods),
-        None => stored.settings.enabled_mods = Some(mods),
+        Some(entry) => entry.enabled_mods = mods,
+        None => stored.settings.enabled_mods = mods,
     }
 }
 
@@ -1555,17 +1578,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retired_quilt_instances_resolve_but_cannot_start() {
+        let mut stored = crate::store::Stored::default();
+        let id = "instance-0123456789abcdef0123456789abcdef";
+        stored.instances.push(Instance { id: id.into(), kind: Kind::Quilt, ..Instance::builtin() });
+        stored.selected_instance = Some(id.into());
+        assert!(resolve(&stored, None).unwrap().kind.check_play().is_err());
+        assert!(resolve(&stored, Some(id)).unwrap().kind.check_play().is_err());
+        for kind in [Kind::Clover, Kind::Vanilla, Kind::Fabric, Kind::Forge, Kind::NeoForge] {
+            assert!(kind.check_play().is_ok());
+        }
+    }
+
+    #[test]
     fn the_catalogue_goes_to_the_requested_instance_not_the_selected_one() {
         let mut stored = crate::store::Stored::default();
-        let fabric = Instance { id: "instance-0123456789abcdef0123456789abcdef".into(), kind: Kind::Fabric, ..Instance::builtin() };
+        let fabric = Instance { id: "instance-0123456789abcdef0123456789abcdef".into(), kind: Kind::Fabric, disabled_mods: vec!["local.jar".into()], ..Instance::builtin() };
         stored.selected_instance = Some(fabric.id.clone());
         stored.instances.push(fabric.clone());
-        apply_catalogue(&mut stored, BUILTIN, vec!["a".into()]);
+        apply_catalogue(&mut stored, BUILTIN, Some(vec!["a".into()]));
         assert_eq!(stored.settings.enabled_mods, Some(vec!["a".into()]));
         assert_eq!(stored.instances[0].enabled_mods, None);
-        apply_catalogue(&mut stored, &fabric.id, vec!["b".into()]);
+        apply_catalogue(&mut stored, &fabric.id, Some(vec!["b".into()]));
         assert_eq!(stored.instances[0].enabled_mods, Some(vec!["b".into()]));
         assert_eq!(stored.settings.enabled_mods, Some(vec!["a".into()]));
+        apply_catalogue(&mut stored, &fabric.id, None);
+        assert_eq!(stored.instances[0].enabled_mods, None);
+        assert_eq!(stored.instances[0].disabled_mods, ["local.jar"]);
+        assert_eq!(stored.settings.enabled_mods, Some(vec!["a".into()]));
+        apply_catalogue(&mut stored, BUILTIN, None);
+        assert_eq!(stored.settings.enabled_mods, None);
     }
 
     #[test]

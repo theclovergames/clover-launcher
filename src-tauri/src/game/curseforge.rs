@@ -11,16 +11,16 @@
 //! Plus bas : recherche, page et téléchargement des mondes CurseForge (classe 17), que Modrinth
 //! n'a pas. Seuls ceux dont l'auteur permet la diffusion hors de CurseForge se téléchargent.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::download::{download_all, Checksum, Download};
+use super::download::{download_all, sha1, Checksum, Download};
 use super::modrinth::{self, Kind};
-use super::personal::ModLoader;
+use super::{mod_rollback::Staging, personal::{self, ModLoader}};
 use super::{GameError, Result};
 
 /// Relais de l'API CurseForge (`relay/`, Worker Cloudflare) : il y ajoute la clé, qui reste dans
@@ -224,6 +224,19 @@ struct File {
     /// Versions de Minecraft (et loaders) visées.
     #[serde(default)]
     game_versions: Vec<String>,
+    #[serde(default)]
+    dependencies: Vec<Dependency>,
+    #[serde(default)]
+    release_type: u8,
+    #[serde(default)]
+    is_server_pack: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Dependency {
+    mod_id: u64,
+    relation_type: u8,
 }
 
 #[derive(Deserialize)]
@@ -262,6 +275,7 @@ async fn get<T: DeserializeOwned>(http: &reqwest::Client, path: &str, params: &[
 // ── Mondes (classe 17) ──
 
 const WORLDS: u32 = 17;
+const MODS: u32 = 6;
 const PAGE: u32 = 20;
 /// CurseForge refuse une recherche dont `index + pageSize` dépasse 10 000.
 const MAX_INDEX: u32 = 10_000;
@@ -282,6 +296,7 @@ struct Listing {
     /// `false` : téléchargement réservé à l'application CurseForge.
     allow_mod_distribution: Option<bool>,
     links: Links,
+    class_id: Option<u32>,
     #[serde(default)]
     latest_files: Vec<File>,
     #[serde(default)]
@@ -299,6 +314,10 @@ impl Listing {
         self.authors.first().map(|author| author.name.clone()).unwrap_or_default()
     }
 
+    fn author_id(&self) -> Option<String> {
+        self.authors.first()?.id.filter(|id| *id != 0).map(|id| id.to_string())
+    }
+
     fn icon(&self) -> Option<String> {
         self.logo.as_ref().map(|logo| logo.thumbnail_url.clone())
     }
@@ -306,6 +325,7 @@ impl Listing {
 
 #[derive(Deserialize)]
 struct Author {
+    id: Option<u64>,
     name: String,
 }
 
@@ -352,6 +372,7 @@ fn hit(listing: Listing, minecraft: &str) -> modrinth::Hit {
     modrinth::Hit {
         project_id: listing.id.to_string(),
         author: listing.author(),
+        author_id: listing.author_id(),
         icon_url: listing.icon(),
         external: (!listing.distributable()).then(|| listing.links.website_url.clone()),
         downloads: listing.download_count as u64,
@@ -366,13 +387,30 @@ fn hit(listing: Listing, minecraft: &str) -> modrinth::Hit {
 
 /// Mondes pour `minecraft`. Les catégories CurseForge sont des nombres (248 : Aventure…).
 pub async fn search_worlds(http: &reqwest::Client, query: &str, minecraft: &str, filters: &modrinth::Filters, offset: u32) -> Result<modrinth::SearchPage> {
-    if offset + PAGE > MAX_INDEX {
+    search(http, query, minecraft, filters, offset, None).await
+}
+
+fn loader_ids(loader: ModLoader) -> &'static [u8] {
+    match loader {
+        ModLoader::Forge => &[1],
+        ModLoader::Fabric => &[4],
+        ModLoader::Quilt => &[5, 4],
+        ModLoader::NeoForge => &[6],
+    }
+}
+
+pub async fn search_mods(http: &reqwest::Client, query: &str, minecraft: &str, loader: ModLoader, filters: &modrinth::Filters, offset: u32) -> Result<modrinth::SearchPage> {
+    search(http, query, minecraft, filters, offset, Some(loader)).await
+}
+
+async fn search(http: &reqwest::Client, query: &str, minecraft: &str, filters: &modrinth::Filters, offset: u32, loader: Option<ModLoader>) -> Result<modrinth::SearchPage> {
+    if offset > MAX_INDEX - PAGE {
         return Ok(modrinth::SearchPage { hits: Vec::new(), total_hits: u64::from(offset) });
     }
     let categories: Vec<u64> = filters.categories.iter().map(|category| category.parse().map_err(|_| GameError::InvalidVersion(format!("catégorie « {category} »")))).collect::<Result<_>>()?;
     let mut params = vec![
         ("gameId", "432".to_owned()),
-        ("classId", WORLDS.to_string()),
+        ("classId", if loader.is_some() { MODS } else { WORLDS }.to_string()),
         ("gameVersion", minecraft.to_owned()),
         ("searchFilter", query.trim().to_owned()),
         ("sortField", sort_field(filters.sort).to_owned()),
@@ -383,6 +421,14 @@ pub async fn search_worlds(http: &reqwest::Client, query: &str, minecraft: &str,
     if !categories.is_empty() {
         params.push(("categoryIds", serde_json::to_string(&categories)?));
     }
+    if let Some(loader) = loader {
+        let loaders = loader_ids(loader);
+        if loaders.len() == 1 {
+            params.push(("modLoaderType", loaders[0].to_string()));
+        } else {
+            params.push(("modLoaderTypes", serde_json::to_string(loaders)?));
+        }
+    }
     let result: SearchResult = get(http, "mods/search", &params).await?;
     let total_hits = result.pagination.total_count.min(u64::from(MAX_INDEX));
     Ok(modrinth::SearchPage { hits: result.data.into_iter().map(|listing| hit(listing, minecraft)).collect(), total_hits })
@@ -392,18 +438,81 @@ fn world_id(project: &str) -> Result<u64> {
     project.parse().map_err(|_| GameError::InvalidVersion(format!("monde CurseForge « {project} »")))
 }
 
+fn creator_kind(class: Option<u32>, url: &str) -> Option<super::creators::Kind> {
+    use super::creators::Kind;
+    // Certains datapacks sont encore rangés parmi les extensions de Minecraft.
+    if url.starts_with("https://www.curseforge.com/minecraft/data-packs/") {
+        return Some(Kind::Datapack);
+    }
+    match class? {
+        MODS => Some(Kind::Mod),
+        WORLDS => Some(Kind::World),
+        12 => Some(Kind::Resourcepack),
+        4471 => Some(Kind::Modpack),
+        6552 => Some(Kind::Shader),
+        6945 => Some(Kind::Datapack),
+        _ => None,
+    }
+}
+
+/// Parcourt les pages du catalogue Java renvoyées pour l'identifiant de ce compte.
+pub async fn creator_projects(http: &reqwest::Client, user: &str) -> Result<Vec<super::creators::Project>> {
+    let author: u64 = user.parse().ok().filter(|id| *id != 0).ok_or_else(|| GameError::InvalidVersion("identifiant de créateur CurseForge invalide".into()))?;
+    let mut projects = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut offset = 0;
+    while offset < MAX_INDEX {
+        let page_size = 50.min(MAX_INDEX - offset);
+        let result: SearchResult = get(http, "mods/search", &[
+            ("gameId", "432".into()),
+            ("authorId", author.to_string()),
+            ("index", offset.to_string()),
+            ("pageSize", page_size.to_string()),
+        ]).await?;
+        if result.data.is_empty() {
+            break;
+        }
+        offset += result.data.len() as u32;
+        for listing in result.data {
+            // Le relais peut renvoyer des projets apparentés. Seule l'identité du compte fait foi.
+            if !listing.authors.iter().any(|other| other.id == Some(author)) || !seen.insert(listing.id) {
+                continue;
+            }
+            let Some(kind) = creator_kind(listing.class_id, &listing.links.website_url) else { continue };
+            let external = (kind != super::creators::Kind::World).then(|| listing.links.website_url.clone());
+            let mut project_hit = hit(listing, "");
+            if external.is_some() {
+                project_hit.external = external;
+            }
+            projects.push(super::creators::Project { kinds: vec![kind], hit: project_hit });
+        }
+        if u64::from(offset) >= result.pagination.total_count {
+            break;
+        }
+    }
+    Ok(projects)
+}
+
 /// Page d'un monde, sous la forme des pages Modrinth : description nettoyée, captures en galerie.
 pub async fn world_page(http: &reqwest::Client, project: &str) -> Result<modrinth::Project> {
-    let id = world_id(project)?;
+    project_page(http, world_id(project)?).await
+}
+
+pub fn mod_id(project: &str) -> Result<u64> {
+    project.parse().map_err(|_| GameError::InvalidVersion(format!("mod CurseForge « {project} »")))
+}
+
+pub async fn project_page(http: &reqwest::Client, id: u64) -> Result<modrinth::Project> {
     let listing: Listing = get::<Single<Listing>>(http, &format!("mods/{id}"), &[]).await?.data;
     let description: String = get::<Single<String>>(http, &format!("mods/{id}/description"), &[]).await.map(|page| page.data).unwrap_or_default();
     let mut page: modrinth::Project = serde_json::from_value(serde_json::json!({
-        "id": project,
+        "id": id.to_string(),
         "slug": listing.slug,
         "title": listing.name,
         "description": listing.summary,
         "icon_url": listing.icon(),
         "author": listing.author(),
+        "author_id": listing.author_id(),
         "downloads": listing.download_count as u64,
         "license": null,
         "updated": listing.date_modified,
@@ -414,6 +523,12 @@ pub async fn world_page(http: &reqwest::Client, project: &str) -> Result<modrint
     }))?;
     page.description_html = modrinth::clean_html(&description, "https://www.curseforge.com/");
     page.page_url = Some(listing.links.website_url.clone());
+    page.members = listing.authors.iter().map(|author| super::creators::Member {
+        id: author.id.filter(|id| *id != 0).map(|id| id.to_string()),
+        name: author.name.clone(),
+        avatar_url: None,
+        role: None,
+    }).collect();
     page.gallery = listing
         .screenshots
         .into_iter()
@@ -463,6 +578,118 @@ pub async fn download_world(http: &reqwest::Client, project: &str, minecraft: &s
 /// Adresse de fichier donnée par l'API : HTTPS, sur le CDN de CurseForge.
 fn allowed(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some_and(|host| FILE_HOSTS.contains(&host)))
+}
+
+/// Retrouve les fichiers installés depuis Découvrir, même si le joueur les renomme.
+pub fn installed_mods(dir: &Path) -> HashMap<u64, String> {
+    let Ok(receipts) = std::fs::read_dir(dir.join(".curseforge")) else { return HashMap::new() };
+    let hashes: HashMap<_, _> = personal::jars(dir).into_iter()
+        .filter_map(|path| Some((sha1(&path).ok()?, path.file_name()?.to_str()?.to_owned())))
+        .collect();
+    receipts.flatten().filter_map(|entry| {
+        let project = entry.file_name().to_str()?.parse().ok()?;
+        let hash = std::fs::read_to_string(entry.path()).ok()?;
+        Some((project, hashes.get(&hash)?.clone()))
+    }).collect()
+}
+
+/// Résout puis télécharge les fichiers compatibles, avec leurs dépendances CurseForge obligatoires.
+/// Aucun fichier déjà installé n'est remplacé par cette installation.
+pub async fn install_mod(http: &reqwest::Client, project: u64, context: &crate::instances::ModContext) -> Result<()> {
+    let dir = &context.paths.personal_mods;
+    let minecraft = &context.minecraft;
+    let loader = context.loader;
+    let catalogue: HashSet<_> = context.manifest.as_ref().into_iter()
+        .flat_map(|manifest| manifest.mods_to_install(&context.enabled))
+        .filter(|entry| entry.available && entry.file.is_some()).map(|entry| entry.id.as_str())
+        .collect();
+    let installed = installed_mods(dir);
+    let stage = Staging::new(dir)?;
+    let mut pending = vec![project];
+    let mut seen = HashSet::new();
+    let mut planned = Vec::new();
+    let mut filenames = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let listing = get::<Single<Listing>>(http, &format!("mods/{id}"), &[]).await?.data;
+        if listing.class_id != Some(MODS) {
+            return Err(GameError::NotAMod(listing.name));
+        }
+        if catalogue.contains(listing.slug.as_str()) {
+            continue;
+        }
+        if let Some(name) = installed.get(&id) {
+            if context.disabled.contains(name) || !personal::compatible_jar(&dir.join(name), minecraft, loader) {
+                return Err(GameError::Refused(format!("« {} » est déjà dans l’instance, mais est désactivé ou incompatible. Vérifie son état dans l’onglet Mods.", listing.name)));
+            }
+            continue;
+        }
+        if !listing.distributable() {
+            return Err(GameError::Refused(format!("« {} » doit être téléchargé depuis CurseForge.", listing.name)));
+        }
+        let mut files = Vec::new();
+        for loader_id in loader_ids(loader) {
+            let params = [
+                ("gameVersion", minecraft.clone()),
+                ("modLoaderType", loader_id.to_string()),
+                ("pageSize", "50".to_owned()),
+            ];
+            let found: Data<File> = get(http, &format!("mods/{id}/files"), &params).await?;
+            files.extend(found.data);
+        }
+        files.sort_by(|first, second| (second.release_type == 1, &second.file_date).cmp(&(first.release_type == 1, &first.file_date)));
+        let identity = Project { id, name: listing.name.clone(), class_id: Some(u64::from(MODS)), links: listing.links };
+        let (file, download) = files.iter().filter(|file| {
+            file.mod_id == id && !file.is_server_pack && file.game_versions.contains(minecraft) && personal::safe_filename(&file.file_name).is_some()
+        }).find_map(|file| download(file, &identity, stage.path(), stage.path()).map(|download| (file, download)))
+            .ok_or_else(|| GameError::Refused(format!("Aucun fichier compatible de « {} » n’est téléchargeable dans le launcher.", listing.name)))?;
+        let name = &file.file_name;
+        if !filenames.insert(name.to_ascii_lowercase()) {
+            return Err(GameError::Refused(format!("Deux mods demandent le fichier « {name} ».")));
+        }
+        let hash = file.hashes.iter().find(|hash| hash.algo == 1).expect("SHA-1 du téléchargement").value.to_ascii_lowercase();
+        let existing = dir.join(name);
+        let present = sha1(&existing).is_ok_and(|found| found == hash);
+        if existing.exists() && (!present || context.disabled.contains(name)) {
+            return Err(GameError::Refused(format!("« {name} » existe déjà. Vérifie sa version et son état dans l’onglet Mods.")));
+        }
+        pending.extend(file.dependencies.iter().filter(|dependency| dependency.relation_type == 3).map(|dependency| dependency.mod_id));
+        planned.push((id, name.clone(), hash, (!present).then_some(download)));
+    }
+
+    let downloads = planned.iter_mut().filter_map(|(_, _, _, download)| download.take()).collect();
+    download_all(http, downloads, &|_, _| {}).await?;
+    let mut fabric_ids: HashSet<_> = personal::jars(dir).iter().filter_map(|path| personal::fabric_id(path)).collect();
+    for (_, name, _, _) in &planned {
+        let staged = stage.path().join(name);
+        if !staged.is_file() {
+            continue;
+        }
+        if !personal::compatible_jar(&staged, minecraft, loader) {
+            return Err(GameError::Refused(format!("« {name} » n’est pas compatible avec cette instance.")));
+        }
+        if let Some(id) = personal::fabric_id(&staged) {
+            if !fabric_ids.insert(id) {
+                return Err(GameError::Refused(format!("Une autre version de « {name} » est déjà présente. Vérifie l’onglet Mods.")));
+            }
+        }
+    }
+    let receipts = dir.join(".curseforge");
+    std::fs::create_dir_all(&receipts)?;
+    for (id, name, hash, _) in planned.into_iter().rev() {
+        let staged = stage.path().join(&name);
+        let destination = dir.join(&name);
+        if staged.is_file() {
+            if destination.exists() {
+                return Err(GameError::Refused(format!("Le fichier « {name} » vient d’être ajouté à l’instance.")));
+            }
+            std::fs::rename(staged, destination)?;
+        }
+        std::fs::write(receipts.join(id.to_string()), hash)?;
+    }
+    Ok(())
 }
 
 /// Fichiers obligatoires du pack d'après l'API : téléchargements depuis CurseForge, et entrées des
@@ -537,6 +764,26 @@ async fn from_modrinth(http: &reqwest::Client, entries: &[Entry], minecraft: &st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn groups_curseforge_creator_projects_by_class() {
+        use super::super::creators::Kind;
+        assert_eq!(super::creator_kind(Some(4471), ""), Some(Kind::Modpack));
+        assert_eq!(super::creator_kind(Some(12), ""), Some(Kind::Resourcepack));
+        assert_eq!(super::creator_kind(Some(6552), ""), Some(Kind::Shader));
+        assert_eq!(super::creator_kind(Some(6945), ""), Some(Kind::Datapack));
+        assert_eq!(super::creator_kind(Some(6), "https://www.curseforge.com/minecraft/data-packs/test"), Some(Kind::Datapack));
+        assert_eq!(super::creator_kind(Some(5), ""), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "réseau"]
+    async fn creator_catalog_reads_curseforge() {
+        let projects = super::creator_projects(&super::super::download::client(), "17072262").await.unwrap();
+        assert!(projects.iter().any(|project| project.hit.title == "MezzConfigGUI"));
+        let distinct = projects.iter().map(|project| &project.hit.project_id).collect::<std::collections::HashSet<_>>();
+        assert_eq!(distinct.len(), projects.len());
+    }
+
     use super::*;
 
     const MODLIST: &str = "\u{feff}<ul>\n<li><a href=\"https://www.curseforge.com/minecraft/mc-mods/fabric-api\">Fabric API (by modmuss50)</a></li>\n<li><a href=\"https://www.curseforge.com/minecraft/mc-mods/jei\">Just Enough Items (JEI) (by mezz)</a></li>\n<li><a href=\"https://www.curseforge.com/minecraft/texture-packs/faithful-32x\">Faithful 32x (by Faithful &amp; co)</a></li>\n<li><a href=\"https://www.curseforge.com/minecraft/customization/a-world\">A World (by x)</a></li>\n</ul>";
@@ -589,6 +836,9 @@ mod tests {
             file_length: 3,
             file_date: String::new(),
             game_versions: Vec::new(),
+            dependencies: Vec::new(),
+            release_type: 1,
+            is_server_pack: false,
         };
         let project = |class_id| Project { id: 2, name: "P".into(), class_id: Some(class_id), links: Links { website_url: "https://www.curseforge.com/minecraft/mc-mods/p".into() } };
         let cdn = Some("https://edge.forgecdn.net/files/1/2/a.jar");
@@ -658,5 +908,35 @@ mod tests {
         let jars: Vec<String> = std::fs::read_dir(&mods).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert!(jars.iter().any(|name| name.starts_with("fabric-api")), "{jars:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[tokio::test]
+    #[ignore]
+    async fn installs_a_discovered_mod_with_its_dependencies() {
+        let http = super::super::download::client();
+        let root = std::env::temp_dir().join(format!("clover-curseforge-discover-{}", rand::random::<u64>()));
+        let context = crate::instances::ModContext {
+            paths: super::super::Paths::from_root(root.clone()),
+            minecraft: "1.21.1".into(),
+            loader: ModLoader::Fabric,
+            disabled: Vec::new(),
+            manifest: None,
+            enabled: HashSet::new(),
+        };
+        let results = search_mods(&http, "AppleSkin", &context.minecraft, context.loader, &modrinth::Filters::default(), 0).await.unwrap();
+        assert!(results.hits.iter().any(|hit| hit.project_id == "248787"));
+        let project = project_page(&http, 248787).await.unwrap();
+        assert_eq!(project.title, "AppleSkin");
+        install_mod(&http, 248787, &context).await.unwrap();
+        let dir = &context.paths.personal_mods;
+        let installed = installed_mods(dir);
+        assert!(installed.contains_key(&248787));
+        assert!(installed.contains_key(&306612), "Fabric API : {installed:?}");
+        let count = personal::jars(dir).len();
+        install_mod(&http, 248787, &context).await.unwrap();
+        assert_eq!(personal::jars(dir).len(), count);
+        let first = dir.join(&installed[&248787]);
+        std::fs::rename(&first, dir.join("renamed.jar")).unwrap();
+        assert_eq!(installed_mods(dir)[&248787], "renamed.jar");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

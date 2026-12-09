@@ -1,4 +1,4 @@
-import type { AvailableVersion, ModpackVersion } from "@/types";
+import type { AvailableVersion, ModpackLoader, ModpackSelection, ModpackVersion } from "@/types";
 
 /**
  * Famille d'une version, dans les numéros de Mojang : « 1.21 » pour 1.21.4 comme pour ses
@@ -91,4 +91,19 @@ export function preferredModpackVersion(versions: ModpackVersion[], minecraft?: 
   const fitting = minecraft ? versions.filter((version) => version.gameVersions.includes(minecraft)) : [];
   const pool = fitting.length > 0 ? fitting : versions;
   return pool.find((version) => version.release) ?? pool[0];
+}
+
+export const MODPACK_LOADERS: ModpackLoader[] = ["fabric", "forge", "neoforge"];
+
+export function modpackOptions(versions: ModpackVersion[] | null, minecraft?: string, choice?: Partial<ModpackSelection>) {
+  const loaders = MODPACK_LOADERS.filter((loader) => versions?.some((version) => version.loaders.includes(loader)));
+  const supported = versions?.filter((version) => loaders.some((loader) => version.loaders.includes(loader))) ?? [];
+  const preferred = preferredModpackVersion(supported, minecraft);
+  const loader = choice?.loader && loaders.includes(choice.loader)
+    ? choice.loader
+    : loaders.find((loader) => preferred?.loaders.includes(loader));
+  const matching = supported.filter((version) => loader && version.loaders.includes(loader));
+  const version = matching.find((version) => version.id === choice?.version) ?? preferredModpackVersion(matching, minecraft);
+  const selection = loader && version ? { loader, version: version.id } : undefined;
+  return { loaders, versions: versions === null ? null : matching, selection };
 }
