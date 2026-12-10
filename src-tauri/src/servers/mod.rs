@@ -10,7 +10,7 @@ mod awake;
 pub mod files;
 mod properties;
 pub mod tunnel;
-mod p2p;
+pub(crate) mod p2p;
 mod upnp;
 
 use std::path::{Path, PathBuf};
