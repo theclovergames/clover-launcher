@@ -3,6 +3,15 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## Prochaine version
+
+### Corrections
+
+- Quilt est retiré du launcher. Les instances Quilt existantes deviennent des instances Fabric
+  (avec la dernière version de Fabric) et se relancent ; Fabric charge la plupart de leurs mods.
+  Un modpack ou une instance d'un autre launcher faits seulement pour Quilt sont refusés avec un
+  message clair.
+
 ## 0.8.1 (10 décembre 2026)
 
 ### Nouveautés

@@ -61,17 +61,15 @@ pub enum Status {
 #[serde(rename_all = "lowercase")]
 pub enum ModLoader {
     Fabric,
-    Quilt,
     Forge,
     NeoForge,
 }
 
 impl ModLoader {
-    /// Loaders Modrinth dont les mods tournent sur celui-ci : Quilt charge aussi ceux de Fabric.
+    /// Loaders Modrinth dont les mods tournent sur celui-ci.
     pub fn modrinth_loaders(self) -> &'static [&'static str] {
         match self {
             ModLoader::Fabric => &["fabric"],
-            ModLoader::Quilt => &["quilt", "fabric"],
             ModLoader::Forge => &["forge"],
             ModLoader::NeoForge => &["neoforge"],
         }
@@ -80,7 +78,6 @@ impl ModLoader {
     pub(super) fn label(self) -> &'static str {
         match self {
             ModLoader::Fabric => "Fabric",
-            ModLoader::Quilt => "Quilt",
             ModLoader::Forge => "Forge",
             ModLoader::NeoForge => "NeoForge",
         }
@@ -200,11 +197,10 @@ pub fn jar_loader(path: &Path) -> Option<&'static str> {
 }
 
 /// Seuls les mods Fabric déclarent leur version de Minecraft dans un format lu ici : ceux de
-/// Quilt, Forge et NeoForge sont acceptés dès qu'ils sont faits pour le loader de l'instance.
-/// Quilt charge aussi les mods Fabric.
+/// Forge et NeoForge sont acceptés dès qu'ils sont faits pour le loader de l'instance.
 fn status(jar: &Jar, minecraft: &str, loader: ModLoader) -> Status {
     match jar {
-        Jar::Fabric(fabric) if matches!(loader, ModLoader::Fabric | ModLoader::Quilt) => match fabric.minecraft() {
+        Jar::Fabric(fabric) if loader == ModLoader::Fabric => match fabric.minecraft() {
             Some(ranges) if !ranges.iter().any(|range| accepts(range, minecraft)) => {
                 Status::Outdated { built_for: ranges.first().map(|range| built_for(range)).unwrap_or_default() }
             }
@@ -714,12 +710,9 @@ mod tests {
         assert_eq!(status_of(forge(), ModLoader::NeoForge), Status::Loader { loader: "Forge".into() });
         assert_eq!(status_of(fabric(), ModLoader::Forge), Status::Loader { loader: "Fabric".into() });
         assert_eq!(status_of(jar(&[("META-INF/neoforge.mods.toml", "")]), ModLoader::Fabric), Status::Loader { loader: "NeoForge".into() });
-        // Quilt charge ses mods et ceux de Fabric ; Fabric ne charge pas ceux de Quilt.
+        // Fabric ne charge pas les mods Quilt.
         let quilt = || jar(&[("quilt.mod.json", "{}")]);
-        assert_eq!(status_of(fabric(), ModLoader::Quilt), Status::Ok);
-        assert_eq!(status_of(quilt(), ModLoader::Quilt), Status::Ok);
         assert_eq!(status_of(quilt(), ModLoader::Fabric), Status::Loader { loader: "Quilt".into() });
-        assert_eq!(status_of(forge(), ModLoader::Quilt), Status::Loader { loader: "Forge".into() });
     }
 
     /// Réseau : installe Xaero's Minimap depuis Modrinth, avec sa dépendance obligatoire.

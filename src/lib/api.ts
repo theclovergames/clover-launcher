@@ -133,7 +133,7 @@ export const api = {
   instanceVersions: () => invoke<AvailableVersion[]>("instance_versions"),
   /** Octets à télécharger avant de jouer à cette version (0 si déjà installée). */
   downloadSize: (minecraft: string) => invoke<number>("download_size", { minecraft }),
-  /** Versions du loader (Fabric, Quilt, Forge, NeoForge) pour `minecraft`, celle à proposer d'abord. */
+  /** Versions du loader (Fabric, Forge, NeoForge) pour `minecraft`, celle à proposer d'abord. */
   instanceLoaders: (kind: InstanceKind, minecraft: string) => invoke<string[]>("instance_loaders", { kind, minecraft }),
   saveInstance: (id: string | null, input: InstanceInput) => invoke<string>("save_instance", { id, input }),
   selectInstance: (id: string) => invoke<void>("select_instance", { id }),

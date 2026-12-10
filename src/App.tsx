@@ -217,21 +217,13 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   const [closing, setClosing] = useState<Record<string, "asked" | "slow">>({});
   const closingRef = useRef(closing);
   closingRef.current = closing;
-  const savedInstances = stored?.instances;
-  const launchBlock = useCallback((id: string) =>
-    (instances.find((entry) => entry.id === id)?.kind ?? savedInstances?.find((entry) => entry.id === id)?.kind) === "quilt"
-      ? "Le lancement des instances Quilt est désactivé."
-      : undefined,
-  [instances, savedInstances]);
   const playFor = useCallback(
     (id: string): PlayState => {
       if (launching?.instance === id) return { kind: "installing", progress: launching.progress };
       if (running.includes(id)) return { kind: "running", closing: closing[id] };
-      const reason = launchBlock(id);
-      if (reason) return { kind: "blocked", reason };
       return { kind: "ready", error: launchError?.instance === id ? launchError.message : undefined, busy: launching !== null };
     },
-    [launching, launchError, running, closing, launchBlock],
+    [launching, launchError, running, closing],
   );
   const play = playFor(selectedInstance);
   /** `log` : fin de la sortie, affichée ; `full` : toute la sortie gardée, pour « Partager ». */
@@ -845,11 +837,6 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
 
   // ── Jeu ──
   const startGame = useCallback(async (instance: string, start: () => Promise<void>) => {
-    const reason = launchBlock(instance);
-    if (reason) {
-      setNotice(reason);
-      return;
-    }
     setLaunching({ instance });
     setLaunchError(null);
     try {
@@ -863,7 +850,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
       setRunning(await api.runningGames().catch(() => []));
       setLaunching(null);
     }
-  }, [launchBlock]);
+  }, []);
 
   // ── Raccourci d'instance sur le bureau ou lien clover:// : la partie se lance dès que le compte est prêt ──
   const launchReady = phase === "app" && Boolean(profile);
@@ -1998,7 +1985,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         log={crash?.full ?? ""}
         onCopyLog={() => void navigator.clipboard.writeText(crash?.log ?? "")}
         onOpenLogs={() => crash && api.openInstanceFolder(crash.instance, "logs").catch((reason) => setNotice(String(reason)))}
-        onRelaunch={crash && !launchBlock(crash.instance) ? () => {
+        onRelaunch={crash ? () => {
           setCrash(null);
           startGame(crash.instance, () => api.playInstance(crash.instance));
         } : undefined}

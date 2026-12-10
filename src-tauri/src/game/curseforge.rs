@@ -76,7 +76,7 @@ fn required() -> bool {
 }
 
 impl Manifest {
-    /// Version de Minecraft, loader (Fabric, Quilt, Forge ou NeoForge) et version du loader demandés.
+    /// Version de Minecraft, loader (Fabric, Forge ou NeoForge) et version du loader demandés.
     pub fn versions(&self) -> Result<(String, ModLoader, String)> {
         let loader = self.minecraft.mod_loaders.iter().find(|loader| loader.primary).or(self.minecraft.mod_loaders.first());
         let Some(loader) = loader else { return Err(GameError::InvalidVersion("modpack sans loader".into())) };
@@ -84,7 +84,6 @@ impl Manifest {
         match loader.id.split_once('-') {
             Some((_, "")) => Err(GameError::InvalidVersion(format!("loader sans version « {} »", loader.id))),
             Some(("fabric", version)) => Ok((minecraft, ModLoader::Fabric, version.to_owned())),
-            Some(("quilt", version)) => Ok((minecraft, ModLoader::Quilt, version.to_owned())),
             Some(("forge", version)) => Ok((minecraft, ModLoader::Forge, version.to_owned())),
             Some(("neoforge", version)) => Ok((minecraft, ModLoader::NeoForge, version.to_owned())),
             Some((other, _)) => Err(GameError::InvalidVersion(format!("ce modpack demande {}, que le launcher ne prend pas en charge", loader_name(other)))),
@@ -394,7 +393,6 @@ fn loader_ids(loader: ModLoader) -> &'static [u8] {
     match loader {
         ModLoader::Forge => &[1],
         ModLoader::Fabric => &[4],
-        ModLoader::Quilt => &[5, 4],
         ModLoader::NeoForge => &[6],
     }
 }
@@ -818,7 +816,7 @@ mod tests {
         assert_eq!(pack("fabric-0.19.5").overrides, "overrides");
         assert_eq!(pack("forge-47.2.0").versions().unwrap(), ("1.20.4".into(), ModLoader::Forge, "47.2.0".into()));
         assert_eq!(pack("neoforge-21.1.77").versions().unwrap(), ("1.20.4".into(), ModLoader::NeoForge, "21.1.77".into()));
-        assert_eq!(pack("quilt-0.26.0").versions().unwrap(), ("1.20.4".into(), ModLoader::Quilt, "0.26.0".into()));
+        assert!(pack("quilt-0.26.0").versions().is_err());
         assert!(pack("liteloader-1").versions().is_err());
         assert!(pack("forge-").versions().is_err());
         assert_eq!(pack("fabric-0.19.5").pages(), [Entry { name: "Projet CurseForge n° 306612".into(), url: "https://www.curseforge.com/projects/306612".into() }]);

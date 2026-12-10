@@ -184,8 +184,6 @@ pub(crate) fn build_arguments(paths: &Paths, installation: &Installation, sessio
     if !options.clover_mods.is_empty() {
         let mods = options.clover_mods.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join(separator);
         arguments.push(format!("-Dfabric.addMods={mods}"));
-        // Même liste pour Quilt Loader, qui lit sa propre propriété.
-        arguments.push(format!("-Dloader.addMods={mods}"));
     }
     arguments.push(main_class);
     arguments.extend(expand(&vanilla.arguments.game, &features));
