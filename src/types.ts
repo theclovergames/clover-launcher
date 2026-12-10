@@ -18,7 +18,6 @@ export type Progress = { phase: InstallPhase; done: number; total: number };
 export type PlayState =
   /** `busy` : une autre instance est en cours de lancement. */
   | { kind: "ready"; error?: string; busy?: boolean }
-  | { kind: "blocked"; reason: string }
   | { kind: "installing"; progress?: Progress }
   /** `closing` : fermeture demandée ; `slow`, le jeu ne s'est pas fermé après un délai. */
   | { kind: "running"; closing?: "asked" | "slow" };
@@ -110,7 +109,7 @@ export type ModInfo = {
 
 export type Tab = "home" | "news" | "instances" | "discover" | "skins" | "console" | "settings" | "profile" | "messages" | "leaderboard" | "shop" | "player" | "servers";
 
-export type InstanceKind = "clover" | "vanilla" | "fabric" | "quilt" | "forge" | "neoforge";
+export type InstanceKind = "clover" | "vanilla" | "fabric" | "forge" | "neoforge";
 export type Instance = {
   id: string; name: string; kind: InstanceKind;
   minecraft: string | null; loader: string | null;

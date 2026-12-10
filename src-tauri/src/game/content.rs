@@ -153,13 +153,12 @@ struct Env {
 }
 
 impl Index {
-    /// Version de Minecraft, loader (Fabric, Quilt, Forge ou NeoForge) et version du loader demandés.
+    /// Version de Minecraft, loader (Fabric, Forge ou NeoForge) et version du loader demandés.
     pub fn versions(&self) -> Result<(String, ModLoader, String)> {
         let minecraft = self.dependencies.get("minecraft").ok_or_else(|| GameError::InvalidVersion("modpack sans version de Minecraft".into()))?;
         let mut loaders = self.dependencies.iter().filter(|(key, _)| key.as_str() != "minecraft").map(|(key, version)| {
             let loader = match key.as_str() {
                 "fabric-loader" => ModLoader::Fabric,
-                "quilt-loader" => ModLoader::Quilt,
                 "forge" => ModLoader::Forge,
                 "neoforge" => ModLoader::NeoForge,
                 other => return Err(GameError::InvalidVersion(format!("ce modpack demande « {other} », que le launcher ne prend pas en charge"))),
@@ -512,13 +511,12 @@ mod tests {
         assert_eq!(index(r#"{"minecraft":"1.20.1","forge":"47.2.0"}"#).versions().unwrap(), ("1.20.1".into(), ModLoader::Forge, "47.2.0".into()));
         assert_eq!(index(r#"{"minecraft":"1.20.1","forge":"1.20.1-47.2.0"}"#).versions().unwrap().2, "47.2.0");
         assert_eq!(index(r#"{"minecraft":"1.21.1","neoforge":"21.1.77"}"#).versions().unwrap(), ("1.21.1".into(), ModLoader::NeoForge, "21.1.77".into()));
-        assert_eq!(index(r#"{"minecraft":"1.21.1","quilt-loader":"0.26.0"}"#).versions().unwrap(), ("1.21.1".into(), ModLoader::Quilt, "0.26.0".into()));
+        assert!(index(r#"{"minecraft":"1.21.1","quilt-loader":"0.26.0"}"#).versions().is_err());
         assert!(index(r#"{"minecraft":"1.21.1","liteloader":"1"}"#).versions().is_err());
         assert!(index(r#"{"minecraft":"1.21.1"}"#).versions().is_err());
         assert!(index(r#"{"minecraft":"1.21.1","fabric-loader":"0.16.0","forge":"52"}"#).versions().is_err());
         let fabric = index(r#"{"minecraft":"1.21.1","fabric-loader":"0.16.0"}"#);
         assert!(fabric.check_loader(ModLoader::Fabric).is_ok());
-        assert!(fabric.check_loader(ModLoader::Quilt).is_err());
         assert!(fabric.check_loader(ModLoader::Forge).is_err());
     }
 

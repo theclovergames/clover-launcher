@@ -149,11 +149,28 @@ pub struct Stored {
     pub server_minecraft: Option<String>,
 }
 
+/// Instances Quilt d'avant son retrait : relues en Fabric, sans version de loader (celles de Quilt
+/// n'existent pas chez Fabric ; la plus récente est prise au lancement).
+fn without_quilt(bytes: Vec<u8>) -> Vec<u8> {
+    use serde_json::Value;
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else { return bytes };
+    let mut changed = false;
+    for instance in value.get_mut("instances").and_then(Value::as_array_mut).into_iter().flatten() {
+        if instance.get("kind").and_then(Value::as_str) == Some("quilt") {
+            instance["kind"] = "fabric".into();
+            instance["loader"] = Value::Null;
+            changed = true;
+        }
+    }
+    if changed { serde_json::to_vec(&value).unwrap_or(bytes) } else { bytes }
+}
+
 impl Stored {
     /// Fichier absent : valeurs par défaut. Fichier illisible : copie en `.bak` avant de repartir
     /// de ce qui est récupérable (instances lues une à une), pour qu'une sauvegarde ne l'écrase pas.
     pub fn load(path: &Path) -> Self {
         let Ok(bytes) = std::fs::read(path) else { return Self::default() };
+        let bytes = without_quilt(bytes);
         if let Ok(stored) = serde_json::from_slice(&bytes) {
             return stored;
         }
@@ -248,6 +265,20 @@ mod tests {
             stored.remember_server(server(&index.to_string()));
         }
         assert_eq!(stored.recent_servers.len(), RECENT_SERVERS);
+    }
+
+    #[test]
+    fn quilt_instances_are_read_as_fabric_without_loader() {
+        let path = std::env::temp_dir().join(format!("clover-store-quilt-{}.json", rand::random::<u64>()));
+        let instance = |id: &str, kind: &str, loader: &str| {
+            format!(r#"{{"id":"{id}","name":"{id}","kind":"{kind}","minecraft":"1.21.1","loader":"{loader}","memoryMb":null}}"#)
+        };
+        std::fs::write(&path, format!(r#"{{"instances":[{},{}]}}"#, instance("q", "quilt", "0.26.0"), instance("f", "fabric", "0.16.9"))).unwrap();
+        let stored = Stored::load(&path);
+        let _ = std::fs::remove_file(&path);
+        let kinds: Vec<_> = stored.instances.iter().map(|instance| (instance.kind, instance.loader.as_deref())).collect();
+        use crate::instances::Kind;
+        assert_eq!(kinds, [(Kind::Fabric, None), (Kind::Fabric, Some("0.16.9"))]);
     }
 
     #[test]

@@ -35,7 +35,7 @@ export function PlayButton({ state, onPlay, onOpenConsole, onStop, version, pick
   const progress = state.kind === "installing" ? state.progress : undefined;
   const ratio = progress && progress.total > 0 ? progress.done / progress.total : 0;
   const size = compact ? "h-16 min-w-0 flex-1" : "h-[84px] w-[260px]";
-  const title = `font-display leading-none tracking-wide uppercase ${state.kind === "blocked" ? "text-xl" : compact ? "text-[32px]" : "text-[38px]"}`;
+  const title = `font-display leading-none tracking-wide uppercase ${compact ? "text-[32px]" : "text-[38px]"}`;
 
   return (
     <div className={`flex flex-col items-center gap-2.5${compact ? " w-full min-w-0" : ""}`}>
@@ -65,7 +65,6 @@ export function PlayButton({ state, onPlay, onOpenConsole, onStop, version, pick
             <span className="relative flex max-w-full flex-col items-center gap-1.5">
               <span className={`${title} [text-shadow:0_2px_0_rgb(255_255_255/0.35)]`}>
                 {state.kind === "ready" && "Jouer"}
-                {state.kind === "blocked" && "Quilt retiré"}
                 {state.kind === "installing" && (progress ? `${Math.floor(ratio * 100)} %` : "Préparation")}
                 {state.kind === "running" && "En jeu"}
               </span>
@@ -93,7 +92,6 @@ export function PlayButton({ state, onPlay, onOpenConsole, onStop, version, pick
           </>
         )}
         {state.kind === "ready" && state.error && <span className="text-[#ffb3b0]">{state.error}</span>}
-        {state.kind === "blocked" && state.reason}
       </p>
     </div>
   );

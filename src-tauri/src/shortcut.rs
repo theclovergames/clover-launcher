@@ -91,7 +91,6 @@ pub fn create_desktop_shortcut(id: String, app: AppHandle, state: State<'_, AppS
         return Err("Les raccourcis sur le bureau ne sont pas disponibles sur ce système.".into());
     }
     let instance = instances::resolve(&state.snapshot(), Some(&id)).map_err(|e| e.to_string())?;
-    instance.kind.check_play().map_err(|e| e.to_string())?;
     let desktop = app.path().desktop_dir().map_err(|e| format!("Bureau introuvable : {e}"))?;
     let executable = executable().map_err(|e| format!("Launcher introuvable : {e}"))?;
     let name = file_name(&format!("{} - Clover", instance.name));

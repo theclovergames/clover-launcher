@@ -923,8 +923,8 @@ pub async fn detect_installations(app: AppHandle, state: State<'_, AppState>, de
         }
         personal.sort_by_key(|name| name.to_lowercase());
         other_mods.sort_by_key(|name| name.to_lowercase());
-        // Mods que le loader de l'installation charge : Quilt charge aussi ceux de Fabric.
-        let loads = |loader: &str| source.game.loader.as_deref().is_some_and(|own| own == loader || (own == "Quilt" && loader == "Fabric"));
+        // Mods que le loader de l'installation charge.
+        let loads = |loader: &str| source.game.loader.as_deref() == Some(loader);
         let mut loader_mods: Vec<String> = mods.iter().filter(|file| file.loader.is_some_and(loads)).map(|file| file.name.clone()).collect();
         loader_mods.sort_by_key(|name| name.to_lowercase());
         let path = source.dir.to_string_lossy().into_owned();
@@ -987,12 +987,10 @@ fn instance_kind(loader: Option<&str>) -> Result<instances::Kind, String> {
     let Some(loader) = loader else { return Ok(instances::Kind::Vanilla) };
     let kind = match loader.to_ascii_lowercase().as_str() {
         "fabric" => instances::Kind::Fabric,
-        "quilt" => instances::Kind::Quilt,
         "forge" => instances::Kind::Forge,
         "neoforge" => instances::Kind::NeoForge,
         _ => return Err(format!("Instance {loader} : l'import prend en charge les nouvelles instances Vanilla, Fabric, Forge et NeoForge.")),
     };
-    kind.check_new().map_err(|error| error.to_string())?;
     Ok(kind)
 }
 

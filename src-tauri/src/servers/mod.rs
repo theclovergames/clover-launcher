@@ -542,7 +542,6 @@ pub async fn create_server<R: tauri::Runtime>(input: ServerInput, app: AppHandle
                     ModLoader::Fabric => Kind::Fabric,
                     ModLoader::Forge => Kind::Forge,
                     ModLoader::NeoForge => Kind::NeoForge,
-                    ModLoader::Quilt => return Err("Les serveurs ne prennent pas encore Quilt.".to_owned()),
                 };
                 validate_version(kind, &minecraft, Some(&version))?;
                 (kind, minecraft, Some(version))
@@ -850,8 +849,7 @@ pub struct Join {
 /// Rang d'une instance pour rejoindre un serveur `kind` (plus petit = meilleur), `None` si elle ne
 /// peut pas le rejoindre. Un client Fabric entre sur un serveur Vanilla ; l'inverse aussi tant que le
 /// serveur n'a que des mods côté serveur (ceux d'optimisation, ou un serveur Forge sans modpack) :
-/// l'instance Vanilla créée au nom du serveur est ainsi retrouvée au clic suivant. Quilt est exclu,
-/// son lancement étant refusé (`check_play`).
+/// l'instance Vanilla créée au nom du serveur est ainsi retrouvée au clic suivant.
 fn join_rank(server: Kind, instance: instances::Kind) -> Option<u8> {
     use instances::Kind as Client;
     match (server, instance) {
@@ -1293,7 +1291,6 @@ mod tests {
         assert_eq!(join_rank(Kind::Forge, Client::Forge), Some(0));
         assert!(join_rank(Kind::Forge, Client::Vanilla).is_some());
         assert_eq!(join_rank(Kind::Forge, Client::Fabric), None);
-        assert_eq!(join_rank(Kind::Paper, Client::Quilt), None);
     }
 
     #[test]

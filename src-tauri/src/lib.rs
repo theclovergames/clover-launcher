@@ -444,7 +444,6 @@ async fn kept_versions(app: &AppHandle, state: &AppState) -> Option<std::collect
         let version = loader.as_deref().unwrap_or_default();
         let loader = match kind {
             instances::Kind::Fabric => Some(Loader::Fabric(version)),
-            instances::Kind::Quilt => Some(Loader::Quilt(version)),
             instances::Kind::Forge => Some(Loader::Forge(version)),
             instances::Kind::NeoForge => Some(Loader::NeoForge(version)),
             instances::Kind::Clover | instances::Kind::Vanilla => None,
@@ -702,7 +701,7 @@ async fn install_modrinth_content(kind: game::modrinth::Kind, project: String, w
     let dir = match kind {
         Kind::Resourcepack => paths.game.join("resourcepacks"),
         Kind::Shader if instance.kind == instances::Kind::Vanilla => {
-            return Err(game::GameError::InvalidVersion("les shaders demandent Iris : choisis une instance Clover, Fabric, Quilt, Forge ou NeoForge".into()));
+            return Err(game::GameError::InvalidVersion("les shaders demandent Iris : choisis une instance Clover, Fabric, Forge ou NeoForge".into()));
         }
         Kind::Shader => paths.game.join("shaderpacks"),
         Kind::Datapack => {
@@ -990,7 +989,6 @@ async fn play(
     let _guard = gate.0.try_lock().map_err(|_| game::GameError::AlreadyRunning)?;
     let stored = state.snapshot();
     let instance = instances::resolve(&stored, instance_id.as_deref())?;
-    instance.kind.check_play()?;
     let session = current.fresh().await.ok_or(game::GameError::NotSignedIn)?;
     // Plusieurs instances jouent ensemble, jamais deux dans le même dossier de jeu.
     let games = app.state::<game::games::Games>();

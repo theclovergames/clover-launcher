@@ -18,42 +18,25 @@ pub enum Kind {
     Clover,
     Vanilla,
     Fabric,
-    Quilt,
     Forge,
     NeoForge,
 }
 
 impl Kind {
-    pub(crate) fn check_new(self) -> game::Result<()> {
-        if self == Self::Quilt {
-            return Err(GameError::Refused("Quilt est réservé aux instances existantes.".into()));
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_play(self) -> game::Result<()> {
-        if self == Self::Quilt {
-            return Err(GameError::Refused("Le lancement des instances Quilt est désactivé.".into()));
-        }
-        Ok(())
-    }
-
     /// Loader qui charge les mods de l'instance ; aucun pour Vanilla.
     pub fn mod_loader(self) -> Option<ModLoader> {
         match self {
             Kind::Clover | Kind::Fabric => Some(ModLoader::Fabric),
-            Kind::Quilt => Some(ModLoader::Quilt),
             Kind::Forge => Some(ModLoader::Forge),
             Kind::NeoForge => Some(ModLoader::NeoForge),
             Kind::Vanilla => None,
         }
     }
 
-    /// Nom affiché du loader choisi à la création de l'instance (Fabric, Quilt, Forge, NeoForge).
+    /// Nom affiché du loader choisi à la création de l'instance (Fabric, Forge, NeoForge).
     fn loader_label(self) -> Option<&'static str> {
         match self {
             Kind::Fabric => Some("Fabric"),
-            Kind::Quilt => Some("Quilt"),
             Kind::Forge => Some("Forge"),
             Kind::NeoForge => Some("NeoForge"),
             Kind::Clover | Kind::Vanilla => None,
@@ -397,52 +380,11 @@ pub async fn loaders(root: &std::path::Path, minecraft: &str) -> game::Result<Ve
     }
 }
 
-#[derive(Deserialize)]
-struct QuiltEntry {
-    loader: QuiltLoader,
-}
-#[derive(Deserialize)]
-struct QuiltLoader {
-    version: String,
-}
-
-/// Versions de Quilt Loader pour `minecraft`, de la plus récente à la plus ancienne ; les bêtas
-/// seulement s'il n'existe aucune version stable. Gardées sur le disque : la liste reste
-/// disponible hors ligne.
-pub async fn quilt_loaders(root: &std::path::Path, minecraft: &str) -> game::Result<Vec<String>> {
-    validate_version_id(minecraft)?;
-    let cache = root.join("versions").join(format!("quilt-loaders-{minecraft}.json"));
-    let response = async {
-        let entries: Vec<QuiltEntry> = game::download::client()
-            .get(format!("https://meta.quiltmc.org/v3/versions/loader/{minecraft}"))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let mut versions: Vec<String> = entries.into_iter().map(|entry| entry.loader.version).filter(|id| validate_version_id(id).is_ok()).collect();
-        versions.sort_by_key(|version| std::cmp::Reverse((game::forge::numeric(version), !version.contains('-'))));
-        versions.dedup();
-        let stable: Vec<String> = versions.iter().filter(|version| !version.contains('-')).cloned().collect();
-        Ok::<_, GameError>(if stable.is_empty() { versions } else { stable })
-    }
-    .await;
-    match response {
-        Ok(loaders) => {
-            std::fs::create_dir_all(cache.parent().expect("versions"))?;
-            std::fs::write(cache, serde_json::to_vec(&loaders)?)?;
-            Ok(loaders)
-        }
-        Err(error) => std::fs::read(cache).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).ok_or(error),
-    }
-}
-
 /// Versions du loader de `kind` pour `minecraft`, celle à proposer d'abord (Fabric : stables).
 pub async fn kind_loaders(root: &std::path::Path, kind: Kind, minecraft: &str) -> game::Result<Vec<String>> {
     use game::forge::{versions, Flavor};
     match kind {
         Kind::Fabric => loaders(root, minecraft).await,
-        Kind::Quilt => quilt_loaders(root, minecraft).await,
         Kind::Forge => versions(&game::download::client(), root, Flavor::Forge, minecraft).await,
         Kind::NeoForge => versions(&game::download::client(), root, Flavor::NeoForge, minecraft).await,
         Kind::Clover | Kind::Vanilla => Ok(Vec::new()),
@@ -571,9 +513,6 @@ pub async fn save_instance(
             ..Instance::builtin()
         },
     };
-    if input.kind != instance.kind {
-        input.kind.check_new().map_err(|e| e.to_string())?;
-    }
     validate_input(&state.root, &mut input)
         .await
         .map_err(|e| e.to_string())?;
@@ -654,7 +593,6 @@ pub async fn duplicate_instance(id: String, app: AppHandle, state: State<'_, App
         return Err("Clover Games ne se duplique pas : crée une instance Fabric de la même version.".into());
     }
     let source = resolve(&state.snapshot(), Some(&id)).map_err(|e| e.to_string())?;
-    source.kind.check_new().map_err(|e| e.to_string())?;
     if app.state::<game::games::Games>().find(&id).is_some_and(|game| game.running()) {
         return Err("Ferme cette instance avant de la dupliquer.".into());
     }
@@ -1327,7 +1265,6 @@ pub async fn export_modpack(id: String, parts: game::export::Parts, app: AppHand
     };
     let key = match instance.kind {
         Kind::Fabric => Some("fabric-loader"),
-        Kind::Quilt => Some("quilt-loader"),
         Kind::Forge => Some("forge"),
         Kind::NeoForge => Some("neoforge"),
         Kind::Clover | Kind::Vanilla => None,
@@ -1356,11 +1293,9 @@ where
 {
     let kind = match mod_loader {
         ModLoader::Fabric => Kind::Fabric,
-        ModLoader::Quilt => Kind::Quilt,
         ModLoader::Forge => Kind::Forge,
         ModLoader::NeoForge => Kind::NeoForge,
     };
-    kind.check_new()?;
     let mut input = InstanceInput { name: name.chars().take(64).collect(), kind, minecraft: Some(minecraft), loader: Some(loader), separate: true, memory_mb: None };
     validate_input(&state.root, &mut input).await?;
     let instance = Instance {
@@ -1427,7 +1362,7 @@ pub async fn mod_context(
     let paths = paths(Paths::new(app)?, &instance)?;
     let Some(loader) = instance.kind.mod_loader() else {
         return Err(GameError::InvalidVersion(
-            "Vanilla ne charge pas de mods : choisis une instance Clover, Fabric, Quilt, Forge ou NeoForge".into(),
+            "Vanilla ne charge pas de mods : choisis une instance Clover, Fabric, Forge ou NeoForge".into(),
         ));
     };
     let manifest = if instance.kind == Kind::Clover {
@@ -1496,14 +1431,18 @@ pub async fn play_personal(
         .ok_or_else(|| GameError::InvalidVersion("version absente".into()))?;
     let http = game::download::client();
     use game::install::Loader;
+    // Fabric sans version (instance Quilt d'avant son retrait) : la plus récente.
+    let latest_fabric = match (instance.kind, &instance.loader) {
+        (Kind::Fabric, None) => loaders(&paths.root, minecraft).await.ok().and_then(|found| found.into_iter().next()),
+        _ => None,
+    };
     let version = || {
-        instance.loader.as_deref().ok_or_else(|| {
+        instance.loader.as_deref().or(latest_fabric.as_deref()).ok_or_else(|| {
             GameError::InvalidVersion(format!("version de {} absente", instance.kind.loader_label().unwrap_or("loader")))
         })
     };
     let loader = match instance.kind {
         Kind::Fabric => Some(Loader::Fabric(version()?)),
-        Kind::Quilt => Some(Loader::Quilt(version()?)),
         Kind::Forge => Some(Loader::Forge(version()?)),
         Kind::NeoForge => Some(Loader::NeoForge(version()?)),
         Kind::Clover | Kind::Vanilla => None,
@@ -1546,7 +1485,7 @@ pub async fn play_personal(
         std::fs::create_dir_all(&empty)?;
         options.java_args.push(format!("-Dfabric.modsFolder={}", empty.display()));
     }
-    if hidden_fabric || matches!(instance.kind, Kind::Fabric | Kind::Quilt) {
+    if hidden_fabric || instance.kind == Kind::Fabric {
         let client_mods = paths.root.join("client-mods");
         options.clover_mods = game::client_mod::install(&client_mods, minecraft).into_iter().collect();
         if !options.clover_mods.is_empty() {
@@ -1576,19 +1515,6 @@ fn apply_catalogue(stored: &mut crate::store::Stored, id: &str, mods: Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn retired_quilt_instances_resolve_but_cannot_start() {
-        let mut stored = crate::store::Stored::default();
-        let id = "instance-0123456789abcdef0123456789abcdef";
-        stored.instances.push(Instance { id: id.into(), kind: Kind::Quilt, ..Instance::builtin() });
-        stored.selected_instance = Some(id.into());
-        assert!(resolve(&stored, None).unwrap().kind.check_play().is_err());
-        assert!(resolve(&stored, Some(id)).unwrap().kind.check_play().is_err());
-        for kind in [Kind::Clover, Kind::Vanilla, Kind::Fabric, Kind::Forge, Kind::NeoForge] {
-            assert!(kind.check_play().is_ok());
-        }
-    }
 
     #[test]
     fn the_catalogue_goes_to_the_requested_instance_not_the_selected_one() {

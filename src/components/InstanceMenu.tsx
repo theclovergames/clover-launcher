@@ -43,7 +43,7 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
         ) : (
           <ContextMenuItem disabled={play.kind !== "ready" || play.busy || !entry.minecraft} onSelect={() => actions.onPlay(entry.id)}>
             <Play className="fill-current" aria-hidden />
-            {play.kind === "blocked" ? "Quilt retiré" : play.kind === "installing" ? "Préparation…" : "Jouer"}
+            {play.kind === "installing" ? "Préparation…" : "Jouer"}
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
@@ -60,7 +60,7 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
           {entry.pinned ? "Ne plus épingler" : "Épingler en haut"}
         </ContextMenuItem>
         {personal && (
-          <ContextMenuItem disabled={busy || entry.kind === "quilt"} onSelect={() => actions.onDuplicate(entry.id)}>
+          <ContextMenuItem disabled={busy} onSelect={() => actions.onDuplicate(entry.id)}>
             <Copy aria-hidden />
             Dupliquer
           </ContextMenuItem>
@@ -71,7 +71,7 @@ export function InstanceMenu({ entry, play, actions, children }: { entry: Instan
             Exporter en modpack
           </ContextMenuItem>
         )}
-        {actions.onShortcut && entry.kind !== "quilt" && (
+        {actions.onShortcut && (
           <ContextMenuItem onSelect={() => actions.onShortcut?.(entry.id)}>
             <MonitorUp aria-hidden />
             Créer un raccourci sur le bureau

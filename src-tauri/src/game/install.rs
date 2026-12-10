@@ -1,4 +1,4 @@
-//! Installation de Java, Minecraft et de son loader (Fabric, Quilt, Forge ou NeoForge) pour la version visée.
+//! Installation de Java, Minecraft et de son loader (Fabric, Forge ou NeoForge) pour la version visée.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,6 @@ const RESOURCES_URL: &str = "https://resources.download.minecraft.net";
 /// Java des versions dont le profil n'en nomme aucun (les plus anciennes Alpha) : Java 8 de Mojang.
 pub(crate) const LEGACY_JAVA: &str = "jre-legacy";
 const FABRIC_META_URL: &str = "https://meta.fabricmc.net/v2/versions/loader";
-const QUILT_META_URL: &str = "https://meta.quiltmc.org/v3/versions/loader";
 /// Legacy Fabric : le même Fabric Loader, pour les versions de Minecraft d'avant la 1.14 (1.3 à 1.13.2).
 const LEGACY_FABRIC_META_URL: &str = "https://meta.legacyfabric.net/v2/versions/loader";
 
@@ -35,7 +34,6 @@ pub(crate) fn legacy_fabric(minecraft: &str) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub enum Loader<'a> {
     Fabric(&'a str),
-    Quilt(&'a str),
     Forge(&'a str),
     NeoForge(&'a str),
 }
@@ -103,15 +101,11 @@ pub(crate) async fn install_version(
 ) -> Result<Installation> {
     crate::instances::validate_version_id(minecraft)?;
     let vanilla = vanilla_json(http, paths, minecraft).await?;
-    // Fabric et Quilt donnent un profil prêt à l'emploi ; Forge et NeoForge passent par leur installateur.
+    // Fabric donne un profil prêt à l'emploi ; Forge et NeoForge passent par leur installateur.
     let (meta, prepared) = match loader {
         Some(Loader::Fabric(version)) => {
             crate::instances::validate_version_id(version)?;
             (Some(meta_json(http, paths, fabric_meta_url(minecraft), "fabric-loader", minecraft, version).await?), None)
-        }
-        Some(Loader::Quilt(version)) => {
-            crate::instances::validate_version_id(version)?;
-            (Some(meta_json(http, paths, QUILT_META_URL, "quilt-loader", minecraft, version).await?), None)
         }
         Some(Loader::Forge(version)) => (None, Some(forge::prepare(http, paths, Flavor::Forge, minecraft, version).await?)),
         Some(Loader::NeoForge(version)) => (None, Some(forge::prepare(http, paths, Flavor::NeoForge, minecraft, version).await?)),
@@ -344,19 +338,18 @@ pub async fn download_size(http: &reqwest::Client, paths: &Paths, minecraft: &st
     Ok(total)
 }
 
-/// Dossier de `versions/` du profil de Fabric ou de Quilt (`name` : `fabric-loader`, `quilt-loader`).
+/// Dossier de `versions/` du profil de Fabric (`name` : `fabric-loader`).
 fn meta_id(name: &str, minecraft: &str, loader: &str) -> String {
     format!("{name}-{loader}-{minecraft}")
 }
 
 /// Dossiers de `versions/` qu'une installation avec ce loader utilise, en plus de Minecraft : à
-/// garder au nettoyage. Fabric et Quilt ont un id connu d'avance ; celui de Forge et de NeoForge vient
+/// garder au nettoyage. Fabric a un id connu d'avance ; celui de Forge et de NeoForge vient
 /// de l'installateur (`1.20.1-forge-47.2.0`, `neoforge-21.1.77`…), on retient donc les versions
 /// installées qui portent la version du loader.
 pub(crate) fn loader_version_ids(loader: Option<Loader<'_>>, minecraft: &str, installed: &[String]) -> Vec<String> {
     match loader {
         Some(Loader::Fabric(version)) => vec![meta_id("fabric-loader", minecraft, version)],
-        Some(Loader::Quilt(version)) => vec![meta_id("quilt-loader", minecraft, version)],
         Some(Loader::Forge(version) | Loader::NeoForge(version)) => installed
             .iter()
             .filter(|id| id.to_lowercase().contains("forge") && id.contains(version))
@@ -366,7 +359,7 @@ pub(crate) fn loader_version_ids(loader: Option<Loader<'_>>, minecraft: &str, in
     }
 }
 
-/// Profil de lancement de Fabric ou de Quilt (`name` : `fabric-loader`, `quilt-loader`), gardé
+/// Profil de lancement de Fabric (`name` : `fabric-loader`), gardé
 /// dans les versions après le premier téléchargement.
 async fn meta_json(http: &reqwest::Client, paths: &Paths, meta: &str, name: &str, minecraft: &str, loader: &str) -> Result<VersionJson> {
     let id = meta_id(name, minecraft, loader);
@@ -528,25 +521,9 @@ mod instance_tests {
         let installed: Vec<String> = ["1.20.1-forge-47.2.0", "1.20.1-forge-47.1.0", "neoforge-21.1.77", "neoforge-21.1.1", "fabric-loader-0.16.0-1.21.1", "1.21.1"].map(str::to_owned).into();
         let ids = |loader, minecraft| loader_version_ids(Some(loader), minecraft, &installed);
         assert_eq!(ids(Loader::Fabric("0.16.0"), "1.21.1"), ["fabric-loader-0.16.0-1.21.1"]);
-        assert_eq!(ids(Loader::Quilt("0.26.0"), "1.20.1"), ["quilt-loader-0.26.0-1.20.1"]);
         assert_eq!(ids(Loader::Forge("47.2.0"), "1.20.1"), ["1.20.1-forge-47.2.0"]);
         assert_eq!(ids(Loader::NeoForge("21.1.77"), "1.21.1"), ["neoforge-21.1.77"]);
         assert!(loader_version_ids(None, "1.21.1", &installed).is_empty());
-    }
-
-    #[tokio::test]
-    #[ignore = "profil officiel de Quilt, réseau requis"]
-    async fn reads_the_quilt_profile() {
-        let root = std::env::temp_dir().join(format!("clover-quilt-proof-{}", rand::random::<u64>()));
-        let paths = Paths::from_root(root.clone());
-        let loaders = crate::instances::quilt_loaders(&root, "1.21.1").await.unwrap();
-        assert!(loaders.iter().all(|version| !version.contains('-')), "les bêtas ne passent qu'à défaut de stables");
-        assert!(crate::game::forge::numeric(&loaders[0]) >= crate::game::forge::numeric(&loaders[loaders.len() - 1]));
-        let quilt = meta_json(&super::super::download::client(), &paths, QUILT_META_URL, "quilt-loader", "1.21.1", &loaders[0]).await.unwrap();
-        assert_eq!(quilt.id, format!("quilt-loader-{}-1.21.1", loaders[0]));
-        assert!(quilt.main_class.as_ref().is_some_and(|class| class.contains("KnotClient")));
-        assert!(quilt.libraries.iter().all(|library| library.resolve().is_some()));
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

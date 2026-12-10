@@ -244,7 +244,7 @@ pub const MODPACK_LOADERS: [&str; 3] = ["fabric", "forge", "neoforge"];
 
 /// Chargeurs affichés, dans cet ordre : ceux des mods, puis ceux des shaders. Le reste des
 /// catégories Modrinth (« minecraft » des packs, « datapack », thèmes) n'en est pas.
-const LOADERS: [&str; 6] = ["fabric", "quilt", "forge", "neoforge", "iris", "optifine"];
+const LOADERS: [&str; 5] = ["fabric", "forge", "neoforge", "iris", "optifine"];
 
 /// Ne garde de `list` que les chargeurs connus, dans l'ordre de `LOADERS`.
 fn known_loaders(list: &mut Vec<String>) {
@@ -350,7 +350,7 @@ pub async fn search(http: &reqwest::Client, kind: Kind, query: &str, minecraft: 
 
 /// Modpack qui porte exactement ce nom (casse ignorée), s'il existe.
 pub async fn modpack_named(http: &reqwest::Client, name: &str) -> Result<Option<Hit>> {
-    let page = search(http, Kind::Modpack, name, "", &["fabric", "quilt", "forge", "neoforge"], &Filters::default(), 0).await?;
+    let page = search(http, Kind::Modpack, name, "", &["fabric", "forge", "neoforge"], &Filters::default(), 0).await?;
     Ok(page.hits.into_iter().find(|hit| hit.title.trim().eq_ignore_ascii_case(name.trim())))
 }
 

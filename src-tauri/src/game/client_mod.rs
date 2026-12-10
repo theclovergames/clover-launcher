@@ -1,4 +1,4 @@
-//! Mod Clover (`mod/`) des instances Fabric et Quilt du joueur, comme dans Clover Games : le trèfle
+//! Mod Clover (`mod/`) des instances Fabric du joueur, comme dans Clover Games : le trèfle
 //! des joueurs du launcher, dans la tablist et au-dessus des têtes. Un JAR par époque de Minecraft,
 //! de la 1.7.10 à la dernière (Legacy Fabric avant la 1.14), embarqué dans le launcher
 //! (`client-mods/`, voir `build.rs`).
@@ -28,7 +28,7 @@ pub fn covers(minecraft: &str) -> bool {
 
 /// Identifiants qui fournissent déjà le chargeur de ressources de Fabric (`fabric` : nom de la
 /// Fabric API avant la 1.16).
-const FABRIC_API_IDS: [&str; 5] = ["fabric-api", "fabric", "quilted_fabric_api", "fabric-resource-loader-v0", "fabric-resource-loader-v1"];
+const FABRIC_API_IDS: [&str; 4] = ["fabric-api", "fabric", "fabric-resource-loader-v0", "fabric-resource-loader-v1"];
 
 /// Fabric API pour `minecraft`, ajoutée à côté du mod Clover quand aucun des `mods` du joueur ne la
 /// fournit : sans elle, Fabric ne charge pas les ressources du mod et le trèfle perd son icône.
@@ -62,9 +62,7 @@ pub async fn fabric_api(http: &reqwest::Client, dir: &Path, minecraft: &str, mod
 }
 
 fn provides_fabric_api(path: &Path) -> bool {
-    // shortcut: les mods Quilt ne sont pas lus ici, Quilted Fabric API est reconnue à son nom de fichier.
-    let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-    personal::fabric_id(path).is_some_and(|id| FABRIC_API_IDS.contains(&id.as_str())) || name.contains("quilted-fabric-api") || name.contains("qfapi")
+    personal::fabric_id(path).is_some_and(|id| FABRIC_API_IDS.contains(&id.as_str()))
 }
 
 fn for_minecraft(minecraft: &str) -> Option<(&'static str, &'static [u8])> {
@@ -92,15 +90,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fabric_api_is_reused_and_skipped_when_present() {
+    async fn fabric_api_is_reused_from_its_cache() {
         let dir = std::env::temp_dir().join(format!("clover-fabric-api-{}", rand::random::<u64>()));
         let http = reqwest::Client::new();
         let cached = dir.join("fabric-api/1.21.3/fabric-api-0.114.1+1.21.3.jar");
         std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
         std::fs::write(&cached, b"f").unwrap();
         assert_eq!(fabric_api(&http, &dir, "1.21.3", &[]).await, Some(cached));
-        let qfapi = dir.join("qfapi-7.7.0_qsl-6.2.0_fabric-api-0.92.2_mc-1.20.1.jar");
-        assert_eq!(fabric_api(&http, &dir, "1.21.3", &[qfapi]).await, None);
         assert_eq!(fabric_api(&http, &dir, "1.21.5-pre1", &[]).await, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

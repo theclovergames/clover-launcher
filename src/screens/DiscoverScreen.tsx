@@ -309,7 +309,7 @@ export function DiscoverScreen(props: Props) {
       );
     }
     const folder = played[key];
-    if (kind === "world" && folder && onPlayWorld && instance?.kind !== "quilt" && opensWorldsDirectly(minecraft)) {
+    if (kind === "world" && folder && onPlayWorld && opensWorldsDirectly(minecraft)) {
       return (
         <button type="button" onClick={() => onPlayWorld(id, folder)} aria-label={`Jouer dans ${hit.title}`} className={cn(primaryButton, "relative shrink-0")}>
           <Play className="size-4 fill-current" aria-hidden />
@@ -467,7 +467,7 @@ export function DiscoverScreen(props: Props) {
           kind={kind}
           filters={filters}
           onChange={setFilters}
-          instanceLoader={(kind === "mod" || kind === "curseforge-mod") && instance ? (instance.kind === "quilt" ? "Quilt et Fabric" : modLoader(instance.kind)) : null}
+          instanceLoader={(kind === "mod" || kind === "curseforge-mod") && instance ? modLoader(instance.kind) : null}
           minecraft={packMinecraft}
           onClearMinecraft={() => onRoute({ ...route, minecraft: undefined, page: undefined })}
         />
