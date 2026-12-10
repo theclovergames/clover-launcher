@@ -451,7 +451,11 @@ export type Friend = {
   canJoin: boolean;
   /** Statut choisi dans son launcher ; absent launcher fermé (ou invisible, ou site plus ancien). */
   availability?: Exclude<Availability, "invisible"> | null;
+  /** Serveur ou monde qu'il ouvre aux amis en pair à pair ; rejoint par son code, sans le taper. */
+  hosting?: FriendHosting | null;
 };
+
+export type FriendHosting = { code: string; name: string; minecraft: string; world: boolean };
 
 /** Statut choisi dans Messages, vu des amis (sauf « invisible », vu hors ligne). */
 export type Availability = "online" | "busy" | "away" | "invisible";

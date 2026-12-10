@@ -118,6 +118,8 @@ pub struct Friend {
     pub status: Option<String>,
     #[serde(default)]
     pub can_join: bool,
+    #[serde(default, deserialize_with = "lenient")]
+    pub hosting: Option<crate::messages::Hosting>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -164,6 +166,7 @@ fn numbers_only(mut stats: PlayerStats) -> PlayerStats {
         friends.retain(|friend| is_player_name(&friend.name));
         for friend in friends.iter_mut() {
             friend.status = friend.status.take().map(|status| status.chars().take(64).collect());
+            friend.hosting = friend.hosting.take().and_then(crate::messages::hosting);
         }
     }
     if let Some(modes) = &mut stats.modes {

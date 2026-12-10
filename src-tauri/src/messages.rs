@@ -110,6 +110,28 @@ pub struct Friend {
     /// Statut choisi dans son launcher (`online`, `busy`, `away`) ; absent launcher fermé ou invisible.
     #[serde(default, deserialize_with = "lenient")]
     pub availability: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub hosting: Option<Hosting>,
+}
+
+/// Serveur ou monde qu'un ami ouvre en pair à pair : rejoint par son code, sans le taper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hosting {
+    pub code: String,
+    pub name: String,
+    pub minecraft: String,
+    /// Monde solo ouvert depuis le jeu, plutôt qu'un serveur du launcher.
+    #[serde(default)]
+    pub world: bool,
+}
+
+/// Hébergement lu au site : code d'invitation valide, nom nettoyé, version lisible.
+pub(crate) fn hosting(mut hosting: Hosting) -> Option<Hosting> {
+    hosting.code = crate::servers::p2p::normalize(&hosting.code)?;
+    hosting.name = Some(clean(&hosting.name, SERVER_MAX, false)).filter(|name| !name.trim().is_empty())?;
+    let version = |text: &str| (1..=32).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_ ".contains(&b));
+    version(&hosting.minecraft).then_some(hosting)
 }
 
 /// Aperçu d'un message : dernier message d'une conversation, ou message cité par une réponse.
@@ -434,6 +456,7 @@ fn friend(mut friend: Friend) -> Option<Friend> {
     friend.server = friend.server.and_then(|server| line(server, SERVER_MAX));
     friend.status = friend.status.and_then(|status| line(status, STATUS_MAX));
     friend.availability = friend.availability.filter(|availability| matches!(availability.as_str(), "online" | "busy" | "away"));
+    friend.hosting = friend.hosting.and_then(hosting);
     Some(friend)
 }
 
@@ -845,12 +868,16 @@ pub async fn delete_message(friend: String, id: u64, for_all: bool, current: Sta
 /// Statut choisi dans la page Messages (`online`, `busy`, `away`, `invisible`), redit chaque minute
 /// tant que le launcher est ouvert : le site l'oublie après 3 minutes sans nouvelle.
 #[tauri::command]
-pub async fn set_availability(availability: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+pub async fn set_availability(availability: String, app: tauri::AppHandle, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
     if !matches!(availability.as_str(), "online" | "busy" | "away" | "invisible") {
         return Err("Statut inconnu.".into());
     }
     let payload = serde_json::json!({ "availability": availability });
     site_request(&current, &tokens, "Statut pas encore disponible.", |http, base| http.post(format!("{base}/api/launcher/availability")).json(&payload)).await?;
+    // Le serveur ouvert aux amis est redit au même rythme.
+    if let Err(error) = crate::servers::hosting::publish(&app).await {
+        eprintln!("[serveurs] hébergement non annoncé : {error}");
+    }
     Ok(())
 }
 
@@ -1206,5 +1233,14 @@ mod tests {
     fn typing_friends_keep_valid_uuids() {
         assert_eq!(typing_friends("0F8FAD5B-D9CB-469F-A165-70867728950E,nope,"), vec!["0f8fad5b-d9cb-469f-a165-70867728950e".to_owned()]);
         assert!(typing_friends("").is_empty());
+    }
+
+    #[test]
+    fn hosting_keeps_a_joinable_code_and_a_clean_name() {
+        let entry = |code: &str, name: &str, minecraft: &str| Hosting { code: code.into(), name: name.into(), minecraft: minecraft.into(), world: false };
+        assert_eq!(hosting(entry("7k2m-9qxr", "Survie\u{7}", "1.21.1")), Some(entry("7K2M9QXR", "Survie", "1.21.1")));
+        assert_eq!(hosting(entry("7K2M9QX", "Survie", "1.21.1")), None);
+        assert_eq!(hosting(entry("7K2M9QXR", "  ", "1.21.1")), None);
+        assert_eq!(hosting(entry("7K2M9QXR", "Survie", "1.21.1/../x")), None);
     }
 }

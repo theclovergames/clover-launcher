@@ -37,6 +37,8 @@ type Props = {
   onRename: () => void;
   onOpenSkins: () => void;
   /** Ouvre la conversation avec un ami (page Messages). */
+  /** Rejoint le serveur qu'un ami ouvre aux amis, par son code d'invitation. */
+  onJoinFriend?: (code: string) => void;
   onWrite?: (friend: string) => void;
   /** Ouvre le profil d'un ami. */
   onOpenPlayer?: (name: string) => void;
@@ -50,7 +52,7 @@ type Props = {
  * barre d'inventaire, teinté par le mode choisi ; à droite l'identité, une tuile par mode (rang,
  * chiffre clé) dont le détail s'ouvre dessous, puis les amis, le temps de jeu et la collection.
  */
-export function ProfileScreen({ profile, look, animateSkin, sessions, skinCount, modes, playBusy, onPlay, onRename, onOpenSkins, onWrite, onOpenPlayer, onOpenLink, services = api }: Props) {
+export function ProfileScreen({ profile, look, animateSkin, sessions, skinCount, modes, playBusy, onPlay, onJoinFriend, onRename, onOpenSkins, onWrite, onOpenPlayer, onOpenLink, services = api }: Props) {
   const [stats, setStats] = useState<{ uuid: string; data: PlayerStats } | { uuid: string; error: string } | null>(null);
   const [createdAt, setCreatedAt] = useState<string | null>(null);
   const [catalogue, setCatalogue] = useState<CatalogueCape[] | null>(null);
@@ -315,6 +317,7 @@ export function ProfileScreen({ profile, look, animateSkin, sessions, skinCount,
                           mode={friend.server ? modeInfo(friend.server) : undefined}
                           playBusy={playBusy}
                           onJoin={(mode) => onPlay(mode)}
+                          onJoinHosting={onJoinFriend}
                           onWrite={onWrite && (() => onWrite(friend.uuid))}
                           onOpen={onOpenPlayer && (() => onOpenPlayer(friend.name))}
                         />
