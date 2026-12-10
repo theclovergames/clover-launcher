@@ -10,6 +10,7 @@ mod awake;
 pub mod files;
 mod properties;
 pub mod tunnel;
+pub(crate) mod hosting;
 pub(crate) mod p2p;
 mod upnp;
 
@@ -157,6 +158,9 @@ pub struct Route {
     direct: bool,
     /// Aller-retour mesuré par le tunnel playit.gg au démarrage, en millisecondes.
     latency_ms: Option<u64>,
+    /// Fiche annoncée aux amis avec le code (`hosting`).
+    #[serde(skip)]
+    info: Option<p2p::Info>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +226,12 @@ impl Servers {
 
     fn running(&self, id: &str) -> bool {
         self.games.find(id).is_some_and(|game| game.running()) || self.busy.lock().expect("serveurs").contains(id)
+    }
+
+    /// Code et fiche d'un serveur public lancé, annoncés aux amis.
+    // shortcut: un seul serveur annoncé (le site n'en garde qu'un) ; à revoir si les amis doivent en voir plusieurs.
+    pub(crate) fn shared(&self) -> Option<(String, p2p::Info)> {
+        self.routes.lock().expect("serveurs").values().find_map(|route| Some((route.code.clone()?, route.info.clone()?)))
     }
 
     /// `localhost:<port>` d'un serveur d'ami rejoint en pair à pair.
@@ -614,26 +624,28 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
     let mut mapping = None;
     let mut hosted = None;
     if server.public {
-        let route = match upnp::open(port).await {
+        // Code d'invitation toujours ouvert : les amis du launcher rejoignent en pair à pair, même
+        // quand la box ouvre le port.
+        let invite = match &server.invite {
+            Some(invite) => invite.clone(),
+            None => {
+                let invite = p2p::Invite::new();
+                server.invite = Some(invite.clone());
+                write(dir, &server)?;
+                invite
+            }
+        };
+        let info = p2p::Info { name: server.name.clone(), kind: server.kind, minecraft: server.minecraft.clone(), loader: server.loader.clone(), modpack: server.modpack.clone() };
+        hosted = Some(p2p::host(invite.clone(), info.clone(), port));
+        let mut route = Route { address: None, code: Some(invite.code), direct: false, latency_ms: None, info: Some(info) };
+        match upnp::open(port).await {
             Ok(opened) => {
-                let route = Route { address: Some(opened.address.clone()), code: None, direct: true, latency_ms: None };
+                route.address = Some(opened.address.clone());
+                route.direct = true;
                 mapping = Some(opened);
-                route
             }
             Err(direct) => {
                 eprintln!("[serveurs] port {port} non ouvert par la box : {direct}");
-                let invite = match &server.invite {
-                    Some(invite) => invite.clone(),
-                    None => {
-                        let invite = p2p::Invite::new();
-                        server.invite = Some(invite.clone());
-                        write(dir, &server)?;
-                        invite
-                    }
-                };
-                let info = p2p::Info { name: server.name.clone(), kind: server.kind, minecraft: server.minecraft.clone(), loader: server.loader.clone(), modpack: server.modpack.clone() };
-                hosted = Some(p2p::host(invite.clone(), info, port));
-                let mut route = Route { address: None, code: Some(invite.code), direct: false, latency_ms: None };
                 // playit.gg en plus, pour les joueurs sans le launcher.
                 if let Some(secret) = tunnel::secret(&paths.root) {
                     let agent = app.state::<tunnel::Agent>();
@@ -653,9 +665,8 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
                         Err(error) => eprintln!("[serveurs] tunnel playit.gg indisponible : {error}"),
                     }
                 }
-                route
             }
-        };
+        }
         app.state::<Servers>().routes.lock().expect("serveurs").insert(id.to_owned(), route);
     }
 
@@ -695,6 +706,9 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
     let game = servers.games.get(id);
     game.start(child.id(), dir.to_owned());
     servers.awake.acquire();
+    if server.public {
+        hosting::publish_later(app);
+    }
 
     let (app, id) = (app.clone(), id.to_owned());
     tauri::async_runtime::spawn(async move {
@@ -717,8 +731,11 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
         let servers = app.state::<Servers>();
         servers.stdin.lock().await.remove(&id);
         servers.awake.release();
-        servers.routes.lock().expect("serveurs").remove(&id);
+        let shared = servers.routes.lock().expect("serveurs").remove(&id).is_some_and(|route| route.code.is_some());
         drop(hosted);
+        if shared {
+            hosting::publish_later(&app);
+        }
         game.finish(code);
         if relayed {
             app.state::<tunnel::Agent>().release().await;

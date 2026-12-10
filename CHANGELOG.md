@@ -5,6 +5,13 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
 
 ## Prochaine version
 
+### Nouveautés
+
+- Amis : un serveur public lancé dans le launcher apparaît dans la liste d'amis de tes amis, avec
+  un bouton « Rejoindre » qui les connecte en pair à pair sans taper le code d'invitation. Le
+  code reste affiché dans Serveurs pour les autres joueurs, et il est maintenant donné même quand
+  la box ouvre le port. Rien n'est montré si tu es invisible ou si tu refuses qu'on te rejoigne.
+
 ### Corrections
 
 - Quilt est retiré du launcher. Les instances Quilt existantes deviennent des instances Fabric

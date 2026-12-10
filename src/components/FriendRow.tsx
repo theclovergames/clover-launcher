@@ -9,12 +9,14 @@ import type { ChatFriend, ModeStatus } from "@/types";
 
 /**
  * Ami : tête, pseudo, où il est ; « Rejoindre » s'il l'accepte et que son serveur a une adresse
- * directe, « Écrire » ouvre sa conversation. Profil et accueil.
+ * directe, ou s'il ouvre un serveur aux amis (`onJoinHosting`), « Écrire » ouvre sa conversation.
+ * Profil et accueil.
  */
-export function FriendRow({ friend, mode, playBusy, onJoin, onWrite, onOpen }: { friend: ChatFriend & { favorite?: boolean }; mode: Pick<ModeStatus, "id" | "name" | "quickPlay"> | undefined; playBusy: boolean; onJoin: (mode: string) => void; onWrite?: () => void; onOpen?: () => void }) {
+export function FriendRow({ friend, mode, playBusy, onJoin, onJoinHosting, onWrite, onOpen }: { friend: ChatFriend & { favorite?: boolean }; mode: Pick<ModeStatus, "id" | "name" | "quickPlay"> | undefined; playBusy: boolean; onJoin: (mode: string) => void; onJoinHosting?: (code: string) => void; onWrite?: () => void; onOpen?: () => void }) {
   const where = presence(friend, mode?.name);
   const shown = shownStatus(friend);
   const joinable = friend.canJoin && mode?.quickPlay === true;
+  const hosting = !joinable && onJoinHosting ? friend.hosting : null;
   return (
     <li className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-white/[0.03]">
       <span className="relative shrink-0">
@@ -34,6 +36,7 @@ export function FriendRow({ friend, mode, playBusy, onJoin, onWrite, onOpen }: {
         </span>
         <span className={cn("truncate text-[11px]", shown ? AVAILABILITIES[shown].text : "text-muted-foreground")}>
           {where}
+          {hosting && <span className="text-primary"> · {hosting.name}</span>}
           {friend.status && <span className="text-muted-foreground italic"> · {friend.status}</span>}
         </span>
       </span>
@@ -43,6 +46,18 @@ export function FriendRow({ friend, mode, playBusy, onJoin, onWrite, onOpen }: {
           disabled={playBusy}
           onClick={() => onJoin(mode.id)}
           title={`Rejoindre ${friend.name} sur ${mode.name}`}
+          className="flex shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary transition-colors enabled:hover:bg-primary/20 disabled:opacity-60"
+        >
+          <Play className="size-3 fill-current" aria-hidden />
+          Rejoindre
+        </button>
+      )}
+      {hosting && onJoinHosting && (
+        <button
+          type="button"
+          disabled={playBusy}
+          onClick={() => onJoinHosting(hosting.code)}
+          title={`Rejoindre ${hosting.world ? "le monde" : "le serveur"} « ${hosting.name} » de ${friend.name} (Minecraft ${hosting.minecraft})`}
           className="flex shrink-0 items-center gap-1 rounded-md border border-primary/35 bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary transition-colors enabled:hover:bg-primary/20 disabled:opacity-60"
         >
           <Play className="size-3 fill-current" aria-hidden />

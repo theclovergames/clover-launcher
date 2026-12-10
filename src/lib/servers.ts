@@ -63,10 +63,11 @@ const SLOW_RELAY_MS = 100;
 /** Explication sous l'adresse Internet d'un serveur lancé. */
 export function routeNote(route: ServerRoute | null): string | null {
   if (!route) return null;
+  const friends = "Tes amis le voient dans leur liste d'amis du launcher et le rejoignent en un clic ; le code d'invitation sert aux autres, par « Rejoindre un ami ».";
   if (route.direct) {
-    return "Connexion directe par ta box, sans service extérieur. Ton adresse IP est visible des joueurs, et elle peut changer quand la box redémarre.";
+    return `${friends} L'adresse passe directement par ta box, sans service extérieur : ton adresse IP est visible des joueurs, et elle peut changer quand la box redémarre.`;
   }
-  const code = "Ta box n'a pas ouvert le port (UPnP) : tes amis te rejoignent avec le code d'invitation, par « Rejoindre un ami » dans leur launcher. La partie passe d'une box à l'autre, par un relais seulement quand elles ne se trouvent pas.";
+  const code = `Ta box n'a pas ouvert le port (UPnP). ${friends} La partie passe d'une box à l'autre, par un relais seulement quand elles ne se trouvent pas.`;
   if (!route.address) return code;
   if (route.latencyMs != null && route.latencyMs > SLOW_RELAY_MS) {
     return `${code} L'adresse playit.gg, pour les joueurs sans le launcher, passe par un serveur lointain (${route.latencyMs} ms) : la partie peut y ramer.`;

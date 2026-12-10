@@ -852,6 +852,17 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     }
   }, []);
 
+  /** Serveur du launcher ou d'un ami rejoint : son instance est choisie puis lancée sur son adresse. */
+  const joinServer = useCallback(
+    (join: Promise<{ instance: string; address: string }>) =>
+      join.then(async ({ instance, address }) => {
+        await refreshInstances();
+        await startGame(instance, () => selectInstance(instance).then(() => api.playOnServer(instance, address)));
+      }),
+    [refreshInstances, startGame, selectInstance],
+  );
+  const joinFriend = useCallback((code: string) => void joinServer(api.joinCode(code)).catch((reason) => setNotice(String(reason))), [joinServer]);
+
   // ── Raccourci d'instance sur le bureau ou lien clover:// : la partie se lance dès que le compte est prêt ──
   const launchReady = phase === "app" && Boolean(profile);
   useEffect(() => {
@@ -1638,6 +1649,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onVote={() => open(VOTE_URL)}
               friends={inbox && inbox.conversations.filter((conversation) => conversation.isFriend).map((conversation) => conversation.friend)}
               onWrite={(friend) => push({ tab: "messages", friend })}
+              onJoinFriend={joinFriend}
               onOpenPlayer={openPlayer}
               onOpenFriends={() => navigate("messages")}
               onOpenLeaderboard={() => navigate("leaderboard")}
@@ -1834,6 +1846,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onRename={() => setRenaming(true)}
               onOpenSkins={() => push(route("skins"))}
               onWrite={(friend) => push({ tab: "messages", friend })}
+              onJoinFriend={joinFriend}
               onOpenPlayer={openPlayer}
               onOpenLink={open}
             />
@@ -1859,12 +1872,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
             <ServersScreen
               onOpenLink={open}
               onNotice={setNotice}
-              onJoin={(join) =>
-                join.then(async ({ instance, address }) => {
-                  await refreshInstances();
-                  await startGame(instance, () => selectInstance(instance).then(() => api.playOnServer(instance, address)));
-                })
-              }
+              onJoin={joinServer}
             />
           )}
           {current.tab === "leaderboard" && profile && <LeaderboardScreen me={{ uuid: profile.uuid, name: profile.name }} onOpenPlayer={openPlayer} onOpenLink={open} />}
