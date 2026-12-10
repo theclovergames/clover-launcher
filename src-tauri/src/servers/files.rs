@@ -276,6 +276,47 @@ pub fn open_server_file<R: tauri::Runtime>(id: String, path: String, app: AppHan
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Taille au-delà de laquelle l'éditeur du launcher renvoie à l'application du système.
+const MAX_TEXT: u64 = 2 * 1024 * 1024;
+
+/// Contenu d'un fichier texte pour l'éditeur du launcher : refusé s'il est trop gros ou binaire.
+#[tauri::command]
+pub fn read_server_text<R: tauri::Runtime>(id: String, path: String, app: AppHandle<R>) -> Result<String, String> {
+    let (_, path) = inside(&app, &id, &path)?;
+    if std::fs::metadata(&path).map_err(|e| e.to_string())?.len() > MAX_TEXT {
+        return Err("Fichier trop gros pour l'éditeur : ouvre-le avec l'application du système.".into());
+    }
+    text(std::fs::read(&path).map_err(|e| e.to_string())?)
+}
+
+fn text(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.contains(&0) {
+        return Err("Ce fichier n'est pas du texte.".into());
+    }
+    String::from_utf8(bytes).map_err(|_| "Ce fichier n'est pas du texte.".to_owned())
+}
+
+/// Enregistre un fichier texte depuis l'éditeur. Écrit à côté puis renomme : un fichier jamais à moitié écrit.
+#[tauri::command]
+pub fn write_server_text<R: tauri::Runtime>(id: String, path: String, contents: String, app: AppHandle<R>, servers: State<'_, Servers>) -> Result<(), String> {
+    validate_id(&id)?;
+    let (dir, target) = inside(&app, &id, &path)?;
+    if target == dir.join(super::META) || !target.is_file() {
+        return Err("Ce fichier ne peut pas être modifié.".into());
+    }
+    // Le serveur réécrit ses propriétés en s'arrêtant : la modification serait perdue.
+    if target == dir.join("server.properties") && servers.running(&id) {
+        return Err("Arrête le serveur avant de modifier ses propriétés.".into());
+    }
+    let name = target.file_name().ok_or("Chemin refusé.")?.to_string_lossy().into_owned();
+    let temporary = target.with_file_name(format!(".{name}.clover-tmp"));
+    std::fs::write(&temporary, contents).map_err(|e| e.to_string())?;
+    std::fs::rename(&temporary, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&temporary);
+        e.to_string()
+    })
+}
+
 /// Met un fichier ou un dossier à la corbeille, serveur arrêté (il garde ses fichiers ouverts).
 #[tauri::command]
 pub fn trash_server_file<R: tauri::Runtime>(id: String, path: String, app: AppHandle<R>, servers: State<'_, Servers>) -> Result<(), String> {
@@ -325,6 +366,13 @@ mod tests {
         assert!(plain("mods/lithium.jar").is_some());
         assert!(plain("../secret").is_none());
         assert!(plain("/etc/passwd").is_none());
+    }
+
+    #[test]
+    fn the_editor_only_takes_text() {
+        assert_eq!(text(b"motd=Survie \xc3\xa9t\xc3\xa9\r\n".to_vec()).unwrap(), "motd=Survie été\r\n");
+        assert!(text(vec![0x50, 0x4b, 0x03, 0x04, 0x00]).is_err());
+        assert!(text(vec![0xff, 0xfe, 0x41]).is_err());
     }
 
     #[test]

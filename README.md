@@ -21,9 +21,9 @@ Linux et Microsoft Store).
 - Reprise des installations du launcher officiel, de Modrinth App, de Prism Launcher, de MultiMC et
   de CurseForge.
 - Serveurs Vanilla, Paper, Fabric, Forge, NeoForge ou modpack Modrinth hébergés sur le PC du
-  joueur, avec console, réglages, sauvegardes, fichiers, adresse publique directe par la box
-  (UPnP), code d'invitation en pair à pair quand elle n'ouvre pas le port, et « Rejoindre » en
-  un clic.
+  joueur, avec console (historique et complétion), réglages, sauvegardes, éditeur de fichiers,
+  adresse publique directe par la box (UPnP), code d'invitation en pair à pair quand elle n'ouvre
+  pas le port, et « Rejoindre » en un clic.
 - Skins et capes, console du jeu, partage du journal pour le support, notifications du site,
   statut Discord.
 - Liens `clover://play/<mode>` : un bouton du site lance directement un mode.

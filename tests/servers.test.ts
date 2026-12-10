@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { localAddress, routeNote, serverVersions, sortProperties } from "../src/lib/servers.ts";
+import { commandCompletions, editorLanguage, localAddress, onlinePlayers, routeNote, serverVersions, sortProperties } from "../src/lib/servers.ts";
 
 test("un serveur ne propose que les versions publiées, et pas de Vanilla exposé à Log4Shell", () => {
   const versions = ["26.1", "1.21.11", "25w14a", "1.21.11-rc1", "1.17", "1.16.5", "b1.7.3", "a1.0.4", "1.8"].map((id) => ({ id, snapshot: false, released: "" }));
@@ -30,4 +30,28 @@ test("l'accès Internet explique la connexion directe, le code d'invitation et p
   assert.doesNotMatch(code, /playit/);
   assert.match(routeNote({ address: "lr-demo.tun.ply.gg", code: "7K3QZ9RT", direct: false, latencyMs: 32 }) ?? "", /playit\.gg sert aux joueurs sans le launcher\.$/);
   assert.match(routeNote({ address: "lr-demo.tun.ply.gg", code: "7K3QZ9RT", direct: false, latencyMs: 176 }) ?? "", /serveur lointain \(176 ms\)/);
+});
+
+test("l'éditeur ouvre les fichiers de configuration, pas les jar ni les mondes", () => {
+  assert.equal(editorLanguage("server.properties"), "properties");
+  assert.equal(editorLanguage("paper-global.YML"), "yaml");
+  assert.equal(editorLanguage("whitelist.json"), "json");
+  assert.equal(editorLanguage("latest.log"), "plain");
+  assert.equal(editorLanguage("server.jar"), null);
+  assert.equal(editorLanguage("level.dat"), null);
+  assert.equal(editorLanguage(".gitignore"), null);
+});
+
+test("la console complète les commandes, leurs choix et les joueurs connectés", () => {
+  assert.deepEqual(commandCompletions("gam", []), ["gamemode", "gamerule"]);
+  assert.deepEqual(commandCompletions("/wea", []), ["/weather"]);
+  assert.deepEqual(commandCompletions("gamemode c", []), ["gamemode creative"]);
+  assert.deepEqual(commandCompletions("op ", ["Steve", "Alex"]), ["op Steve", "op Alex"]);
+  assert.deepEqual(commandCompletions("whitelist add s", ["Steve"]), ["whitelist add Steve"]);
+  assert.deepEqual(commandCompletions("say bonjour", ["Steve"]), []);
+  assert.deepEqual(commandCompletions("stop", []), []);
+});
+
+test("les joueurs connectés se lisent dans la console", () => {
+  assert.deepEqual(onlinePlayers(["Steve joined the game", "Alex joined the game", "Steve left the game", "<Alex> Steve joined the game"]), ["Alex"]);
 });

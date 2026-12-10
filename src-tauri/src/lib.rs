@@ -1525,6 +1525,8 @@ pub fn run() {
             servers::files::delete_backup,
             servers::files::server_files,
             servers::files::open_server_file,
+            servers::files::read_server_text,
+            servers::files::write_server_text,
             servers::files::trash_server_file,
             servers::files::add_server_files,
             servers::tunnel::playit_linked,

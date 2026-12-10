@@ -119,3 +119,109 @@ export function sortProperties(entries: [string, string][]): [string, string][] 
   const rank = (key: string) => (known.includes(key) ? known.indexOf(key) : known.length);
   return [...entries].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
 }
+
+/** Extensions ouvertes dans l'éditeur du launcher ; les autres fichiers vont à l'application du système. */
+const TEXT_EXTENSIONS: Record<string, EditorLanguage> = {
+  properties: "properties", cfg: "properties", conf: "properties", ini: "properties",
+  yml: "yaml", yaml: "yaml",
+  json: "json", json5: "json", mcmeta: "json",
+  toml: "toml",
+  sh: "shell", bat: "shell", cmd: "shell",
+  js: "javascript",
+  txt: "plain", log: "plain", md: "plain", csv: "plain", snbt: "plain", sk: "plain",
+};
+export type EditorLanguage = "properties" | "yaml" | "json" | "toml" | "shell" | "javascript" | "plain";
+
+/** Langage de l'éditeur pour ce nom de fichier, `null` s'il ne s'ouvre pas dans le launcher. */
+export function editorLanguage(name: string): EditorLanguage | null {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? (TEXT_EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? null) : null;
+}
+
+const PLAYER = "@player";
+/** Commandes de la console (vanilla et Paper) et choix de leurs premiers arguments ; `@player` : joueurs en ligne. */
+const COMMANDS: Record<string, string[][]> = {
+  advancement: [["grant", "revoke"], [PLAYER]],
+  ban: [[PLAYER]],
+  "ban-ip": [],
+  banlist: [["ips", "players"]],
+  clear: [[PLAYER]],
+  datapack: [["list", "enable", "disable"]],
+  defaultgamemode: [["survival", "creative", "adventure", "spectator"]],
+  deop: [[PLAYER]],
+  difficulty: [["peaceful", "easy", "normal", "hard"]],
+  effect: [["give", "clear"], [PLAYER]],
+  enchant: [[PLAYER]],
+  execute: [["as", "at", "if", "unless", "in", "positioned", "run"]],
+  experience: [["add", "set", "query"], [PLAYER]],
+  fill: [],
+  gamemode: [["survival", "creative", "adventure", "spectator"], [PLAYER]],
+  gamerule: [["keepInventory", "doDaylightCycle", "doWeatherCycle", "doMobSpawning", "doFireTick", "mobGriefing", "playersSleepingPercentage", "randomTickSpeed", "showDeathMessages", "spawnRadius"], ["true", "false"]],
+  give: [[PLAYER]],
+  help: [],
+  kick: [[PLAYER]],
+  kill: [[PLAYER]],
+  list: [],
+  locate: [["structure", "biome", "poi"]],
+  me: [],
+  msg: [[PLAYER]],
+  op: [[PLAYER]],
+  pardon: [],
+  "pardon-ip": [],
+  particle: [],
+  playsound: [],
+  plugins: [],
+  reload: [],
+  "save-all": [["flush"]],
+  "save-off": [],
+  "save-on": [],
+  say: [],
+  scoreboard: [["objectives", "players"]],
+  seed: [],
+  setblock: [],
+  setworldspawn: [],
+  spawnpoint: [[PLAYER]],
+  spectate: [],
+  spreadplayers: [],
+  stop: [],
+  summon: [],
+  tag: [[PLAYER], ["add", "remove", "list"]],
+  team: [["add", "remove", "join", "leave", "list", "modify", "empty"]],
+  teleport: [[PLAYER], [PLAYER]],
+  tell: [[PLAYER]],
+  tellraw: [[PLAYER]],
+  tick: [["query", "rate", "freeze", "unfreeze", "step", "sprint"]],
+  time: [["set", "add", "query"], ["day", "noon", "night", "midnight"]],
+  title: [[PLAYER], ["title", "subtitle", "actionbar", "clear", "reset", "times"]],
+  tp: [[PLAYER], [PLAYER]],
+  tps: [],
+  transfer: [],
+  version: [],
+  weather: [["clear", "rain", "thunder"]],
+  whitelist: [["on", "off", "list", "add", "remove", "reload"], [PLAYER]],
+  worldborder: [["set", "add", "center", "get", "damage", "warning"]],
+  xp: [["add", "set", "query"], [PLAYER]],
+};
+
+/** Complétions du dernier mot tapé, chacune en ligne de commande entière (Tab les fait défiler). */
+export function commandCompletions(input: string, players: string[]): string[] {
+  const words = input.trimStart().split(" ");
+  const last = words[words.length - 1];
+  const slash = words.length === 1 && last.startsWith("/") ? "/" : "";
+  const typed = last.slice(slash.length).toLowerCase();
+  const command = words[0].replace(/^\//, "").toLowerCase();
+  const choices = words.length === 1 ? Object.keys(COMMANDS) : (COMMANDS[command]?.[words.length - 2] ?? []).flatMap((choice) => (choice === PLAYER ? players : [choice]));
+  return choices
+    .filter((choice) => choice.toLowerCase().startsWith(typed) && choice.toLowerCase() !== typed)
+    .map((choice) => [...words.slice(0, -1), slash + choice].join(" "));
+}
+
+/** Joueurs connectés d'après les messages de la console (`… joined the game` / `… left the game`). */
+export function onlinePlayers(messages: string[]): string[] {
+  const online = new Set<string>();
+  for (const message of messages) {
+    const event = /^(\w{1,16}) (joined|left) the game$/.exec(message.trim());
+    if (event) event[2] === "joined" ? online.add(event[1]) : online.delete(event[1]);
+  }
+  return [...online];
+}
