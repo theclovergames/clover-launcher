@@ -3,6 +3,26 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.8.1 (pas encore publiée)
+
+### Nouveautés
+
+- Serveurs › Fichiers : les fichiers texte (`server.properties`, configurations YAML, JSON, TOML,
+  journaux…) s'ouvrent dans un éditeur intégré, avec numéros de ligne, coloration, recherche
+  (Ctrl/Cmd+F) et enregistrement par Ctrl/Cmd+S. Les autres fichiers s'ouvrent toujours avec
+  l'application du système.
+- La console d'un serveur garde les commandes envoyées : ↑ et ↓ les reprennent. Tab complète les
+  commandes, leurs choix (`gamemode creative`, `weather rain`…) et le pseudo des joueurs connectés.
+- Le bouton « Arrêter » d'un serveur lancé passe en rouge.
+
+### Corrections
+
+- Un serveur créé en Minecraft 26.3 ou plus récent n'active plus la liste blanche : vide, elle
+  refusait tout le monde, créateur compris. Pour un serveur déjà créé, passer « Liste blanche » à
+  non dans ses propriétés.
+- Réglages d'un serveur : le texte précise que le code d'invitation ne demande aucun compte, et
+  que playit.gg reste facultatif.
+
 ## 0.8.0 (10 décembre 2026)
 
 ### Nouveautés

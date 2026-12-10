@@ -570,6 +570,9 @@ pub async fn create_server<R: tauri::Runtime>(input: ServerInput, app: AppHandle
                 // Écriture des régions sans attendre le disque : sinon chaque sauvegarde automatique
                 // fige le tick (Paper le fait déjà de lui-même).
                 ("sync-chunk-writes".to_owned(), "false".to_owned()),
+                // Liste blanche active par défaut depuis Minecraft 26.3 : vide, elle refuserait même
+                // le créateur. Le code d'invitation suffit à filtrer les joueurs.
+                ("white-list".to_owned(), "false".to_owned()),
             ];
             std::fs::write(dir.join("server.properties"), properties::update(&read_properties(&dir), &defaults)).map_err(|e| e.to_string())?;
             let modpack = pack.as_ref().map(|pack| pack.project.clone());

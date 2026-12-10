@@ -117,6 +117,8 @@ export const api = {
   /** `path` : dossier relatif au serveur, `""` pour sa racine. */
   serverFiles: (id: string, path: string) => invoke<ServerFile[]>("server_files", { id, path }),
   openServerFile: (id: string, path: string) => invoke<void>("open_server_file", { id, path }),
+  readServerText: (id: string, path: string) => invoke<string>("read_server_text", { id, path }),
+  writeServerText: (id: string, path: string, contents: string) => invoke<void>("write_server_text", { id, path, contents }),
   trashServerFile: (id: string, path: string) => invoke<void>("trash_server_file", { id, path }),
   /** Fichiers choisis par le joueur copiés dans `path` ; renvoie leur nombre (0 s'il annule). */
   addServerFiles: (id: string, path: string) => invoke<number>("add_server_files", { id, path }),

@@ -1,17 +1,18 @@
 import { listen } from "@tauri-apps/api/event";
-import { ArchiveRestore, Check, Copy, File, Folder, FolderOpen, Globe, House, KeyRound, LogIn, Play, Plus, Server, Square, Trash2, Upload, Users } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArchiveRestore, Check, Copy, ExternalLink, File, FileCode, Folder, FolderOpen, Globe, House, KeyRound, LogIn, Play, Plus, Save, Server, Square, Trash2, Upload, Users, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/EmptyState";
 import { Page } from "@/components/Page";
 import { SegmentBar } from "@/components/SegmentBar";
+import { TextEditor } from "@/components/TextEditor";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { api, type ServerStatus } from "@/lib/api";
 import { primaryButton, secondaryButton, slidingSegment } from "@/lib/buttons";
-import { EULA_URL, localAddress, routeNote, MEMORY_CHOICES, PLAYIT_URL, PROPERTY_LABELS, SERVER_KINDS, serverVersions, sortProperties, type CreateKind, type ServerBackup, type ServerEntry, type ServerFile, type ServerKind, type ServerProgress } from "@/lib/servers";
+import { commandCompletions, EULA_URL, editorLanguage, localAddress, onlinePlayers, routeNote, MEMORY_CHOICES, PLAYIT_URL, PROPERTY_LABELS, SERVER_KINDS, serverVersions, sortProperties, type CreateKind, type EditorLanguage, type ServerBackup, type ServerEntry, type ServerFile, type ServerKind, type ServerProgress } from "@/lib/servers";
 import { cn } from "@/lib/utils";
 import { Line } from "@/screens/ConsoleScreen";
 import { formatBytes } from "@/screens/SettingsScreen";
@@ -265,11 +266,11 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
                 <LogIn className="size-4" aria-hidden />
                 Rejoindre
               </button>
-              <button type="button" className={secondaryButton} disabled={busy} onClick={() => act(api.stopServer(server.id))}>
-                <Square className="size-4" aria-hidden />
+              <button type="button" className={cn(primaryButton, "bg-destructive text-white")} disabled={busy} title="Enregistre les mondes puis arrête le serveur" onClick={() => act(api.stopServer(server.id))}>
+                {busy ? <Spinner className="size-4" /> : <Square className="size-3.5 fill-current" aria-hidden />}
                 Arrêter
               </button>
-              <button type="button" className={secondaryButton} title="Coupe le serveur sans enregistrer ses mondes" onClick={() => act(api.stopServer(server.id, true))}>
+              <button type="button" className={cn(secondaryButton, "text-error")} title="Coupe le serveur sans enregistrer ses mondes" onClick={() => act(api.stopServer(server.id, true))}>
                 Forcer l'arrêt
               </button>
             </>
@@ -359,9 +360,31 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
   );
 }
 
+const HISTORY_KEY = "clover.server-commands";
+const HISTORY_SIZE = 100;
+
+/** Commandes déjà envoyées à ce serveur, gardées d'un lancement à l'autre (la plus récente en dernier). */
+function readHistory(id: string): string[] {
+  try {
+    const stored = JSON.parse(localStorage.getItem(`${HISTORY_KEY}.${id}`) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((line) => typeof line === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function ServerConsole({ server, onNotice }: { server: ServerEntry; onNotice: (message: string) => void }) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [command, setCommand] = useState("");
+  const [history, setHistory] = useState(() => readHistory(server.id));
+  // Position dans l'historique (↑/↓) et ligne en cours de frappe, retrouvée en redescendant.
+  const browsing = useRef<{ index: number; draft: string } | null>(null);
+  // Tab : complétions de la ligne tapée, et celle affichée.
+  const [completion, setCompletion] = useState<{ choices: string[]; index: number } | null>(null);
+  const players = useMemo(() => onlinePlayers(entries.map((entry) => entry.message)), [entries]);
+  // Au plus 8 complétions affichées, autour de celle choisie par Tab.
+  const first = completion ? Math.max(0, Math.min(completion.index - 3, completion.choices.length - 8)) : 0;
+  const suggestions = (completion?.choices ?? (command.trim() ? commandCompletions(command, players) : [])).slice(first, first + 8);
   const session = useRef(0);
   const list = useRef<HTMLDivElement>(null);
 
@@ -392,10 +415,51 @@ function ServerConsole({ server, onNotice }: { server: ServerEntry; onNotice: (m
     if (node) node.scrollTop = node.scrollHeight;
   }, [entries]);
 
+  const type = (value: string) => {
+    setCommand(value);
+    setCompletion(null);
+    browsing.current = null;
+  };
+
   const send = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!command.trim()) return;
-    api.serverCommand(server.id, command).then(() => setCommand("")).catch((reason) => onNotice(String(reason)));
+    const line = command.trim();
+    if (!line) return;
+    api
+      .serverCommand(server.id, line)
+      .then(() => {
+        type("");
+        const next = [...history.filter((previous) => previous !== line), line].slice(-HISTORY_SIZE);
+        setHistory(next);
+        try {
+          localStorage.setItem(`${HISTORY_KEY}.${server.id}`, JSON.stringify(next));
+        } catch {
+          // Sans stockage, l'historique vaut pour cette session seulement.
+        }
+      })
+      .catch((reason) => onNotice(String(reason)));
+  };
+
+  const keys = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Tab") {
+      const choices = completion?.choices ?? commandCompletions(command, players);
+      if (!choices.length) return;
+      event.preventDefault();
+      const step = event.shiftKey ? -1 : 1;
+      const index = completion ? (completion.index + step + choices.length) % choices.length : event.shiftKey ? choices.length - 1 : 0;
+      setCompletion({ choices, index });
+      setCommand(choices[index]);
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      if (!history.length) return;
+      event.preventDefault();
+      const current = browsing.current ?? { index: history.length, draft: command };
+      const index = Math.min(history.length, Math.max(0, current.index + (event.key === "ArrowUp" ? -1 : 1)));
+      browsing.current = { index, draft: current.draft };
+      setCompletion(null);
+      setCommand(index === history.length ? current.draft : history[index]);
+    } else if (event.key === "Escape" && completion) {
+      setCompletion(null);
+    }
   };
 
   return (
@@ -403,13 +467,32 @@ function ServerConsole({ server, onNotice }: { server: ServerEntry; onNotice: (m
       <div ref={list} role="log" aria-label="Console du serveur" className="mc-slot min-h-40 flex-1 overflow-y-auto px-3 py-2 font-mono text-[12px] leading-[18px] select-text">
         {entries.length === 0 ? <p className="text-muted-foreground">{server.running ? "Démarrage du serveur…" : "Démarre le serveur pour voir sa console."}</p> : entries.map((entry) => <Line key={entry.id} entry={entry} />)}
       </div>
-      <form onSubmit={send} className="flex gap-2">
+      <form onSubmit={send} className="relative flex gap-2">
+        {server.running && suggestions.length > 0 && (
+          <ul aria-label="Complétions (Tab)" className="absolute bottom-full left-0 z-10 mb-1 grid min-w-56 gap-0.5 rounded-lg border border-border bg-card p-1 font-mono text-[12px] shadow-lg">
+            {suggestions.map((choice, index) => (
+              <li key={choice}>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  className={cn("w-full rounded px-2 py-1 text-left hover:bg-white/[0.06]", completion?.index === first + index && "bg-primary/15 text-foreground")}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => type(`${choice} `)}
+                >
+                  {choice}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <input
           value={command}
-          onChange={(event) => setCommand(event.target.value)}
+          onChange={(event) => type(event.target.value)}
+          onKeyDown={keys}
           disabled={!server.running}
-          placeholder={server.running ? "Commande, par exemple : op TonPseudo" : "Serveur arrêté"}
+          placeholder={server.running ? "Commande, par exemple : op TonPseudo (Tab complète, ↑ reprend la précédente)" : "Serveur arrêté"}
           aria-label="Commande du serveur"
+          aria-autocomplete="list"
           spellCheck={false}
           autoComplete="off"
           className={cn(field, "font-mono")}
@@ -483,7 +566,7 @@ function ServerSettings({ server, linked, onLinked, onSaved, onOpenLink, onNotic
           <Switch id="server-public" className="relative" checked={isPublic} disabled={locked} onCheckedChange={setPublic} />
         </div>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          Si ta box n'ouvre pas le port, tes amis te rejoignent avec un code d'invitation, depuis leur launcher. playit.gg peut en plus donner une adresse aux joueurs sans le launcher.
+          Si ta box n'ouvre pas le port, le launcher affiche un code d'invitation sous le serveur lancé : tes amis le tapent dans « Rejoindre un ami », sans compte à créer. Facultatif : playit.gg donne en plus une adresse aux joueurs qui n'ont pas le launcher.
         </p>
         {linked ? (
           <button type="button" className="justify-self-start text-[13px] text-muted-foreground underline hover:text-foreground" disabled={locked} onClick={() => api.unlinkPlayit().then(() => { onLinked(false); onNotice("Compte playit.gg dissocié et tunnels du launcher supprimés. playit.gg garde l'agent « Clover Launcher » : retire-le de ton compte sur playit.gg, page Agents."); }).catch((reason) => onNotice(String(reason)))}>
@@ -628,6 +711,7 @@ function ServerFiles({ server, onNotice }: { server: ServerEntry; onNotice: (mes
   const [path, setPath] = useState("");
   const [files, setFiles] = useState<ServerFile[] | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ path: string; language: EditorLanguage } | null>(null);
   const join = (name: string) => (path ? `${path}/${name}` : name);
 
   const load = useCallback(() => api.serverFiles(server.id, path).then(setFiles).catch((reason) => { onNotice(String(reason)); setPath(""); }), [server.id, path, onNotice]);
@@ -635,6 +719,12 @@ function ServerFiles({ server, onNotice }: { server: ServerEntry; onNotice: (mes
 
   const parts = path ? path.split("/") : [];
   const fail = (reason: unknown) => onNotice(String(reason));
+  const open = (file: ServerFile) => {
+    const language = editorLanguage(file.name);
+    if (language) setEditing({ path: join(file.name), language });
+    else api.openServerFile(server.id, join(file.name)).catch(fail);
+  };
+  if (editing) return <ServerFileEditor key={editing.path} server={server} {...editing} onClose={() => { setEditing(null); void load(); }} onNotice={onNotice} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -667,10 +757,10 @@ function ServerFiles({ server, onNotice }: { server: ServerEntry; onNotice: (mes
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
-                title={file.directory ? "Ouvrir le dossier" : "Ouvrir avec l'application du système"}
-                onClick={() => (file.directory ? setPath(join(file.name)) : api.openServerFile(server.id, join(file.name)).catch(fail))}
+                title={file.directory ? "Ouvrir le dossier" : editorLanguage(file.name) ? "Modifier dans le launcher" : "Ouvrir avec l'application du système"}
+                onClick={() => (file.directory ? setPath(join(file.name)) : open(file))}
               >
-                {file.directory ? <Folder className="size-4 shrink-0 text-primary" aria-hidden /> : <File className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                {file.directory ? <Folder className="size-4 shrink-0 text-primary" aria-hidden /> : editorLanguage(file.name) ? <FileCode className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : <File className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                 <span className="truncate">{file.name}</span>
               </button>
               <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">{file.directory ? "" : formatBytes(file.size)}</span>
@@ -689,6 +779,68 @@ function ServerFiles({ server, onNotice }: { server: ServerEntry; onNotice: (mes
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** Fichier texte du serveur ouvert dans l'éditeur ; Fermer demande confirmation s'il reste des changements. */
+function ServerFileEditor({ server, path, language, onClose, onNotice }: { server: ServerEntry; path: string; language: EditorLanguage; onClose: () => void; onNotice: (message: string) => void }) {
+  const [initial, setInitial] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const text = useRef("");
+
+  useEffect(() => {
+    api
+      .readServerText(server.id, path)
+      .then((contents) => { text.current = contents; setInitial(contents); })
+      .catch((reason) => { onNotice(String(reason)); onClose(); });
+  }, [server.id, path]); // eslint-disable-line react-hooks/exhaustive-deps -- recharger seulement pour un autre fichier
+
+  const save = () => {
+    if (saving) return;
+    setSaving(true);
+    const contents = text.current;
+    api
+      .writeServerText(server.id, path, contents)
+      .then(() => setDirty(text.current !== contents))
+      .catch((reason) => onNotice(String(reason)))
+      .finally(() => setSaving(false));
+  };
+  const parts = path.split("/");
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex min-w-0 items-center gap-1 truncate text-sm">
+          <span className="text-muted-foreground">{[server.name, ...parts.slice(0, -1)].join(" / ")} /</span>
+          <span className="font-semibold">{parts[parts.length - 1]}</span>
+          {dirty && <span className="ml-1 size-2 shrink-0 rounded-full bg-accent" title="Modifications non enregistrées" />}
+        </p>
+        <div className="flex gap-2">
+          <button type="button" className={primaryButton} disabled={!dirty || saving} title="Ctrl+S ou Cmd+S" onClick={save}>
+            {saving ? <Spinner className="size-4" /> : <Save className="size-4" aria-hidden />}
+            Enregistrer
+          </button>
+          <button type="button" className={secondaryButton} aria-label="Ouvrir avec l'application du système" title="Ouvrir avec l'application du système" onClick={() => api.openServerFile(server.id, path).catch((reason) => onNotice(String(reason)))}>
+            <ExternalLink className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            className={cn(secondaryButton, confirmClose && "text-error")}
+            onBlur={() => setConfirmClose(false)}
+            onClick={() => (dirty && !confirmClose ? setConfirmClose(true) : onClose())}
+          >
+            <X className="size-4" aria-hidden />
+            {confirmClose ? "Fermer sans enregistrer" : "Fermer"}
+          </button>
+        </div>
+      </div>
+      {initial === null ? (
+        <Spinner className="size-5" aria-label="Chargement du fichier" />
+      ) : (
+        <TextEditor initial={initial} language={language} onChange={(contents) => { text.current = contents; setDirty(contents !== initial); }} onSave={save} />
       )}
     </div>
   );
