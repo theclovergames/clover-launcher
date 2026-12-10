@@ -22,6 +22,10 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
   non dans ses propriétés.
 - Réglages d'un serveur : le texte précise que le code d'invitation ne demande aucun compte, et
   que playit.gg reste facultatif.
+- Rejoindre un ami par code d'invitation : la connexion n'est plus tenue pour établie tant qu'aucune
+  donnée n'y passe. Sinon, elle passe par le relais TURN. Une partie qui n'arrive pas à ouvrir son
+  canal refait la connexion au lieu d'attendre jusqu'à « Délai de connexion dépassé ». Chaque
+  étape est notée dans `logs/p2p.log`, dans le dossier du launcher.
 
 ## 0.8.0 (10 décembre 2026)
 

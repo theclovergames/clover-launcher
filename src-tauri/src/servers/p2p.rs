@@ -8,7 +8,9 @@
 //! dont le launcher la passe au serveur. Si la connexion directe échoue (deux box strictes),
 //! l'ami demande au relais un accès au TURN de Cloudflare, qui relaie la partie.
 
-use std::sync::Arc;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use bytes::BytesMut;
@@ -36,6 +38,10 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Candidats rassemblés avant d'envoyer l'offre ou la réponse : au-delà, STUN ne répond pas.
 const GATHER_TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Canal qui ne s'ouvre pas dans ce délai : la connexion est connectée, mais rien n'y passe.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Au-delà, le journal repart de zéro au lancement suivant.
+const LOG_MAX: u64 = 1024 * 1024;
 /// Le relais coupe une WebSocket muette au bout de 100 s.
 const PING: Duration = Duration::from_secs(30);
 const RECONNECT: Duration = Duration::from_secs(5);
@@ -46,6 +52,29 @@ const SEND_BUFFER: usize = 1024 * 1024;
 /// Canal ouvert avec l'offre : sans lui, elle ne négocie aucun transport de données.
 const BOOTSTRAP: &str = "clover";
 const GAME: &str = "minecraft";
+
+static LOG: OnceLock<PathBuf> = OnceLock::new();
+
+/// Journal du pair à pair (`logs/p2p.log`) : sous Windows, la sortie d'erreur du launcher ne va
+/// nulle part, et c'est le seul moyen de savoir quelle étape a échoué chez un ami.
+pub fn log_to(path: PathBuf) {
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_MAX) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = LOG.set(path);
+}
+
+fn note(message: String) {
+    eprintln!("[serveurs] {message}");
+    let Some(path) = LOG.get() else { return };
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{secs} {message}");
+    }
+}
 
 /// Code d'invitation d'un serveur, gardé dans sa fiche : les amis le gardent d'une partie à l'autre.
 /// `key` prouve au relais que le code est à ce serveur.
@@ -103,7 +132,7 @@ pub fn host(invite: Invite, info: Info, port: u16) -> Host {
         let mut peers = JoinSet::new();
         loop {
             if let Err(error) = welcome(&invite, &info, port, &mut peers).await {
-                eprintln!("[serveurs] rencontre pair à pair coupée : {error}");
+                note(format!("rencontre pair à pair coupée : {error}"));
             }
             tokio::time::sleep(RECONNECT).await;
         }
@@ -138,6 +167,7 @@ async fn welcome(invite: &Invite, info: &Info, port: u16, peers: &mut JoinSet<()
             message = stream.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     if let Ok(offer) = serde_json::from_str::<Offer>(&text) {
+                        note("offre d'un ami reçue".into());
                         peers.spawn(serve(offer, port, answers.clone()));
                     }
                 }
@@ -164,7 +194,7 @@ async fn serve(Offer { id, sdp }: Offer, port: u16, answers: mpsc::Sender<String
         Ok::<_, String>(())
     };
     if let Err(error) = result.await {
-        eprintln!("[serveurs] connexion pair à pair refusée : {error}");
+        note(format!("connexion pair à pair refusée : {error}"));
     }
 }
 
@@ -211,6 +241,7 @@ impl PeerConnectionEventHandler for Handler {
     }
 
     async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+        note(format!("{} : connexion {state}", if self.port.is_some() { "hôte" } else { "ami" }));
         let _ = self.states.send(state);
     }
 
@@ -220,9 +251,14 @@ impl PeerConnectionEventHandler for Handler {
             return;
         }
         tokio::spawn(async move {
+            if !opened(&channel).await {
+                note("hôte : canal du jeu fermé avant de s'ouvrir".into());
+                return;
+            }
             match TcpStream::connect(("127.0.0.1", port)).await {
                 Ok(stream) => pipe(channel, stream).await,
-                Err(_) => {
+                Err(error) => {
+                    note(format!("hôte : serveur injoignable sur le port {port} : {error}"));
                     let _ = channel.close().await;
                 }
             }
@@ -244,16 +280,20 @@ async fn connection(ice: Vec<RTCIceServer>, port: Option<u16>) -> Result<(Peer, 
     Ok((Peer { connection: Arc::new(connection), gathered: tokio::sync::Mutex::new(gathered_rx) }, states_rx))
 }
 
-/// Passe une connexion du jeu dans un canal, dans les deux sens, jusqu'à ce que l'un des deux
-/// côtés ferme.
-async fn pipe(channel: Arc<dyn DataChannel>, stream: TcpStream) {
+/// Attend l'ouverture d'un canal : `false` s'il se ferme avant.
+async fn opened(channel: &Arc<dyn DataChannel>) -> bool {
     loop {
         match channel.poll().await {
-            Some(DataChannelEvent::OnOpen) => break,
-            Some(DataChannelEvent::OnClose) | None => return,
+            Some(DataChannelEvent::OnOpen) => return true,
+            Some(DataChannelEvent::OnClose) | None => return false,
             Some(_) => {}
         }
     }
+}
+
+/// Passe une connexion du jeu dans un canal ouvert, dans les deux sens, jusqu'à ce que l'un des
+/// deux côtés ferme.
+async fn pipe(channel: Arc<dyn DataChannel>, stream: TcpStream) {
     let (mut read, mut write) = stream.into_split();
     let upload = async {
         let mut buffer = vec![0; CHUNK];
@@ -322,22 +362,30 @@ pub async fn join(code: String) -> Result<Guest, String> {
     let task = tauri::async_runtime::spawn(async move {
         let (mut peer, mut states) = (peer, states);
         while let Ok((stream, _)) = listener.accept().await {
-            // Connexion tombée depuis (box redémarrée, hôte relancé) : on la refait.
-            if matches!(*states.borrow(), RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected) {
-                let _ = peer.connection.close().await;
-                match reach(&code).await {
-                    Ok(reached) => (peer, states) = reached,
-                    Err(error) => {
-                        eprintln!("[serveurs] serveur {code} injoignable : {error}");
-                        continue;
+            let mut stale = false;
+            // Un essai, puis un second sur une connexion refaite : le jeu attend 30 s.
+            for _ in 0..2 {
+                // Connexion tombée depuis (box redémarrée, hôte relancé), ou canal resté fermé : on la refait.
+                let dropped = matches!(*states.borrow(), RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected);
+                if stale || dropped {
+                    let _ = peer.connection.close().await;
+                    match reach(&code).await {
+                        Ok(reached) => (peer, states) = reached,
+                        Err(error) => {
+                            note(format!("serveur {code} injoignable : {error}"));
+                            break;
+                        }
                     }
                 }
-            }
-            match peer.connection.create_data_channel(GAME, None).await {
-                Ok(channel) => {
-                    tokio::spawn(pipe(channel, stream));
+                match peer.connection.create_data_channel(GAME, None).await {
+                    Ok(channel) if tokio::time::timeout(OPEN_TIMEOUT, opened(&channel)).await == Ok(true) => {
+                        tokio::spawn(pipe(channel, stream));
+                        break;
+                    }
+                    Ok(_) => note(format!("canal vers {code} resté fermé, connexion refaite")),
+                    Err(error) => note(format!("canal vers {code} refusé : {error}")),
                 }
-                Err(error) => eprintln!("[serveurs] canal vers {code} refusé : {error}"),
+                stale = true;
             }
         }
     });
@@ -349,8 +397,12 @@ async fn reach(code: &str) -> Result<(Peer, watch::Receiver<RTCPeerConnectionSta
     match attempt(code, vec![stun()]).await {
         Ok(reached) => Ok(reached),
         Err(direct) => {
-            eprintln!("[serveurs] connexion directe à {code} impossible ({direct}), passage par le relais TURN");
-            attempt(code, turn().await?).await
+            note(format!("connexion directe à {code} impossible ({direct}), passage par le relais TURN"));
+            let reached = attempt(code, turn().await?).await;
+            if let Err(error) = &reached {
+                note(format!("connexion à {code} par le relais TURN impossible : {error}"));
+            }
+            reached
         }
     }
 }
@@ -358,7 +410,7 @@ async fn reach(code: &str) -> Result<(Peer, watch::Receiver<RTCPeerConnectionSta
 async fn attempt(code: &str, ice: Vec<RTCIceServer>) -> Result<(Peer, watch::Receiver<RTCPeerConnectionState>), String> {
     let (peer, mut states) = connection(ice, None).await?;
     let result = async {
-        peer.connection.create_data_channel(BOOTSTRAP, None).await.map_err(|e| e.to_string())?;
+        let bootstrap = peer.connection.create_data_channel(BOOTSTRAP, None).await.map_err(|e| e.to_string())?;
         let offer = peer.connection.create_offer(None).await.map_err(|e| e.to_string())?;
         let sdp = peer.local(offer).await?;
         let response = client()
@@ -375,10 +427,16 @@ async fn attempt(code: &str, ice: Vec<RTCIceServer>) -> Result<(Peer, watch::Rec
         let answer: Answer = response.json().await.map_err(|e| e.to_string())?;
         let answer = RTCSessionDescription::answer(answer.sdp).map_err(|e| e.to_string())?;
         peer.connection.set_remote_description(answer).await.map_err(|e| e.to_string())?;
-        let connected = tokio::time::timeout(CONNECT_TIMEOUT, states.wait_for(|state| matches!(state, RTCPeerConnectionState::Connected | RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed))).await;
-        match connected {
-            Ok(Ok(state)) if *state == RTCPeerConnectionState::Connected => Ok(()),
-            _ => Err("pas de chemin entre les deux box".to_owned()),
+        let connected = tokio::time::timeout(CONNECT_TIMEOUT, states.wait_for(|state| matches!(state, RTCPeerConnectionState::Connected | RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed)))
+            .await
+            .is_ok_and(|state| state.is_ok_and(|state| *state == RTCPeerConnectionState::Connected));
+        if !connected {
+            return Err("pas de chemin entre les deux box".to_owned());
+        }
+        // « Connectée » ne prouve pas que les données passent : le canal d'amorce doit s'ouvrir.
+        match tokio::time::timeout(OPEN_TIMEOUT, opened(&bootstrap)).await {
+            Ok(true) => Ok(()),
+            _ => Err("connectées, mais aucune donnée ne passe".to_owned()),
         }
     }
     .await;
@@ -542,7 +600,11 @@ mod tests {
         let local = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = local.local_addr().unwrap();
         let channel = guest.connection.create_data_channel(GAME, None).await.unwrap();
-        tokio::spawn(async move { pipe(channel, local.accept().await.unwrap().0).await });
+        tokio::spawn(async move {
+            let stream = local.accept().await.unwrap().0;
+            assert!(opened(&channel).await);
+            pipe(channel, stream).await;
+        });
         let mut game = TcpStream::connect(address).await.unwrap();
         let started = std::time::Instant::now();
         game.write_all(b"ping").await.unwrap();
@@ -583,7 +645,11 @@ mod tests {
         let local = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = local.local_addr().unwrap();
         let channel = guest.connection.create_data_channel(GAME, None).await.unwrap();
-        tokio::spawn(async move { pipe(channel, local.accept().await.unwrap().0).await });
+        tokio::spawn(async move {
+            let stream = local.accept().await.unwrap().0;
+            assert!(opened(&channel).await);
+            pipe(channel, stream).await;
+        });
 
         let mut game = TcpStream::connect(address).await.unwrap();
         // Plus qu'un morceau, et plus que le tampon d'envoi : la contre-pression doit tenir.

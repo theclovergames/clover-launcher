@@ -1228,6 +1228,7 @@ pub fn run() {
             }
             let paths = game::Paths::new(app.handle())?;
             let root = paths.root.clone();
+            servers::p2p::log_to(root.join("logs").join("p2p.log"));
             let path = store::path(&root);
             let mut stored = store::Stored::load(&path);
             let last = instances::resolve(&stored, stored.last_launched_instance.as_deref().or(Some(instances::BUILTIN))).unwrap_or_else(|_| instances::Instance::builtin());
