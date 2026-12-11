@@ -3,6 +3,18 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## Prochaine version
+
+### Nouveautés
+
+- Groupes d'amis : une conversation à plusieurs, jusqu'à 10 membres, depuis les Messages
+  (« Nouveau groupe »). Le propriétaire le renomme, ajoute ou retire des amis ; chacun peut couper
+  ses notifications ou le quitter. Les messages arrivent aussi sur le site et dans le menu Clover
+  en jeu.
+- Mod Clover 1.5.0 : la page Amis du menu Clover montre tes groupes, avec leur dernier message et
+  leurs non-lus, ouvre leur chat et en crée un nouveau (« Groupe »). Un clic droit sur un groupe
+  coupe ses notifications ou le quitte.
+
 ## 0.9.0 (11 décembre 2026)
 
 ### Nouveautés

@@ -18,7 +18,7 @@ import { accent, sceneOf } from "@/lib/appearance";
 import { type ChosenStatus, currentStatus, ONLINE, readStatus, saveStatus } from "@/lib/availability";
 import { setCrashReports } from "@/lib/crash-reports";
 import { formatLog } from "@/lib/log";
-import { freshIncoming, freshRequests, previewText, sortConversations, unreadCount } from "@/lib/messages";
+import { freshIncoming, freshRequests, groupPreviewText, previewText, sortConversations, unreadCount } from "@/lib/messages";
 import { playMessageSound } from "@/lib/message-sound";
 import { SITE_URL, VOTE_URL } from "@/lib/site";
 import { fold } from "@/lib/utils";
@@ -558,34 +558,37 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     try {
       const next = await api.messageConversations();
       if (generation !== inboxGeneration.current) return;
-      const { known, fresh } = freshIncoming(knownMessages.current, next.conversations);
+      const { known, fresh, freshGroups } = freshIncoming(knownMessages.current, next.conversations, next.groups);
       knownMessages.current = known;
       const requests = freshRequests(knownRequests.current, next.requests.incoming);
       knownRequests.current = requests.known;
       // Fenêtre cachée ou au second plan : une bulle du système, si le réglage le permet. Au premier
-      // plan : une alerte dans le launcher, sauf pour la conversation affichée.
+      // plan : une alerte dans le launcher, sauf pour la conversation ou le groupe affiché.
       const away = document.hidden || !document.hasFocus();
       const page = routeRef.current;
-      const shown = (uuid: string) => !away && page?.tab === "messages" && page.friend !== undefined && page.friend.replace(/-/g, "") === uuid.replace(/-/g, "");
-      const unseen = fresh.filter((conversation) => !shown(conversation.friend.uuid));
+      const onPage = !away && page?.tab === "messages";
+      const shown = (uuid: string) => onPage && page.friend !== undefined && page.friend.replace(/-/g, "") === uuid.replace(/-/g, "");
+      // Messages d'amis et de groupes, annoncés de la même façon ; la tête est celle de qui écrit.
+      const unseen: NonNullable<typeof messageToast>[] = [
+        ...fresh
+          .filter((conversation) => !shown(conversation.friend.uuid))
+          .map((conversation) => ({ key: `m${conversation.last?.id}`, name: conversation.friend.name, title: `Nouveau message de ${conversation.friend.name}`, text: conversation.last ? previewText(conversation.last) : "", open: { tab: "messages" as const, friend: conversation.friend.uuid } })),
+        ...freshGroups
+          .filter((group) => !(onPage && page.group === group.id))
+          .map((group) => ({ key: `g${group.id}:${group.last?.id}`, name: group.last?.senderName ?? "", title: `Nouveau message dans ${group.name}`, text: group.last ? groupPreviewText(group.last) : "", open: { tab: "messages" as const, group: group.id } })),
+      ];
       // Le son du site, fenêtre au premier plan ou non (les bulles du système sont muettes).
       if ((unseen.length > 0 || requests.fresh.length > 0) && messageSound.current && !quiet.current) playMessageSound();
       if (quiet.current) {
         // Occupé : la pastille de Messages suffit.
       } else if (away) {
         if (desktopNotifications.current) {
-          for (const conversation of unseen) void api.systemNotification(`Nouveau message de ${conversation.friend.name}`, conversation.last ? previewText(conversation.last) : "").catch(() => {});
+          for (const alert of unseen) void api.systemNotification(alert.title, alert.text).catch(() => {});
           for (const request of requests.fresh) void api.systemNotification(`Demande d'ami de ${request.name}`, "Accepte-la dans les Messages du launcher, sur le site ou en jeu.").catch(() => {});
         }
       } else if (unseen.length > 0) {
-        const conversation = unseen[unseen.length - 1];
-        setMessageToast({
-          key: `m${conversation.last?.id}`,
-          name: conversation.friend.name,
-          title: unseen.length > 1 ? `${unseen.length} nouvelles conversations` : `Nouveau message de ${conversation.friend.name}`,
-          text: conversation.last ? previewText(conversation.last) : "",
-          open: { tab: "messages", friend: conversation.friend.uuid },
-        });
+        const alert = unseen[unseen.length - 1];
+        setMessageToast(unseen.length > 1 ? { ...alert, title: `${unseen.length} nouvelles conversations` } : alert);
       } else if (requests.fresh.length > 0) {
         const request = requests.fresh[0];
         setMessageToast({ key: `r${request.uuid}${request.at}`, name: request.name, title: `Demande d'ami de ${request.name}`, text: "Accepte-la ou refuse-la dans les Messages.", open: { tab: "messages" } });
@@ -964,7 +967,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   }, [trayAvailable, trayReady, selectedInstance, navigate, startGame]);
 
   // Pastille de la barre des tâches et de la zone de notification, comme celle de Discord.
-  const pendingCount = unreadCount(inbox?.conversations ?? []) + (inbox?.requests.incoming.length ?? 0) + notifications.filter((item) => !item.read).length;
+  const unreadMessages = unreadCount([...(inbox?.conversations ?? []), ...(inbox?.groups ?? [])]);
+  const pendingCount = unreadMessages + (inbox?.requests.incoming.length ?? 0) + notifications.filter((item) => !item.read).length;
   useEffect(() => {
     api.setUnreadBadge(pendingCount).catch((reason) => console.error("[pastille]", reason));
   }, [pendingCount]);
@@ -1183,6 +1187,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     kind: (kind) => CONTENT_KINDS[kind].label,
     mod: (mod) => (mod.list === "catalogue" ? modInfosOf("clover").find((other) => other.id === mod.id)?.name : personal?.mods.find((other) => other.id === mod.id)?.name) ?? "Mod",
     friend: (uuid) => inbox?.conversations.find((conversation) => conversation.friend.uuid.replace(/-/g, "") === uuid.replace(/-/g, "").toLowerCase())?.friend.name ?? "Conversation",
+    group: (id) => inbox?.groups.find((group) => group.id === id)?.name ?? "Groupe",
   };
 
   /** Fichiers posés pendant la création d'une instance depuis un modpack. */
@@ -1636,7 +1641,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
           tab={stack[0].tab}
           onTab={navigate}
           head={profile?.skin?.url ?? activeAccount?.skinUrl ?? null}
-          unread={unreadCount(inbox?.conversations ?? [])}
+          unread={unreadMessages}
           requests={inbox?.requests.incoming.length ?? 0}
         />
         <div hidden={consoleOpen} className={current.tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
@@ -1945,6 +1950,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
             <MessagesScreen
               friend={current.friend ?? null}
               onOpen={(friend) => replace({ tab: "messages", ...(friend ? { friend } : {}) })}
+              group={current.group ?? null}
+              onOpenGroup={(group) => replace({ tab: "messages", group })}
               inbox={inbox}
               inboxError={inboxError}
               refreshInbox={refreshInbox}
@@ -1957,6 +1964,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onNotice={setNotice}
               onOpenPlayer={openPlayer}
               me={profile?.name ?? activeAccount?.name ?? ""}
+              meUuid={profile.uuid}
               status={myStatus}
               onStatus={changeStatus}
             />

@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   Ban,
+  Bell,
   BellOff,
   Check,
   CheckCheck,
@@ -11,6 +12,7 @@ import {
   Flag,
   Gamepad2,
   Globe,
+  LogOut,
   type LucideIcon,
   Monitor,
   PenLine,
@@ -21,8 +23,10 @@ import {
   SendHorizontal,
   SmilePlus,
   Trash2,
+  UserMinus,
   UserPlus,
   UserRound,
+  UsersRound,
   X,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,12 +36,14 @@ import { EmojiPanel, EmojiPicker } from "@/components/EmojiPicker";
 import { EmptyState } from "@/components/EmptyState";
 import { CONTEXT, type ConversationActions, ConversationMenuItems, DROPDOWN, type MenuParts, RightClickMenu, useFriendActions } from "@/components/FriendMenu";
 import { GifPicker } from "@/components/GifPicker";
+import { InlineRename } from "@/components/InlineRename";
 import { SearchField } from "@/components/SearchField";
 import { StatusDot, StatusMenu } from "@/components/StatusMenu";
 import { Tabs } from "@/components/Tabs";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { AVAILABILITIES, type ChosenStatus, shownStatus } from "@/lib/availability";
 import { countBadge, primaryButton, secondaryButton } from "@/lib/buttons";
@@ -49,10 +55,12 @@ import {
   canEdit,
   clock,
   codePoints,
+  conversationList,
   COUNTER_FROM,
-  filterConversations,
   firstUnreadId,
+  GROUP_MEMBERS_MAX,
   groupByDay,
+  groupPreviewText,
   isEmojiOnly,
   lastIncomingId,
   mergeMessages,
@@ -64,11 +72,12 @@ import {
   toggledReaction,
   toPreview,
   updateConversation,
+  updateGroup,
   withLast,
 } from "@/lib/messages";
 import { cn } from "@/lib/utils";
-import { ChatRulesDialog, type Confirmation, ConfirmDialog, ReportDialog } from "@/screens/Dialogs";
-import type { BlockedPlayer, ChatFriend, ChatMessage, Conversation, FriendRequest, GifResult, Inbox, MessagePreview, MessageSource, Thread } from "@/types";
+import { ChatRulesDialog, type Confirmation, ConfirmDialog, GroupDialog, ReportDialog } from "@/screens/Dialogs";
+import type { BlockedPlayer, ChatFriend, ChatMessage, Conversation, FriendRequest, GifResult, Group, GroupMember, GroupMessage, Inbox, MessagePreview, MessageSource, Thread } from "@/types";
 
 /** Conversation ouverte : nouveaux messages toutes les 3 s au premier plan, 5 s fenêtre visible derrière une autre (le site où l'on écrit). */
 const THREAD_POLL_MS = 3_000;
@@ -91,13 +100,44 @@ type Mode = { id: string; name: string; quickPlay: boolean };
 
 export type MessagesServices = Pick<
   typeof api,
-  "messageThread" | "sendMessage" | "sendGif" | "editMessage" | "reactMessage" | "deleteMessage" | "markMessagesRead" | "sendTyping" | "setConversationState" | "reportMessage" | "searchGifs" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend" | "blockedPlayers" | "blockPlayer" | "unblockPlayer" | "chatRules" | "acceptChatRules"
+  | "messageThread"
+  | "sendMessage"
+  | "sendGif"
+  | "editMessage"
+  | "reactMessage"
+  | "deleteMessage"
+  | "markMessagesRead"
+  | "sendTyping"
+  | "setConversationState"
+  | "reportMessage"
+  | "searchGifs"
+  | "sendFriendRequest"
+  | "answerFriendRequest"
+  | "removeFriend"
+  | "blockedPlayers"
+  | "blockPlayer"
+  | "unblockPlayer"
+  | "chatRules"
+  | "acceptChatRules"
+  | "createGroup"
+  | "renameGroup"
+  | "addGroupMembers"
+  | "removeGroupMember"
+  | "groupMessages"
+  | "sendGroupMessage"
+  | "sendGroupGif"
+  | "deleteGroupMessage"
+  | "markGroupRead"
+  | "setGroupMuted"
 >;
 
 type Props = {
   /** UUID de l'ami dont la conversation est ouverte. */
   friend: string | null;
   onOpen: (friend: string | null) => void;
+  /** Identifiant du groupe ouvert. */
+  group: number | null;
+  onOpenGroup: (group: number) => void;
   /** Conversations relevées par l'application (pastille de la colonne) ; `null` avant la première relève. */
   inbox: Inbox | null;
   /** Dernière relève échouée (site injoignable, messages pas encore en ligne). */
@@ -119,6 +159,8 @@ type Props = {
   onOpenPlayer: (name: string) => void;
   /** Pseudo du compte actif, et son statut choisi (en bas de la liste des conversations). */
   me: string;
+  /** UUID du compte actif : sa place dans les groupes (propriétaire, quitter). */
+  meUuid: string;
   status: ChosenStatus;
   onStatus: (next: ChosenStatus) => void;
   /** Sources de données, remplacées par des exemples sur la planche. */
@@ -186,31 +228,47 @@ function FriendHead({ friend, size }: { friend: ChatFriend; size: number }) {
   );
 }
 
-function ConversationRow({ conversation, selected, modes, onOpen, actions }: { conversation: Conversation; selected: boolean; modes: Mode[]; onOpen: () => void; actions: ConversationActions }) {
-  const { friend, last, unread, muted } = conversation;
+/** Bouton icône d'un en-tête (ajouter un ami, nouveau groupe, options, membres). */
+const ICON_BUTTON =
+  "grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground data-[state=open]:bg-white/[0.06] data-[state=open]:text-foreground";
+
+/** Ligne de la liste, conversation ou groupe : son image, son dernier message et ses non-lus. */
+function ListRow(props: {
+  label: string;
+  menu: ReactNode;
+  selected: boolean;
+  onOpen: () => void;
+  avatar: ReactNode;
+  title: string;
+  /** Après le nom : le mode où joue l'ami. */
+  extra?: ReactNode;
+  /** Date du dernier message. */
+  at: number | null;
+  preview: string;
+  deleted: boolean;
+  unread: number;
+  muted: boolean;
+}) {
+  const { unread, muted } = props;
   const loud = unread > 0 && !muted;
-  // Le mode où il joue ; son statut, la pastille de sa tête le dit déjà.
-  const where = friend.server ? (findMode(modes, friend.server)?.name ?? friend.server) : null;
   return (
     <li>
-      <RightClickMenu label={`Actions pour la conversation avec ${friend.name}`} menu={<ConversationMenuItems parts={CONTEXT} actions={actions} />}>
+      <RightClickMenu label={props.label} menu={props.menu}>
         <button
           type="button"
-          aria-current={selected ? "true" : undefined}
-          onClick={onOpen}
-          className={cn("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors", selected ? "bg-primary/12 ring-1 ring-primary/25 ring-inset" : "hover:bg-white/[0.04]")}
+          aria-current={props.selected ? "true" : undefined}
+          onClick={props.onOpen}
+          className={cn("flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors", props.selected ? "bg-primary/12 ring-1 ring-primary/25 ring-inset" : "hover:bg-white/[0.04]")}
         >
-          <FriendHead friend={friend} size={36} />
+          {props.avatar}
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex min-w-0 items-baseline gap-2">
-              <span className={cn("truncate text-[13px]", loud ? "font-extrabold" : "font-bold")}>{friend.name}</span>
-              {where && <span className="min-w-0 truncate text-[11px] text-primary">{where}</span>}
-              {last && <span className={cn("ml-auto shrink-0 text-[11px] tabular-nums", loud ? "text-foreground" : "text-muted-foreground")}>{shortWhen(last.at, Date.now())}</span>}
+              <span className={cn("truncate text-[13px]", loud ? "font-extrabold" : "font-bold")}>{props.title}</span>
+              {props.extra}
+              {props.at !== null && <span className={cn("ml-auto shrink-0 text-[11px] tabular-nums", loud ? "text-foreground" : "text-muted-foreground")}>{shortWhen(props.at, Date.now())}</span>}
             </span>
             <span className="flex min-w-0 items-center gap-2">
-              <span className={cn("min-w-0 flex-1 truncate text-xs", loud ? "text-foreground" : "text-muted-foreground", last?.deleted && "italic")}>
-                {last ? `${last.fromMe ? "Toi : " : ""}${previewText(last)}` : conversation.canWrite ? "Aucun message" : "Ancien ami"}
-              </span>
+              <span className={cn("min-w-0 flex-1 truncate text-xs", loud ? "text-foreground" : "text-muted-foreground", props.deleted && "italic")}>{props.preview}</span>
               {muted && <BellOff className="size-3.5 shrink-0 text-muted-foreground" aria-label="Notifications coupées" />}
               {unread > 0 && (
                 <span className={cn(countBadge, "shrink-0", muted && "bg-secondary text-muted-foreground")}>
@@ -223,6 +281,73 @@ function ConversationRow({ conversation, selected, modes, onOpen, actions }: { c
         </button>
       </RightClickMenu>
     </li>
+  );
+}
+
+function ConversationRow({ conversation, selected, modes, onOpen, actions }: { conversation: Conversation; selected: boolean; modes: Mode[]; onOpen: () => void; actions: ConversationActions }) {
+  const { friend, last } = conversation;
+  // Le mode où il joue ; son statut, la pastille de sa tête le dit déjà.
+  const where = friend.server ? (findMode(modes, friend.server)?.name ?? friend.server) : null;
+  return (
+    <ListRow
+      label={`Actions pour la conversation avec ${friend.name}`}
+      menu={<ConversationMenuItems parts={CONTEXT} actions={actions} />}
+      selected={selected}
+      onOpen={onOpen}
+      avatar={<FriendHead friend={friend} size={36} />}
+      title={friend.name}
+      extra={where && <span className="min-w-0 truncate text-[11px] text-primary">{where}</span>}
+      at={last?.at ?? null}
+      preview={last ? `${last.fromMe ? "Toi : " : ""}${previewText(last)}` : conversation.canWrite ? "Aucun message" : "Ancien ami"}
+      deleted={Boolean(last?.deleted)}
+      unread={conversation.unread}
+      muted={conversation.muted}
+    />
+  );
+}
+
+/** Image d'un groupe : les têtes de deux membres en quinconce, ou une icône sans autre membre. */
+function GroupAvatar({ members, size }: { members: GroupMember[]; size: number }) {
+  const [front, back] = members;
+  const head = Math.round(size * 0.7);
+  const image = (member: GroupMember, className: string) => (
+    <img src={headUrl(member.name)} alt="" width={head} height={head} draggable={false} style={{ width: head, height: head }} className={cn("pixelated absolute rounded-[4px]", className)} />
+  );
+  return (
+    <span aria-hidden className="relative shrink-0" style={{ width: size, height: size }}>
+      {!front ? (
+        <span className="grid size-full place-items-center rounded-[4px] bg-secondary text-muted-foreground">
+          <UsersRound className="size-1/2" />
+        </span>
+      ) : back ? (
+        <>
+          {image(back, "top-0 right-0")}
+          {/* Contour sombre : la tête de devant se détache sur n'importe quel fond de ligne. */}
+          {image(front, "bottom-0 left-0 shadow-[0_0_0_2px_rgb(0_0_0/0.45)]")}
+        </>
+      ) : (
+        image(front, "inset-0 m-auto")
+      )}
+    </span>
+  );
+}
+
+/** Actions sur un groupe, depuis la liste ou son en-tête. */
+type GroupActions = { muted: boolean; onMute: () => void; onLeave: () => void };
+
+function GroupMenuItems({ parts: { Item, Separator }, actions }: { parts: MenuParts; actions: GroupActions }) {
+  return (
+    <>
+      <Item onSelect={actions.onMute}>
+        {actions.muted ? <Bell aria-hidden /> : <BellOff aria-hidden />}
+        {actions.muted ? "Rétablir les notifications" : "Couper les notifications"}
+      </Item>
+      <Separator />
+      <Item destructive onSelect={actions.onLeave}>
+        <LogOut aria-hidden />
+        Quitter le groupe
+      </Item>
+    </>
   );
 }
 
@@ -369,12 +494,7 @@ function AddFriend({ onSend }: { onSend: (name: string) => Promise<boolean> }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="Ajouter un ami"
-          title="Ajouter un ami"
-          className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground data-[state=open]:bg-white/[0.06] data-[state=open]:text-foreground"
-        >
+        <button type="button" aria-label="Ajouter un ami" title="Ajouter un ami" className={ICON_BUTTON}>
           <UserPlus className="size-5" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -403,13 +523,18 @@ function AddFriend({ onSend }: { onSend: (name: string) => Promise<boolean> }) {
   );
 }
 
-/** Colonne des conversations : toutes ou archivées, recherche par pseudo, demandes d'amis en tête. */
+/** Colonne des conversations et des groupes : toutes ou archivées, recherche par nom, demandes d'amis en tête. */
 function ConversationList({
   inbox,
   error,
   selected,
   modes,
   onOpen,
+  selectedGroup,
+  onOpenGroup,
+  groupActionsFor,
+  onNewGroup,
+  meUuid,
   requestBusy,
   onAnswer,
   onSendRequest,
@@ -426,6 +551,11 @@ function ConversationList({
   selected: string | null;
   modes: Mode[];
   onOpen: (friend: string) => void;
+  selectedGroup: number | null;
+  onOpenGroup: (group: number) => void;
+  groupActionsFor: (group: Group) => GroupActions;
+  onNewGroup: () => void;
+  meUuid: string;
   requestBusy: string | null;
   onAnswer: (request: FriendRequest, action: RequestAction) => void;
   onSendRequest: (name: string) => Promise<boolean>;
@@ -440,7 +570,8 @@ function ConversationList({
   const [view, setView] = useState<"all" | "archived">("all");
   const [query, setQuery] = useState("");
   const conversations = inbox?.conversations ?? [];
-  const shown = filterConversations(conversations, query, view === "archived");
+  const groups = inbox?.groups ?? [];
+  const shown = conversationList(conversations, groups, query, view === "archived");
   const archived = conversations.filter((conversation) => conversation.archived).length;
   const requests = inbox?.requests ?? { incoming: [], outgoing: [] };
   const showRequests = view === "all" && !query.trim() && requests.incoming.length + requests.outgoing.length > 0;
@@ -449,7 +580,12 @@ function ConversationList({
       <div className="flex flex-col gap-3 px-4 pt-6 pb-3">
         <div className="flex items-center justify-between gap-2">
           <h1 className="font-display text-[28px] leading-none">Messages</h1>
-          <AddFriend onSend={onSendRequest} />
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={onNewGroup} aria-label="Nouveau groupe" title="Nouveau groupe" className={ICON_BUTTON}>
+              <UsersRound className="size-5" aria-hidden />
+            </button>
+            <AddFriend onSend={onSendRequest} />
+          </div>
         </div>
         <Tabs
           label="Conversations affichées"
@@ -460,7 +596,7 @@ function ConversationList({
           value={view}
           onChange={setView}
         />
-        <SearchField label="Chercher un ami" placeholder="Chercher un ami" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <SearchField label="Chercher un ami ou un groupe" placeholder="Chercher un ami ou un groupe" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {showRequests && <FriendRequests requests={requests} busy={requestBusy} onAnswer={onAnswer} onOpenPlayer={onOpenPlayer} />}
@@ -473,7 +609,7 @@ function ConversationList({
         ) : shown.length === 0 ? (
           <p className="px-3 py-8 text-center text-[13px] text-muted-foreground">
             {query.trim()
-              ? `Aucun ami ne s'appelle « ${query.trim()} ».`
+              ? `${groups.length > 0 ? "Aucun ami ni groupe" : "Aucun ami"} ne s'appelle « ${query.trim()} ».`
               : view === "archived"
                 ? "Aucune conversation archivée."
                 : conversations.length === 0
@@ -482,16 +618,34 @@ function ConversationList({
           </p>
         ) : (
           <ul className="flex flex-col gap-0.5">
-            {shown.map((conversation) => (
-              <ConversationRow
-                key={conversation.friend.uuid}
-                conversation={conversation}
-                selected={selected !== null && plain(selected) === plain(conversation.friend.uuid)}
-                modes={modes}
-                onOpen={() => onOpen(conversation.friend.uuid)}
-                actions={actionsFor(conversation)}
-              />
-            ))}
+            {shown.map((item) =>
+              item.kind === "friend" ? (
+                <ConversationRow
+                  key={item.conversation.friend.uuid}
+                  conversation={item.conversation}
+                  selected={selected !== null && plain(selected) === plain(item.conversation.friend.uuid)}
+                  modes={modes}
+                  onOpen={() => onOpen(item.conversation.friend.uuid)}
+                  actions={actionsFor(item.conversation)}
+                />
+              ) : (
+                <ListRow
+                  key={`group-${item.group.id}`}
+                  label={`Actions pour le groupe ${item.group.name}`}
+                  menu={<GroupMenuItems parts={CONTEXT} actions={groupActionsFor(item.group)} />}
+                  selected={selectedGroup === item.group.id}
+                  onOpen={() => onOpenGroup(item.group.id)}
+                  avatar={<GroupAvatar members={item.group.members.filter((member) => plain(member.uuid) !== plain(meUuid))} size={36} />}
+                  title={item.group.name}
+                  extra={<UsersRound className="size-3 shrink-0 self-center text-muted-foreground" aria-label="Groupe" />}
+                  at={item.group.last?.at ?? null}
+                  preview={item.group.last ? groupPreviewText(item.group.last) : "Aucun message"}
+                  deleted={Boolean(item.group.last?.deleted)}
+                  unread={item.group.unread}
+                  muted={item.group.muted}
+                />
+              ),
+            )}
           </ul>
         )}
         {view === "all" && !query.trim() && blocked.length > 0 && <BlockedPlayers players={blocked} busy={requestBusy} onUnblock={onUnblock} onOpenPlayer={onOpenPlayer} />}
@@ -545,11 +699,48 @@ const fromThread = (thread: Thread): Loaded => ({
   offset: thread.now ? thread.now - Date.now() : 0,
 });
 
-/** Ligne de la conversation : message du site, ou message en route. */
-type Entry = { key: string; at: number; fromMe: boolean; source: MessageSource; message: ChatMessage | null; pending: Pending | null };
+/**
+ * Ligne de la conversation : message du site, ou message en route. Dans un groupe, `sender` et
+ * `senderName` disent qui a écrit un message reçu (une suite par auteur).
+ */
+type Entry = { key: string; at: number; fromMe: boolean; source: MessageSource; message: ChatMessage | null; pending: Pending | null; sender?: string; senderName?: string };
 
 const entryOf = (message: ChatMessage): Entry => ({ key: `m${message.id}`, at: message.at, fromMe: message.fromMe, source: message.source, message, pending: null });
+const groupEntryOf = (message: GroupMessage): Entry => ({ ...entryOf(message), ...(message.fromMe ? {} : { sender: message.sender.uuid, senderName: message.sender.name }) });
 const pendingEntry = (pending: Pending): Entry => ({ key: pending.local, at: pending.at, fromMe: true, source: "launcher", message: null, pending });
+
+/** Texte d'un message dans une confirmation ou un signalement. */
+const excerpt = (message: ChatMessage) => (message.kind === "gif" ? (message.body ? `GIF : ${message.body}` : "GIF") : message.body);
+
+/** Copie la sélection faite dans le message, sinon tout son texte (l'adresse d'un GIF). */
+function copyMessage(message: ChatMessage, done: () => void) {
+  const selected = window.getSelection()?.toString() ?? "";
+  const whole = message.kind === "gif" ? (message.gif?.url ?? message.body) : message.body;
+  void navigator.clipboard.writeText(selected && message.kind === "text" && message.body.includes(selected) ? selected : whole).then(done, () => {});
+}
+
+/** Règles du chat : relues à chaque conversation ouverte (`key`), l'accord a pu venir du jeu entre-temps. */
+function useChatRules(services: MessagesServices, key: string) {
+  const [rules, setRules] = useState<"unknown" | "ok" | "needed">("unknown");
+  const [rulesOpen, setRulesOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    services.chatRules().then(
+      (version) => {
+        if (!live) return;
+        const needed = version < CHAT_RULES_VERSION;
+        setRules(needed ? "needed" : "ok");
+        setRulesOpen(needed);
+      },
+      // Accord illisible : le chat reste ouvert plutôt que bloqué sans recours.
+      () => live && setRules("ok"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [services, key]);
+  return { rules, setRules, rulesOpen, setRulesOpen };
+}
 
 type MessageActions = {
   /** Réagir avec un émoji ; `reacted` : sa réaction actuelle. */
@@ -558,7 +749,8 @@ type MessageActions = {
   onReply?: () => void;
   onEdit?: () => void;
   onCopy?: () => void;
-  onDeleteForMe: () => void;
+  /** Absent dans un groupe : on n'y supprime que ses messages, pour tous. */
+  onDeleteForMe?: () => void;
   onDeleteForAll?: () => void;
   onReport?: () => void;
 };
@@ -597,11 +789,13 @@ function MessageMenuItems({ parts: { Item, Separator }, actions }: { parts: Menu
           Copier
         </Item>
       )}
-      <Separator />
-      <Item destructive onSelect={actions.onDeleteForMe}>
-        <Trash2 aria-hidden />
-        Supprimer pour moi
-      </Item>
+      {(actions.onDeleteForMe || actions.onDeleteForAll || actions.onReport) && <Separator />}
+      {actions.onDeleteForMe && (
+        <Item destructive onSelect={actions.onDeleteForMe}>
+          <Trash2 aria-hidden />
+          Supprimer pour moi
+        </Item>
+      )}
       {actions.onDeleteForAll && (
         <Item destructive onSelect={actions.onDeleteForAll}>
           <Trash2 aria-hidden />
@@ -693,7 +887,10 @@ function Quote({ preview, friendName, onJump }: { preview: MessagePreview; frien
  */
 function MessageRow(props: {
   entry: Entry;
-  friend: ChatFriend;
+  /** L'ami, ou dans un groupe l'auteur du message : sa tête en fin de suite. */
+  friend: Pick<ChatFriend, "name">;
+  /** Dans un groupe : pseudo de l'auteur, au-dessus de la première bulle de sa suite. */
+  author?: string;
   runStart: boolean;
   runEnd: boolean;
   seen: boolean;
@@ -723,6 +920,7 @@ function MessageRow(props: {
     <li id={message ? `message-${message.id}` : undefined} className={cn("group/message flex items-end gap-2", mine && "flex-row-reverse", runStart ? "mt-3" : "mt-0.5")}>
       {!mine && <span className="w-7 shrink-0">{runEnd && <img src={headUrl(friend.name)} alt="" width={28} height={28} draggable={false} className="pixelated size-7 rounded-[4px]" />}</span>}
       <div className={cn("flex max-w-[min(72%,540px)] min-w-0 flex-col gap-1", mine ? "items-end" : "items-start")}>
+        {props.author && runStart && <span className="truncate px-1 text-[11px] font-bold text-muted-foreground">{props.author}</span>}
         <div className={cn("flex max-w-full min-w-0 items-center gap-1", mine && "flex-row-reverse")}>
           <RightClickMenu label="Actions du message" menu={actions && <MessageMenuItems parts={CONTEXT} actions={actions} />}>
             <div
@@ -845,6 +1043,61 @@ function MessageRow(props: {
   );
 }
 
+/**
+ * Défilement d'un fil, conversation ou groupe : garder sa place quand l'historique s'allonge
+ * au-dessus (`anchor`), suivre le bas tant que le joueur y est, sinon compter les messages arrivés
+ * (`below`). `initialScroll` : défilement voulu au premier chargement, le bas ou le premier non lu.
+ */
+function useThreadScroll(messages: unknown, pending: unknown) {
+  const scroller = useRef<HTMLDivElement>(null);
+  /** La liste suit les nouveaux messages tant que le joueur est en bas. */
+  const stick = useRef(true);
+  /** Distance au bas à garder quand des messages plus anciens s'ajoutent au-dessus. */
+  const anchor = useRef<number | null>(null);
+  /** Défilement voulu après le premier chargement : le bas, ou le premier non lu. */
+  const initialScroll = useRef<number | "bottom" | null>(null);
+  /** Messages arrivés pendant que le joueur lisait plus haut. */
+  const [below, setBelow] = useState(0);
+
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    if (anchor.current !== null) {
+      box.scrollTop = box.scrollHeight - anchor.current;
+      anchor.current = null;
+      return;
+    }
+    const initial = initialScroll.current;
+    if (initial !== null) {
+      initialScroll.current = null;
+      const divider = initial === "bottom" ? null : document.getElementById("messages-unread");
+      if (divider) scrollWithin(box, divider, "start");
+      else box.scrollTop = box.scrollHeight;
+      // Conversation courte : tout est visible, elle suit donc les nouveaux messages.
+      stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < STICK_PX;
+      return;
+    }
+    if (stick.current) box.scrollTop = box.scrollHeight;
+  }, [messages, pending]);
+
+  const scrollToBottom = () => {
+    const box = scroller.current;
+    stick.current = true;
+    setBelow(0);
+    box?.scrollTo({ top: box.scrollHeight, behavior: smooth() });
+  };
+
+  /** `onTop` : près du haut, pour charger les messages plus anciens. */
+  const onScroll = (event: UIEvent<HTMLDivElement>, onTop: () => void) => {
+    const box = event.currentTarget;
+    stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < STICK_PX;
+    if (stick.current) setBelow(0);
+    if (box.scrollTop < OLDER_PX) onTop();
+  };
+
+  return { scroller, stick, anchor, initialScroll, below, setBelow, scrollToBottom, onScroll };
+}
+
 /** Conversation ouverte : en-tête avec l'ami, messages par jour, champ d'écriture. */
 function ThreadPane(props: {
   conversation: Conversation;
@@ -876,29 +1129,19 @@ function ThreadPane(props: {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
-  /** Règles du chat : relues à chaque conversation ouverte, l'accord a pu venir du jeu entre-temps. */
-  const [rules, setRules] = useState<"unknown" | "ok" | "needed">("unknown");
-  const [rulesOpen, setRulesOpen] = useState(false);
+  const { rules, setRules, rulesOpen, setRulesOpen } = useChatRules(services, uuid);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [reporting, setReporting] = useState<ChatMessage | null>(null);
   const [announce, setAnnounce] = useState("");
-  /** Messages arrivés pendant que le joueur lisait plus haut. */
-  const [below, setBelow] = useState(0);
   /** Premier message non lu à l'ouverture : la ligne « Nouveaux messages » se pose avant lui. */
   const [unreadFrom, setUnreadFrom] = useState<number | null>(null);
   const [highlight, setHighlight] = useState<number | null>(null);
 
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
-  const scroller = useRef<HTMLDivElement>(null);
+  const { scroller, stick, anchor, initialScroll, below, setBelow, scrollToBottom, onScroll } = useThreadScroll(loaded?.messages, pending);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  /** La liste suit les nouveaux messages tant que le joueur est en bas. */
-  const stick = useRef(true);
-  /** Distance au bas à garder quand des messages plus anciens s'ajoutent au-dessus. */
-  const anchor = useRef<number | null>(null);
-  /** Défilement voulu après le premier chargement : le bas, ou le premier non lu. */
-  const initialScroll = useRef<number | "bottom" | null>(null);
   const polling = useRef(false);
   const loadingOlder = useRef(false);
   const localId = useRef(0);
@@ -906,23 +1149,6 @@ function ThreadPane(props: {
   const friend = loaded?.friend ?? conversation.friend;
   const name = friend.name;
   const canWrite = loaded?.canWrite ?? conversation.canWrite;
-
-  useEffect(() => {
-    let live = true;
-    services.chatRules().then(
-      (version) => {
-        if (!live) return;
-        const needed = version < CHAT_RULES_VERSION;
-        setRules(needed ? "needed" : "ok");
-        setRulesOpen(needed);
-      },
-      // Accord illisible : le chat reste ouvert plutôt que bloqué sans recours.
-      () => live && setRules("ok"),
-    );
-    return () => {
-      live = false;
-    };
-  }, [services, uuid]);
   const muted = loaded?.muted ?? conversation.muted;
   const archived = loaded?.archived ?? conversation.archived;
 
@@ -1003,35 +1229,6 @@ function ThreadPane(props: {
     services.markMessagesRead(uuid, lastIncoming).catch(() => {});
   }, [active, lastIncoming, lastRead, services, uuid, updateInbox]);
 
-  // Défilement : garder sa place quand l'historique s'allonge au-dessus, suivre le bas sinon.
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    if (anchor.current !== null) {
-      box.scrollTop = box.scrollHeight - anchor.current;
-      anchor.current = null;
-      return;
-    }
-    const initial = initialScroll.current;
-    if (initial !== null) {
-      initialScroll.current = null;
-      const divider = initial === "bottom" ? null : document.getElementById("messages-unread");
-      if (divider) scrollWithin(box, divider, "start");
-      else box.scrollTop = box.scrollHeight;
-      // Conversation courte : tout est visible, elle suit donc les nouveaux messages.
-      stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < STICK_PX;
-      return;
-    }
-    if (stick.current) box.scrollTop = box.scrollHeight;
-  }, [loaded?.messages, pending]);
-
-  const scrollToBottom = () => {
-    const box = scroller.current;
-    stick.current = true;
-    setBelow(0);
-    box?.scrollTo({ top: box.scrollHeight, behavior: smooth() });
-  };
-
   const loadOlder = async () => {
     const current = loadedRef.current;
     const first = current?.messages[0]?.id;
@@ -1049,13 +1246,6 @@ function ThreadPane(props: {
       loadingOlder.current = false;
       setOlderLoading(false);
     }
-  };
-
-  const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    const box = event.currentTarget;
-    stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < STICK_PX;
-    if (stick.current) setBelow(0);
-    if (box.scrollTop < OLDER_PX) void loadOlder();
   };
 
   // ── Écrire ──
@@ -1192,8 +1382,6 @@ function ThreadPane(props: {
   };
 
   // ── Actions sur un message ou la conversation ──
-  const excerpt = (message: ChatMessage) => (message.kind === "gif" ? (message.body ? `GIF : ${message.body}` : "GIF") : message.body);
-
   const remove = (message: ChatMessage, forAll: boolean) =>
     setConfirm({
       title: forAll ? "Supprimer pour tous ?" : "Supprimer pour toi ?",
@@ -1272,13 +1460,7 @@ function ThreadPane(props: {
     reacted: message.reactions.mine,
     onReply: canWrite && !message.deleted ? () => startReply(message) : undefined,
     onEdit: canEdit(message, now) ? () => startEdit(message) : undefined,
-    onCopy: message.deleted
-      ? undefined
-      : () => {
-          const selected = window.getSelection()?.toString() ?? "";
-          const whole = message.kind === "gif" ? (message.gif?.url ?? message.body) : message.body;
-          void navigator.clipboard.writeText(selected && message.kind === "text" && message.body.includes(selected) ? selected : whole).then(() => setAnnounce("Message copié."), () => {});
-        },
+    onCopy: message.deleted ? undefined : () => copyMessage(message, () => setAnnounce("Message copié.")),
     onDeleteForMe: () => remove(message, false),
     onDeleteForAll: message.fromMe && !message.deleted ? () => remove(message, true) : undefined,
     onReport: !message.fromMe && !message.deleted ? () => setReporting(message) : undefined,
@@ -1298,7 +1480,6 @@ function ThreadPane(props: {
   };
   const seenId = loaded ? seenMessageId(loaded.messages, loaded.seenUpTo) : null;
   const entries = [...(loaded?.messages ?? []).map(entryOf), ...pending.map(pendingEntry)];
-  const days = groupByDay(entries, now);
   const reportingId = reporting?.id;
 
   return (
@@ -1335,11 +1516,7 @@ function ThreadPane(props: {
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Options de la conversation"
-                className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground data-[state=open]:bg-white/[0.06] data-[state=open]:text-foreground"
-              >
+              <button type="button" aria-label="Options de la conversation" className={ICON_BUTTON}>
                 <Ellipsis className="size-5" aria-hidden />
               </button>
             </DropdownMenuTrigger>
@@ -1350,7 +1527,7 @@ function ThreadPane(props: {
         </header>
       </RightClickMenu>
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-4">
+      <div ref={scroller} onScroll={(event) => onScroll(event, () => void loadOlder())} className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-4">
         {error ? (
           <div role="alert" className="mx-auto mt-16 flex max-w-sm flex-col items-center gap-3 text-center">
             <CloudOff className="size-6 text-muted-foreground" aria-hidden />
@@ -1389,39 +1566,27 @@ function ThreadPane(props: {
                 </button>
               </div>
             )}
-            <ol aria-label={`Messages avec ${name}`} className="mx-auto flex w-full max-w-[960px] flex-col">
-              {days.map((day) => (
-                <li key={day.key} className="flex flex-col">
-                  <h3 className="my-4 self-center rounded-full bg-sunken px-3 py-1 text-[11px] font-semibold text-muted-foreground">{day.label}</h3>
-                  <ol className="flex flex-col">
-                    {day.items.map((entry, index) => {
-                      const previous = day.items[index - 1];
-                      const next = day.items[index + 1];
-                      const message = entry.message;
-                      const divider = message !== null && message.id === unreadFrom;
-                      const nextDivider = unreadFrom !== null && next?.message?.id === unreadFrom;
-                      return (
-                        <DividedRow key={entry.key} divider={divider}>
-                          <MessageRow
-                            entry={entry}
-                            friend={friend}
-                            runStart={divider || !sameRun(previous, entry)}
-                            runEnd={nextDivider || !sameRun(entry, next)}
-                            seen={message !== null && message.id === seenId}
-                            highlighted={message !== null && message.id === highlight}
-                            actions={message ? actionsFor(message) : null}
-                            onJump={jump}
-                            onRetry={() => entry.pending && void deliver(entry.pending)}
-                            onDiscard={() => setPending((list) => list.filter((other) => other.local !== entry.key))}
-                            onMediaLoad={() => stick.current && scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight)}
-                          />
-                        </DividedRow>
-                      );
-                    })}
-                  </ol>
-                </li>
-              ))}
-            </ol>
+            <MessageDays
+              label={`Messages avec ${name}`}
+              entries={entries}
+              now={now}
+              unreadFrom={unreadFrom}
+              row={(entry, runStart, runEnd) => (
+                <MessageRow
+                  entry={entry}
+                  friend={friend}
+                  runStart={runStart}
+                  runEnd={runEnd}
+                  seen={entry.message !== null && entry.message.id === seenId}
+                  highlighted={entry.message !== null && entry.message.id === highlight}
+                  actions={entry.message ? actionsFor(entry.message) : null}
+                  onJump={jump}
+                  onRetry={() => entry.pending && void deliver(entry.pending)}
+                  onDiscard={() => setPending((list) => list.filter((other) => other.local !== entry.key))}
+                  onMediaLoad={() => stick.current && scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight)}
+                />
+              )}
+            />
             {stale && (
               <p role="status" className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
                 <CloudOff className="size-3.5" aria-hidden />
@@ -1559,6 +1724,543 @@ function ThreadPane(props: {
   );
 }
 
+/**
+ * Membres d'un groupe, depuis son en-tête : têtes et propriétaire, qui ajoute ou retire des amis ;
+ * pour tous, les notifications et le départ.
+ */
+function GroupMembers(props: { group: Group; meUuid: string; actions: GroupActions; onOpenPlayer: (name: string) => void; onAdd: () => void; onRemove: (member: GroupMember) => void }) {
+  const { group, meUuid, actions } = props;
+  const [open, setOpen] = useState(false);
+  const owner = plain(group.ownerUuid) === plain(meUuid);
+  const full = group.members.length >= GROUP_MEMBERS_MAX;
+  // Le panneau se ferme d'abord : la fenêtre qui suit (ajout, confirmation) prend le focus.
+  const closing = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label="Membres du groupe" title="Membres du groupe" className={ICON_BUTTON}>
+          <UsersRound className="size-5" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" sideOffset={8} className="mc-frame w-[300px] border-[var(--mc-outline)] bg-card p-3 ring-0">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[13px] font-semibold">Membres</span>
+          <span className="font-pixel text-[11px] text-muted-foreground tabular-nums">
+            {group.members.length}/{GROUP_MEMBERS_MAX}
+          </span>
+        </div>
+        <ul aria-label={`Membres de ${group.name}`} className="-mx-1 flex max-h-[264px] flex-col gap-0.5 overflow-y-auto">
+          {group.members.map((member) => {
+            const me = plain(member.uuid) === plain(meUuid);
+            return (
+              <li key={member.uuid} className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-white/[0.04]">
+                <button type="button" onClick={closing(() => props.onOpenPlayer(member.name))} title={`Voir le profil de ${member.name}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                  <img src={headUrl(member.name)} alt="" width={28} height={28} draggable={false} className="pixelated size-7 shrink-0 rounded-[4px]" />
+                  <span className="min-w-0 truncate text-[13px] font-semibold">
+                    {member.name}
+                    {me && <span className="font-normal text-muted-foreground"> (toi)</span>}
+                  </span>
+                </button>
+                {plain(member.uuid) === plain(group.ownerUuid) && <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">Propriétaire</span>}
+                {owner && !me && (
+                  <button
+                    type="button"
+                    onClick={closing(() => props.onRemove(member))}
+                    aria-label={`Retirer ${member.name} du groupe`}
+                    title="Retirer du groupe"
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-destructive"
+                  >
+                    <UserMinus className="size-4" aria-hidden />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {owner && (
+          <button type="button" onClick={closing(props.onAdd)} disabled={full} title={full ? `Un groupe compte ${GROUP_MEMBERS_MAX} membres au plus.` : undefined} className={secondaryButton}>
+            <UserPlus className="size-4" aria-hidden />
+            Ajouter des amis
+          </button>
+        )}
+        <div className="-mx-1 flex flex-col gap-0.5 border-t border-border pt-2">
+          <label htmlFor={`group-${group.id}-notifications`} className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px] font-semibold">
+            Notifications
+            <Switch id={`group-${group.id}-notifications`} checked={!group.muted} onCheckedChange={actions.onMute} />
+          </label>
+          <button type="button" onClick={closing(actions.onLeave)} className="flex items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/10">
+            <LogOut className="size-4" aria-hidden />
+            Quitter le groupe
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Groupe chargé : ses messages, et l'écart entre l'heure du site et celle du poste. */
+type GroupLoaded = { messages: GroupMessage[]; hasMore: boolean; lastReadId: number; offset: number };
+
+/**
+ * Groupe ouvert : en-tête (nom, membres), messages par jour avec le pseudo de l'auteur au-dessus de
+ * ses suites, champ d'écriture. Ni réponse, ni modification, ni réaction : le site n'en a pas pour
+ * les groupes.
+ */
+function GroupPane(props: {
+  group: Group;
+  meUuid: string;
+  /** Amis à qui proposer une place dans le groupe. */
+  friends: GroupMember[];
+  gifs: boolean;
+  actions: GroupActions;
+  onNotice: (message: string) => void;
+  onOpenPlayer: (name: string) => void;
+  updateInbox: Props["updateInbox"];
+  refreshInbox: Props["refreshInbox"];
+  services: MessagesServices;
+  changes: number;
+}) {
+  const { group, services, updateInbox, onNotice, changes } = props;
+  const id = group.id;
+  const { active } = useWindowState();
+  const [loaded, setLoaded] = useState<GroupLoaded | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** Dernière relève échouée : les messages restent, avec un mot d'explication. */
+  const [stale, setStale] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [draft, setDraft] = useState("");
+  const { rules, setRules, rulesOpen, setRulesOpen } = useChatRules(services, `group:${id}`);
+  const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [announce, setAnnounce] = useState("");
+  /** Premier message non lu à l'ouverture : la ligne « Nouveaux messages » se pose avant lui. */
+  const [unreadFrom, setUnreadFrom] = useState<number | null>(null);
+
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+  const { scroller, stick, anchor, initialScroll, below, setBelow, scrollToBottom, onScroll } = useThreadScroll(loaded?.messages, pending);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const polling = useRef(false);
+  const loadingOlder = useRef(false);
+  const localId = useRef(0);
+  const owner = plain(group.ownerUuid) === plain(props.meUuid);
+  const others = group.members.filter((member) => plain(member.uuid) !== plain(props.meUuid));
+
+  const load = useCallback(() => {
+    setError(null);
+    services
+      .groupMessages(id)
+      .then((thread) => {
+        const first = firstUnreadId(thread.messages, thread.lastReadId);
+        setUnreadFrom(first);
+        initialScroll.current = first ?? "bottom";
+        stick.current = first === null;
+        setLoaded({ messages: thread.messages, hasMore: thread.hasMore, lastReadId: thread.lastReadId, offset: thread.now ? thread.now - Date.now() : 0 });
+      })
+      .catch((reason) => setError(String(reason)));
+  }, [services, id, initialScroll, stick]);
+
+  useEffect(load, [load]);
+
+  // Pas de relève incrémentale pour un groupe : les 50 derniers messages, relus, remplacent ceux
+  // déjà chargés (nouveaux comme supprimés).
+  const poll = useCallback(async () => {
+    const current = loadedRef.current;
+    if (!current || polling.current) return;
+    polling.current = true;
+    try {
+      const thread = await services.groupMessages(id);
+      setStale(null);
+      setLoaded(
+        (previous) =>
+          previous && {
+            ...previous,
+            messages: mergeMessages(previous.messages, thread.messages),
+            lastReadId: Math.max(previous.lastReadId, thread.lastReadId),
+            offset: thread.now ? thread.now - Date.now() : previous.offset,
+          },
+      );
+      const known = new Set(current.messages.map((message) => message.id));
+      const arrived = thread.messages.filter((message) => !message.fromMe && !known.has(message.id));
+      if (arrived.length > 0) {
+        const latest = arrived[arrived.length - 1];
+        setAnnounce(arrived.length === 1 ? `Nouveau message de ${latest.sender.name} : ${previewText(toPreview(latest))}` : `${arrived.length} nouveaux messages dans le groupe`);
+        if (!stick.current) setBelow((count) => count + arrived.length);
+      }
+    } catch (reason) {
+      setStale(String(reason));
+    } finally {
+      polling.current = false;
+    }
+  }, [services, id, stick, setBelow]);
+
+  // Relu à chaque évènement du flux du site, et quand la liste (relevée toutes les 5 s sur la page)
+  // montre un autre dernier message : pas de relève à part, le flux tombé ne fait qu'attendre la liste.
+  const ready = loaded !== null;
+  useEffect(() => {
+    if (changes > 0 && ready) void poll();
+  }, [changes, ready, poll]);
+  const listed = `${group.last?.id}:${group.last?.deleted}`;
+  const listedSeen = useRef(listed);
+  useEffect(() => {
+    if (!ready || listedSeen.current === listed) return;
+    listedSeen.current = listed;
+    void poll();
+  }, [listed, ready, poll]);
+
+  // Lu jusqu'au dernier message reçu, tant que la fenêtre est au premier plan.
+  const lastIncoming = loaded ? lastIncomingId(loaded.messages) : null;
+  const lastRead = loaded?.lastReadId ?? 0;
+  useEffect(() => {
+    if (!active || lastIncoming === null || lastIncoming <= lastRead) return;
+    setLoaded((previous) => previous && { ...previous, lastReadId: Math.max(previous.lastReadId, lastIncoming) });
+    updateInbox((inbox) => ({ ...inbox, groups: updateGroup(inbox.groups, id, (entry) => ({ ...entry, unread: 0 })) }));
+    // Un échec n'est pas réessayé en boucle : la relève de la liste remettra le compteur du site.
+    services.markGroupRead(id, lastIncoming).catch(() => {});
+  }, [active, lastIncoming, lastRead, services, id, updateInbox]);
+
+  const loadOlder = async () => {
+    const current = loadedRef.current;
+    const first = current?.messages[0]?.id;
+    if (!current?.hasMore || first === undefined || loadingOlder.current) return;
+    loadingOlder.current = true;
+    setOlderLoading(true);
+    try {
+      const page = await services.groupMessages(id, first);
+      const box = scroller.current;
+      if (box) anchor.current = box.scrollHeight - box.scrollTop;
+      setLoaded((previous) => previous && { ...previous, messages: mergeMessages(previous.messages, page.messages), hasMore: page.hasMore });
+    } catch (reason) {
+      setStale(String(reason));
+    } finally {
+      loadingOlder.current = false;
+      setOlderLoading(false);
+    }
+  };
+
+  // ── Écrire ──
+  useLayoutEffect(() => {
+    const box = textarea.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, COMPOSER_MAX_PX)}px`;
+  }, [draft]);
+
+  useEffect(() => {
+    textarea.current?.focus();
+  }, []);
+
+  const deliver = async (item: Pending) => {
+    setPending((list) => list.map((entry) => (entry.local === item.local ? { ...entry, state: "sending", error: undefined } : entry)));
+    try {
+      const sent = item.draft.kind === "text" ? await services.sendGroupMessage(id, item.draft.body) : await services.sendGroupGif(id, item.draft.gif.id);
+      setPending((list) => list.filter((entry) => entry.local !== item.local));
+      setLoaded((previous) => previous && { ...previous, messages: mergeMessages(previous.messages, [sent]) });
+      updateInbox((inbox) => ({ ...inbox, groups: updateGroup(inbox.groups, id, (entry) => ({ ...entry, last: { ...toPreview(sent), senderName: sent.sender.name } })) }));
+    } catch (reason) {
+      setPending((list) => list.map((entry) => (entry.local === item.local ? { ...entry, state: "failed", error: String(reason) } : entry)));
+    }
+  };
+
+  /** Envoi optimiste : la bulle s'affiche tout de suite, en attente de la réponse du site. */
+  const send = (next: Draft) => {
+    const item: Pending = { local: `local-${++localId.current}`, draft: next, replyTo: null, at: Date.now() + (loaded?.offset ?? 0), state: "sending" };
+    stick.current = true;
+    setBelow(0);
+    setPending((list) => [...list, item]);
+    void deliver(item);
+  };
+
+  const length = codePoints(draft.trim());
+  const tooLong = length > BODY_MAX;
+  const canSubmit = length > 0 && !tooLong;
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!canSubmit) return;
+    send({ kind: "text", body: draft.trim() });
+    setDraft("");
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Entrée envoie, Maj+Entrée va à la ligne ; pas pendant une saisie composée (accents, IME).
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const box = textarea.current;
+    const start = box?.selectionStart ?? draft.length;
+    const end = box?.selectionEnd ?? draft.length;
+    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    requestAnimationFrame(() => box?.setSelectionRange(start + emoji.length, start + emoji.length));
+  };
+
+  // ── Actions sur un message ou le groupe ──
+  const remove = (message: ChatMessage) =>
+    setConfirm({
+      title: "Supprimer pour tous ?",
+      description: "Le message disparaît pour tout le groupe, dans le launcher, sur le site et en jeu ; sa place reste marquée « Message supprimé ».",
+      detail: excerpt(message),
+      confirm: "Supprimer",
+      onConfirm: () =>
+        void services
+          .deleteGroupMessage(id, message.id)
+          .then(() => {
+            setLoaded((previous) => previous && { ...previous, messages: previous.messages.map((other) => (other.id === message.id ? { ...other, deleted: true, body: "", gif: null } : other)) });
+            void props.refreshInbox();
+          })
+          .catch((reason) => onNotice(String(reason))),
+    });
+
+  const actionsFor = (message: ChatMessage): MessageActions | null =>
+    message.deleted
+      ? null
+      : {
+          onCopy: () => copyMessage(message, () => setAnnounce("Message copié.")),
+          onDeleteForAll: message.fromMe ? () => remove(message) : undefined,
+        };
+
+  const replaceGroup = (updated: Group) => updateInbox((inbox) => ({ ...inbox, groups: updateGroup(inbox.groups, id, () => updated) }));
+
+  const removeMember = (member: GroupMember) =>
+    setConfirm({
+      title: `Retirer ${member.name} du groupe ?`,
+      description: `${member.name} ne verra plus les messages de ${group.name}. Tu pourras l'y ajouter de nouveau plus tard.`,
+      confirm: "Retirer",
+      onConfirm: () =>
+        void services
+          .removeGroupMember(id, member.uuid)
+          .then(() => {
+            updateInbox((inbox) => ({ ...inbox, groups: updateGroup(inbox.groups, id, (entry) => ({ ...entry, members: entry.members.filter((other) => other.uuid !== member.uuid) })) }));
+            onNotice(`${member.name} ne fait plus partie de ${group.name}.`);
+            void props.refreshInbox();
+          })
+          .catch((reason) => onNotice(String(reason))),
+    });
+
+  const now = Date.now() + (loaded?.offset ?? 0);
+  const entries = [...(loaded?.messages ?? []).map(groupEntryOf), ...pending.map(pendingEntry)];
+  const name = group.name;
+
+  return (
+    <section aria-label={`Groupe ${name}`} className="relative flex min-w-0 flex-1 flex-col">
+      <RightClickMenu label="Options du groupe" menu={<GroupMenuItems parts={CONTEXT} actions={props.actions} />}>
+        <header className="flex h-[68px] shrink-0 items-center gap-3 border-b border-border px-5">
+          <GroupAvatar members={others} size={40} />
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <h2 className="flex min-w-0 items-center gap-2">
+              <InlineRename value={name} label={`le groupe ${name}`} disabled={!owner} onRename={async (next) => replaceGroup(await services.renameGroup(id, next))} onError={onNotice} className="font-display text-[22px] leading-none">
+                <span className="min-w-0 truncate" title={name}>
+                  {name}
+                </span>
+                {group.muted && <BellOff className="size-3.5 shrink-0 text-muted-foreground" aria-label="Notifications coupées" />}
+              </InlineRename>
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {group.members.length} membres · {[...others.map((member) => member.name), "toi"].join(", ")}
+            </p>
+          </div>
+          <GroupMembers group={group} meUuid={props.meUuid} actions={props.actions} onOpenPlayer={props.onOpenPlayer} onAdd={() => setAdding(true)} onRemove={removeMember} />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label="Options du groupe" className={ICON_BUTTON}>
+                <Ellipsis className="size-5" aria-hidden />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="Options du groupe">
+              <GroupMenuItems parts={DROPDOWN} actions={props.actions} />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </header>
+      </RightClickMenu>
+
+      <div ref={scroller} onScroll={(event) => onScroll(event, () => void loadOlder())} className="min-h-0 flex-1 overflow-y-auto px-5 pt-2 pb-4">
+        {error ? (
+          <div role="alert" className="mx-auto mt-16 flex max-w-sm flex-col items-center gap-3 text-center">
+            <CloudOff className="size-6 text-muted-foreground" aria-hidden />
+            <p className="text-sm text-muted-foreground">{error}</p>
+            <button type="button" onClick={load} className={secondaryButton}>
+              <RotateCcw className="size-4" aria-hidden />
+              Réessayer
+            </button>
+          </div>
+        ) : !loaded ? (
+          <div className="flex flex-col gap-3 pt-4">
+            {["w-48", "ml-auto w-64", "w-56", "w-40", "ml-auto w-52"].map((width, index) => (
+              <Skeleton key={index} className={cn("h-10", width)} />
+            ))}
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="mx-auto mt-14 flex max-w-sm flex-col items-center gap-3 text-center">
+            <GroupAvatar members={others} size={56} />
+            <p className="font-display text-xl leading-none">{name}</p>
+            <p className="text-sm text-muted-foreground">Aucun message dans ce groupe pour l'instant. Ce que tu écris ici arrive à tous ses membres, dans le launcher, sur le site et dans le menu Clover en jeu.</p>
+            <button type="button" onClick={() => send({ kind: "text", body: "👋" })} className={secondaryButton}>
+              Dire bonjour 👋
+            </button>
+          </div>
+        ) : (
+          <>
+            {loaded.hasMore && (
+              <div className="flex justify-center py-2">
+                <button type="button" onClick={() => void loadOlder()} disabled={olderLoading} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+                  {olderLoading && <Spinner className="size-3.5" aria-hidden />}
+                  {olderLoading ? "Chargement…" : "Messages plus anciens"}
+                </button>
+              </div>
+            )}
+            <MessageDays
+              label={`Messages de ${name}`}
+              entries={entries}
+              now={now}
+              unreadFrom={unreadFrom}
+              row={(entry, runStart, runEnd) => (
+                <MessageRow
+                  entry={entry}
+                  friend={{ name: entry.senderName ?? "" }}
+                  author={entry.senderName}
+                  runStart={runStart}
+                  runEnd={runEnd}
+                  seen={false}
+                  highlighted={false}
+                  actions={entry.message && actionsFor(entry.message)}
+                  onJump={() => {}}
+                  onRetry={() => entry.pending && void deliver(entry.pending)}
+                  onDiscard={() => setPending((list) => list.filter((other) => other.local !== entry.key))}
+                  onMediaLoad={() => stick.current && scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight)}
+                />
+              )}
+            />
+            {stale && (
+              <p role="status" className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                <CloudOff className="size-3.5" aria-hidden />
+                Groupe non actualisé : {stale}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+
+      {below > 0 && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          className="absolute bottom-[92px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-bold shadow-[0_8px_20px_rgb(0_0_0/0.45)] transition-colors hover:bg-card-hover"
+        >
+          <ArrowDown className="size-3.5" aria-hidden />
+          {below > 1 ? `${below} nouveaux messages` : "Nouveau message"}
+        </button>
+      )}
+
+      <p aria-live="polite" className="sr-only">
+        {announce}
+      </p>
+
+      {rules === "needed" ? (
+        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border px-5 py-4 text-[13px] text-muted-foreground">
+          Accepte les règles du chat pour écrire au groupe.
+          <button type="button" onClick={() => setRulesOpen(true)} className={primaryButton}>
+            Lire les règles
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={submit} className="flex shrink-0 flex-col gap-1.5 border-t border-border px-4 pt-3 pb-3.5 *:mx-auto *:w-full *:max-w-[992px]">
+          <div className="flex items-end gap-1 rounded-lg border border-border bg-sunken p-1 transition-colors focus-within:border-primary/60">
+            <EmojiPicker onPick={insertEmoji} />
+            {props.gifs && <GifPicker search={services.searchGifs} onPick={(gif) => send({ kind: "gif", gif })} />}
+            <textarea
+              ref={textarea}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onKeyDown}
+              rows={1}
+              aria-label={`Message au groupe ${name}`}
+              aria-describedby="messages-composer-help"
+              aria-invalid={tooLong || undefined}
+              placeholder={`Écris à ${name}…`}
+              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[14px] leading-snug text-foreground outline-none select-text placeholder:text-muted-foreground/70"
+            />
+            {length >= COUNTER_FROM && (
+              <span className={cn("shrink-0 self-center px-1 font-pixel text-[11px]", tooLong ? "text-destructive" : "text-muted-foreground")}>
+                {length}/{BODY_MAX}
+              </span>
+            )}
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              aria-label="Envoyer"
+              title="Envoyer"
+              className="grid size-9 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground transition-[filter,opacity] enabled:hover:brightness-110 disabled:opacity-40"
+            >
+              <SendHorizontal className="size-4" aria-hidden />
+            </button>
+          </div>
+          <p id="messages-composer-help" className={cn("px-1 text-[11px]", tooLong ? "text-destructive" : "text-muted-foreground")}>
+            {tooLong ? `Message trop long : ${BODY_MAX} caractères au plus.` : "Entrée pour envoyer, Maj+Entrée pour aller à la ligne."}
+          </p>
+        </form>
+      )}
+
+      <ConfirmDialog ask={confirm} onClose={() => setConfirm(null)} />
+      <ChatRulesDialog
+        open={rulesOpen}
+        onAccept={async () => {
+          await services.acceptChatRules(CHAT_RULES_VERSION);
+          setRules("ok");
+          setRulesOpen(false);
+          requestAnimationFrame(() => textarea.current?.focus());
+        }}
+        onClose={() => setRulesOpen(false)}
+      />
+      <GroupDialog
+        open={adding}
+        friends={props.friends}
+        members={group.members}
+        onSubmit={async (_name, chosen) => {
+          replaceGroup(await services.addGroupMembers(id, chosen));
+          onNotice(chosen.length > 1 ? `${chosen.length} amis ajoutés à ${name}.` : `Ami ajouté à ${name}.`);
+        }}
+        onClose={() => setAdding(false)}
+      />
+    </section>
+  );
+}
+
+/**
+ * Messages rangés par jour, en suites (même auteur, moins de 5 minutes) que coupe la ligne
+ * « Nouveaux messages » ; `row` dessine chaque message, `runStart` et `runEnd` en bord de suite.
+ */
+function MessageDays({ label, entries, now, unreadFrom, row }: { label: string; entries: Entry[]; now: number; unreadFrom: number | null; row: (entry: Entry, runStart: boolean, runEnd: boolean) => ReactNode }) {
+  return (
+    <ol aria-label={label} className="mx-auto flex w-full max-w-[960px] flex-col">
+      {groupByDay(entries, now).map((day) => (
+        <li key={day.key} className="flex flex-col">
+          <h3 className="my-4 self-center rounded-full bg-sunken px-3 py-1 text-[11px] font-semibold text-muted-foreground">{day.label}</h3>
+          <ol className="flex flex-col">
+            {day.items.map((entry, index) => {
+              const next = day.items[index + 1];
+              const divider = entry.message !== null && entry.message.id === unreadFrom;
+              const nextDivider = unreadFrom !== null && next?.message?.id === unreadFrom;
+              return (
+                <DividedRow key={entry.key} divider={divider}>
+                  {row(entry, divider || !sameRun(day.items[index - 1], entry), nextDivider || !sameRun(entry, next))}
+                </DividedRow>
+              );
+            })}
+          </ol>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** Ligne de message, précédée de « Nouveaux messages » pour le premier non lu à l'ouverture. */
 function DividedRow({ divider, children }: { divider: boolean; children: ReactNode }) {
   if (!divider) return children;
@@ -1580,9 +2282,11 @@ function DividedRow({ divider, children }: { divider: boolean; children: ReactNo
  * clovergames.fr. La liste est relevée toutes les 15 s sur la page, la conversation ouverte toutes
  * les 3 s quand la fenêtre est au premier plan.
  */
-export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox, updateInbox, changes = 0, typing = [], modes, playBusy, onPlay, onNotice, onOpenPlayer, me, status, onStatus, services = api }: Props) {
+export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inboxError, refreshInbox, updateInbox, changes = 0, typing = [], modes, playBusy, onPlay, onNotice, onOpenPlayer, me, meUuid, status, onStatus, services = api }: Props) {
   /** UUID de la demande, ou du joueur à débloquer, en cours de traitement. */
   const [requestBusy, setRequestBusy] = useState<string | null>(null);
+  /** Fenêtre « Nouveau groupe » ouverte. */
+  const [creating, setCreating] = useState(false);
   /** Change quand une conversation change depuis la liste (vidée, ami retiré) : ouverte, elle se recharge. */
   const [reloads, setReloads] = useState(0);
   /** Vide aussi d'un site qui ne gère pas encore le blocage : la section n'apparaît pas. */
@@ -1731,6 +2435,50 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
     };
   };
   const conversation = friend && inbox ? (inbox.conversations.find((entry) => plain(entry.friend.uuid) === plain(friend)) ?? null) : null;
+
+  // ── Groupes d'amis ──
+  const openGroup = group !== null && inbox ? (inbox.groups.find((entry) => entry.id === group) ?? null) : null;
+  /** Amis qu'on peut mettre dans un groupe, par pseudo. */
+  const friends = (inbox?.conversations ?? [])
+    .filter((entry) => entry.isFriend)
+    .map((entry) => ({ uuid: entry.friend.uuid, name: entry.friend.name }))
+    .sort((a, b) => a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+
+  const leaveGroup = (left: Group) => {
+    const others = left.members.filter((member) => plain(member.uuid) !== plain(meUuid));
+    // Le propriétaire qui part passe la main au plus ancien des autres membres (ordre d'arrivée).
+    const heir = plain(left.ownerUuid) === plain(meUuid) ? others[0] : undefined;
+    friendActions.ask({
+      title: `Quitter ${left.name} ?`,
+      description:
+        others.length === 0
+          ? "Tu en es le dernier membre : le groupe et ses messages seront supprimés."
+          : `Tu ne verras plus ses messages ; pour revenir, il faudra que son propriétaire t'y ajoute.${heir ? ` Tu en es le propriétaire : ${heir.name}, le plus ancien membre, prendra ta place.` : ""}`,
+      confirm: "Quitter",
+      action: "leave",
+      onConfirm: () =>
+        void services
+          .removeGroupMember(left.id, meUuid)
+          .then(() => {
+            updateInbox((current) => ({ ...current, groups: current.groups.filter((entry) => entry.id !== left.id) }));
+            if (group === left.id) onOpen(null);
+            onNotice(`Tu as quitté ${left.name}.`);
+            void refreshInbox();
+          })
+          .catch((reason) => onNotice(String(reason))),
+    });
+  };
+
+  const groupActions = (target: Group): GroupActions => ({
+    muted: target.muted,
+    onMute: () =>
+      void services
+        .setGroupMuted(target.id, !target.muted)
+        .then(() => updateInbox((current) => ({ ...current, groups: updateGroup(current.groups, target.id, (entry) => ({ ...entry, muted: !target.muted })) })))
+        .catch((reason) => onNotice(String(reason))),
+    onLeave: () => leaveGroup(target),
+  });
+
   return (
     <main className="flex min-h-0 min-w-0 flex-1">
       <ConversationList
@@ -1739,6 +2487,11 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
         selected={friend}
         modes={modes}
         onOpen={onOpen}
+        selectedGroup={group}
+        onOpenGroup={onOpenGroup}
+        groupActionsFor={groupActions}
+        onNewGroup={() => setCreating(true)}
+        meUuid={meUuid}
         requestBusy={requestBusy}
         onAnswer={(request, action) => void answer(request, action)}
         onSendRequest={sendRequest}
@@ -1768,17 +2521,34 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
           changes={changes}
           typing={typing.some((uuid) => plain(uuid) === plain(conversation.friend.uuid))}
         />
+      ) : openGroup ? (
+        <GroupPane
+          key={`group-${openGroup.id}`}
+          group={openGroup}
+          meUuid={meUuid}
+          friends={friends}
+          gifs={inbox?.gifs ?? false}
+          actions={groupActions(openGroup)}
+          onNotice={onNotice}
+          onOpenPlayer={onOpenPlayer}
+          updateInbox={updateInbox}
+          refreshInbox={refreshInbox}
+          services={services}
+          changes={changes}
+        />
       ) : (
         <section className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 px-10 text-center">
-          {friend && !inbox ? (
+          {(friend || group !== null) && !inbox ? (
             <Spinner className="size-6 text-muted-foreground" aria-label="Chargement" />
           ) : (
             <>
               <Send className="size-10 text-muted-foreground/60" strokeWidth={1.75} aria-hidden />
-              <p className="font-display text-xl leading-none">{friend ? "Conversation introuvable" : friendless ? "Pas encore d'amis à qui écrire" : "Choisis un ami"}</p>
+              <p className="font-display text-xl leading-none">{friend ? "Conversation introuvable" : group !== null ? "Groupe introuvable" : friendless ? "Pas encore d'amis à qui écrire" : "Choisis un ami"}</p>
               <p className="max-w-sm text-sm text-muted-foreground">
                 {friend ? (
                   "Cet ami n'est plus dans ta liste."
+                ) : group !== null ? (
+                  "Tu ne fais plus partie de ce groupe, ou il a été supprimé."
                 ) : friendless ? (
                   <>
                     Envoie une demande avec <UserPlus className="inline size-4 align-text-bottom" aria-label="Ajouter un ami" />, depuis le Classement ou le profil d'un joueur, ou en jeu avec{" "}
@@ -1793,6 +2563,17 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
         </section>
       )}
       {friendActions.dialog}
+      <GroupDialog
+        open={creating}
+        friends={friends}
+        onSubmit={async (name, chosen) => {
+          const created = await services.createGroup(name, chosen);
+          updateInbox((current) => ({ ...current, groups: [created, ...current.groups.filter((entry) => entry.id !== created.id)] }));
+          onOpenGroup(created.id);
+          void refreshInbox();
+        }}
+        onClose={() => setCreating(false)}
+      />
     </main>
   );
 }

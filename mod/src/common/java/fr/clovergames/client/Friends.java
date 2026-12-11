@@ -93,6 +93,35 @@ public final class Friends {
         }
     }
 
+    /**
+     * Groupe d'amis : `members` en pseudos par ordre d'arrivée (propriétaire compris), `preview` le
+     * dernier message (« Pseudo : texte », `null` sans message), `owned` si j'en suis propriétaire.
+     */
+    public static final class Group {
+        public final long id;
+        public final String name, preview;
+        public final List<String> members = new ArrayList<>();
+        public final int unread;
+        public final boolean muted, owned;
+
+        Group(JsonObject json, String me) {
+            id = json.get("id").getAsLong();
+            name = plain(json.get("name").getAsString());
+            for (JsonElement member : json.getAsJsonArray("members")) members.add(plain(member.getAsJsonObject().get("name").getAsString()));
+            JsonElement last = json.get("last");
+            if (last != null && last.isJsonObject()) {
+                JsonObject message = last.getAsJsonObject();
+                String who = message.get("fromMe").getAsBoolean() ? "Toi" : plain(message.get("senderName").getAsString());
+                preview = who + " : " + plain(message.get("preview").getAsString());
+            } else {
+                preview = null;
+            }
+            unread = json.has("unread") ? json.get("unread").getAsInt() : 0;
+            muted = json.has("muted") && json.get("muted").getAsBoolean();
+            owned = me.equalsIgnoreCase(json.get("ownerUuid").getAsString().replace("-", ""));
+        }
+    }
+
     public enum Host { IDLE, OPENING, OPEN, FAILED }
 
     /** Invitation envoyée à un ami : en cours, partie, ou refusée (`error`). */
@@ -113,6 +142,7 @@ public final class Friends {
     });
     private static volatile List<Friend> friends = Collections.emptyList();
     private static volatile List<Request> requests = Collections.emptyList();
+    private static volatile List<Group> groups = Collections.emptyList();
     /** Statut choisi, enregistré par le site (`null` : site qui ne le donne pas), et son échéance (0 : aucune). */
     private static volatile String status;
     private static volatile long statusUntil;
@@ -144,6 +174,11 @@ public final class Friends {
     /** Demandes reçues puis envoyées, plus récentes d'abord. */
     public static List<Request> requests() {
         return requests;
+    }
+
+    /** Groupes, dernier message le plus récent d'abord (ordre du site). */
+    public static List<Group> groups() {
+        return groups;
     }
 
     /** Statut choisi (`online`, `busy`, `away`, `invisible`), `null` si le site ne le donne pas encore. */
@@ -184,6 +219,11 @@ public final class Friends {
         List<LanServer> servers = new ArrayList<>();
         for (Friend friend : friends) if (friend.joinable()) servers.add(new LanServer("★ " + friend.name + " · " + friend.server, friend.address));
         return servers;
+    }
+
+    /** UUID du joueur, avec tirets. */
+    public static String myId() {
+        return account().id().toString();
     }
 
     /** Compte de la partie, pour le site. */
@@ -236,7 +276,7 @@ public final class Friends {
         act("POST", "/api/launcher/availability", body, done);
     }
 
-    /** Lit amis, demandes et statut sur le site ; sur le thread `LAUNCHER`. */
+    /** Lit amis, demandes, groupes et statut sur le site ; sur le thread `LAUNCHER`. */
     private static void load() {
         List<Friend> found = new ArrayList<>();
         try {
@@ -270,6 +310,12 @@ public final class Friends {
                 }
             }
             requests = pending;
+            // Site sans groupes (ou plugin pas encore à jour) : pas de section Groupes.
+            List<Group> joined = new ArrayList<>();
+            JsonElement listed = inbox.get("groups");
+            String self = account().id().toString().replace("-", "");
+            if (listed != null && listed.isJsonArray()) for (JsonElement group : listed.getAsJsonArray()) joined.add(new Group(group.getAsJsonObject(), self));
+            groups = joined;
             // Site qui n'enregistre pas encore le statut : pas de choix dans le menu.
             JsonElement me = inbox.get("me");
             JsonObject mine = me != null && me.isJsonObject() ? me.getAsJsonObject() : null;
