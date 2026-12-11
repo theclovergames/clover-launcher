@@ -3,7 +3,7 @@
  * relevées, jours, suites de messages, « Vu », non-lus et nouveaux messages à annoncer. Testé par
  * `tests/messages.test.ts`.
  */
-import type { ChatMessage, Conversation, FriendRequest, MessagePreview, MessageReactions } from "../types";
+import type { ChatMessage, Conversation, FriendRequest, Group, GroupPreview, MessagePreview, MessageReactions } from "../types";
 
 /** Longueur d'un message, en points de code comme le site. */
 export const BODY_MAX = 1000;
@@ -13,6 +13,9 @@ export const COUNTER_FROM = 900;
 export const EDIT_WINDOW_MS = 15 * 60_000;
 /** Messages du même auteur à moins de 5 minutes d'écart : une suite, avec une seule heure. */
 export const RUN_GAP_MS = 5 * 60_000;
+/** Membres d'un groupe d'amis, propriétaire compris, et longueur de son nom (règles du site). */
+export const GROUP_MEMBERS_MAX = 10;
+export const GROUP_NAME_MAX = 32;
 /** Longueur d'un aperçu (liste des conversations, citation). */
 const PREVIEW_MAX = 200;
 
@@ -43,9 +46,9 @@ export function previewText(preview: MessagePreview): string {
  * messages déjà chargés (les plus anciens se chargeront à jour). Les citations d'un message modifié
  * ou supprimé suivent. Ordre croissant, sans doublon ; la même liste si rien ne change.
  */
-export function mergeMessages(current: ChatMessage[], incoming: ChatMessage[], updates: ChatMessage[] = []): ChatMessage[] {
+export function mergeMessages<T extends ChatMessage>(current: T[], incoming: T[], updates: T[] = []): T[] {
   const byId = new Map(current.map((message) => [message.id, message]));
-  const changed = new Map<number, ChatMessage>();
+  const changed = new Map<number, T>();
   for (const message of incoming) {
     byId.set(message.id, message);
     changed.set(message.id, message);
@@ -95,9 +98,12 @@ export function groupByDay<T extends { at: number }>(items: T[], now: number): D
   return days;
 }
 
+/** Ligne d'une suite ; `sender` : UUID de l'auteur dans un groupe, où plusieurs amis écrivent. */
+type RunItem = Pick<ChatMessage, "fromMe" | "source" | "at"> & { sender?: string };
+
 /** Deux messages qui se suivent dans la même suite : même auteur, même origine, moins de 5 minutes. */
-export function sameRun(previous: Pick<ChatMessage, "fromMe" | "source" | "at"> | undefined, next: Pick<ChatMessage, "fromMe" | "source" | "at"> | undefined): boolean {
-  return Boolean(previous && next && previous.fromMe === next.fromMe && previous.source === next.source && Math.abs(next.at - previous.at) < RUN_GAP_MS);
+export function sameRun(previous: RunItem | undefined, next: RunItem | undefined): boolean {
+  return Boolean(previous && next && previous.fromMe === next.fromMe && previous.sender === next.sender && previous.source === next.source && Math.abs(next.at - previous.at) < RUN_GAP_MS);
 }
 
 /**
@@ -158,8 +164,8 @@ export function filterConversations(list: Conversation[], query: string, archive
   return list.filter((conversation) => conversation.archived === archived);
 }
 
-/** Non-lus de la pastille : une conversation coupée ne compte pas. */
-export function unreadCount(list: Conversation[]): number {
+/** Non-lus de la pastille, conversations et groupes : coupés, ils ne comptent pas. */
+export function unreadCount(list: Pick<Conversation, "unread" | "muted">[]): number {
   return list.reduce((total, conversation) => total + (conversation.muted ? 0 : conversation.unread), 0);
 }
 
@@ -175,21 +181,49 @@ export function withLast(list: Conversation[], friend: string, message: ChatMess
 
 /**
  * Nouveaux messages reçus depuis la dernière relève, à annoncer par une bulle du système. `known`
- * garde le dernier message vu de chaque conversation ; à `null` (première relève, autre compte),
- * rien n'est annoncé : pas de rafale au démarrage. Une conversation coupée n'est pas annoncée.
+ * garde le dernier message vu de chaque conversation et de chaque groupe ; à `null` (première
+ * relève, autre compte), rien n'est annoncé : pas de rafale au démarrage. Coupés, ils ne sont pas
+ * annoncés.
  */
-export function freshIncoming(known: ReadonlyMap<string, number> | null, list: Conversation[]): { known: Map<string, number>; fresh: Conversation[] } {
+export function freshIncoming(known: ReadonlyMap<string, number> | null, list: Conversation[], groups: Group[] = []): { known: Map<string, number>; fresh: Conversation[]; freshGroups: Group[] } {
   const next = new Map(known ?? []);
-  const fresh: Conversation[] = [];
-  for (const conversation of list) {
-    const last = conversation.last;
-    if (!last) continue;
-    const before = next.get(conversation.friend.uuid) ?? 0;
-    if (last.id <= before) continue;
-    next.set(conversation.friend.uuid, last.id);
-    if (known && !last.fromMe && !last.deleted && conversation.unread > 0 && !conversation.muted) fresh.push(conversation);
-  }
-  return { known: next, fresh };
+  const isFresh = (key: string, { last, unread, muted }: Pick<Conversation, "last" | "unread" | "muted">) => {
+    if (!last || last.id <= (next.get(key) ?? 0)) return false;
+    next.set(key, last.id);
+    return Boolean(known) && !last.fromMe && !last.deleted && unread > 0 && !muted;
+  };
+  const fresh = list.filter((conversation) => isFresh(conversation.friend.uuid, conversation));
+  // Clé à part : un identifiant de groupe ne croise jamais un UUID.
+  const freshGroups = groups.filter((group) => isFresh(`group:${group.id}`, group));
+  return { known: next, fresh, freshGroups };
+}
+
+/** Aperçu du dernier message d'un groupe : « Kanname : salut », « Toi : GIF ». */
+export function groupPreviewText(last: GroupPreview): string {
+  const who = last.fromMe ? "Toi" : last.senderName;
+  return who ? `${who} : ${previewText(last)}` : previewText(last);
+}
+
+/** Groupe `id` modifié par `change`. */
+export const updateGroup = (groups: Group[], id: number, change: (group: Group) => Group): Group[] => groups.map((group) => (group.id === id ? change(group) : group));
+
+export type ListItem = { kind: "friend"; conversation: Conversation } | { kind: "group"; group: Group };
+
+/** Date qui range une ligne : son dernier message ; un groupe encore vide, sa création (il vient d'être fait). */
+const recency = (item: ListItem) => (item.kind === "group" ? (item.group.last?.at ?? item.group.updatedAt) : (item.conversation.last?.at ?? -1));
+
+/**
+ * Liste des Messages : conversations (filtrées par `filterConversations`) et groupes mêlés, le plus
+ * récent d'abord ; à égalité, l'ordre des conversations reste. Pas de groupe parmi les archivées ;
+ * une recherche parcourt aussi le nom des groupes.
+ */
+export function conversationList(conversations: Conversation[], groups: Group[], query: string, archived: boolean): ListItem[] {
+  const wanted = query.trim().toLowerCase();
+  const shownGroups = wanted ? groups.filter((group) => group.name.toLowerCase().includes(wanted)) : archived ? [] : groups;
+  return [
+    ...filterConversations(conversations, query, archived).map((conversation): ListItem => ({ kind: "friend", conversation })),
+    ...shownGroups.map((group): ListItem => ({ kind: "group", group })),
+  ].sort((a, b) => recency(b) - recency(a));
 }
 
 /**

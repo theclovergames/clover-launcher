@@ -8,7 +8,7 @@ import type { Instance, InstanceEntry, InstanceInput, InstanceKind, AvailableVer
 import type { Settings, SteamState } from "@/screens/SettingsScreen";
 import type { ChosenStatus } from "@/lib/availability";
 import type { ServerBackup, ServerEntry, ServerFile, ServerInput } from "@/lib/servers";
-import type { BlockedPlayer, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
+import type { BlockedPlayer, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Group, GroupMessage, GroupThread, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
 
 export type AccountRef = { uuid: string; name: string; skinUrl: string | null };
 
@@ -316,6 +316,20 @@ export const api = {
   setConversationState: (friend: string, state: { archived?: boolean; muted?: boolean; clear?: boolean }) =>
     invoke<void>("conversation_state", { friend, archived: state.archived ?? null, muted: state.muted ?? null, clear: state.clear ?? null }),
   reportMessage: (friend: string, id: number, reason: string) => invoke<void>("report_message", { friend, id, reason }),
+  /** Groupe d'amis avec 2 à 9 amis, par leur UUID ; le compte actif en devient le propriétaire. */
+  createGroup: (name: string, members: string[]) => invoke<Group>("create_group", { name, members }),
+  renameGroup: (group: number, name: string) => invoke<Group>("rename_group", { group, name }),
+  addGroupMembers: (group: number, members: string[]) => invoke<Group>("add_group_members", { group, members }),
+  /** Retirer un membre (propriétaire), ou quitter le groupe avec son propre UUID. */
+  removeGroupMember: (group: number, member: string) => invoke<void>("remove_group_member", { group, member }),
+  /** Les 50 derniers messages du groupe, ou ceux d'avant `before`. */
+  groupMessages: (group: number, before?: number) => invoke<GroupThread>("group_messages", { group, before: before ?? null }),
+  sendGroupMessage: (group: number, body: string) => invoke<GroupMessage>("send_group_message", { group, body }),
+  sendGroupGif: (group: number, gifId: string) => invoke<GroupMessage>("send_group_gif", { group, gifId }),
+  /** Supprime pour tous un de ses messages. */
+  deleteGroupMessage: (group: number, id: number) => invoke<void>("delete_group_message", { group, id }),
+  markGroupRead: (group: number, lastReadId: number) => invoke<void>("mark_group_read", { group, lastReadId }),
+  setGroupMuted: (group: number, muted: boolean) => invoke<void>("group_state", { group, muted }),
   /** Version des règles du chat acceptée par le compte connecté, au launcher ou en jeu (0 : jamais). */
   chatRules: () => invoke<number>("chat_rules"),
   acceptChatRules: (version: number) => invoke<void>("accept_chat_rules", { version }),

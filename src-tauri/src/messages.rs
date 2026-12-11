@@ -275,6 +275,9 @@ pub struct Inbox {
     /// Absent d'un site qui n'enregistre pas encore le statut : le launcher garde le sien.
     #[serde(default, deserialize_with = "lenient")]
     pub me: Option<Me>,
+    /// Groupes d'amis, plus récents d'abord ; absents d'un site antérieur aux groupes : aucun.
+    #[serde(default, deserialize_with = "items")]
+    pub groups: Vec<Group>,
 }
 
 /// Une page d'une conversation, avec les messages modifiés ou supprimés depuis `since`.
@@ -543,6 +546,7 @@ fn inbox(mut inbox: Inbox) -> Inbox {
     inbox.requests.incoming = friend_requests(std::mem::take(&mut inbox.requests.incoming));
     inbox.requests.outgoing = friend_requests(std::mem::take(&mut inbox.requests.outgoing));
     inbox.me = inbox.me.map(me);
+    inbox.groups = std::mem::take(&mut inbox.groups).into_iter().filter_map(group).collect();
     inbox
 }
 
@@ -999,8 +1003,8 @@ pub async fn search_gifs(query: Option<String>, offset: Option<u32>, current: St
 
 const REQUESTS_UNAVAILABLE: &str = "Les demandes d'amis ne sont pas encore disponibles dans le launcher.";
 
-/// Joueur d'une demande envoyée, ou joueur bloqué.
-#[derive(Debug, Serialize, Deserialize)]
+/// Joueur d'une demande envoyée, joueur bloqué ou membre d'un groupe.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RequestedPlayer {
     pub uuid: String,
     pub name: String,
@@ -1061,16 +1065,14 @@ struct Blocks {
     blocked: Vec<RequestedPlayer>,
 }
 
-/// Joueurs bloqués au pseudo et à l'UUID valides, comme les amis.
+/// Joueur au pseudo et à l'UUID valides, comme les amis.
+fn player(mut player: RequestedPlayer) -> Option<RequestedPlayer> {
+    player.uuid = player.uuid.to_ascii_lowercase();
+    (is_uuid(&player.uuid) && is_player_name(&player.name)).then_some(player)
+}
+
 fn blocked(blocks: Blocks) -> Vec<RequestedPlayer> {
-    blocks
-        .blocked
-        .into_iter()
-        .filter_map(|mut player| {
-            player.uuid = player.uuid.to_ascii_lowercase();
-            (is_uuid(&player.uuid) && is_player_name(&player.name)).then_some(player)
-        })
-        .collect()
+    blocks.blocked.into_iter().filter_map(player).collect()
 }
 
 fn player_id(player: &str) -> Result<String, String> {
@@ -1097,6 +1099,238 @@ pub async fn block_player(player: String, current: State<'_, CurrentSession>, to
 pub async fn unblock_player(player: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
     let player = player_id(&player)?;
     site_request(&current, &tokens, BLOCKS_UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/blocks/{player}"))).await?;
+    Ok(())
+}
+
+// ── Groupes d'amis (`/api/launcher/groups`) : 3 à 10 membres, propriétaire compris ──
+
+const GROUPS_UNAVAILABLE: &str = "Les groupes ne sont pas encore disponibles.";
+/// Longueur d'un nom de groupe, en caractères (comme le site).
+const GROUP_NAME_MAX: usize = 32;
+
+/// Dernier message d'un groupe : un aperçu, avec le pseudo de son auteur.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupPreview {
+    #[serde(flatten)]
+    pub preview: Preview,
+    #[serde(default, deserialize_with = "text")]
+    pub sender_name: String,
+}
+
+/// Groupe d'amis ; `members` par ordre d'arrivée, propriétaire compris.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Group {
+    #[serde(deserialize_with = "id")]
+    pub id: u64,
+    #[serde(deserialize_with = "text")]
+    pub name: String,
+    #[serde(default, deserialize_with = "text")]
+    pub owner_uuid: String,
+    #[serde(default, deserialize_with = "items")]
+    pub members: Vec<RequestedPlayer>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub last: Option<GroupPreview>,
+    #[serde(default)]
+    pub unread: u32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// Message d'un groupe : celui d'une conversation (sans réponse, modification ni réaction) et son
+/// auteur, pour que l'interface affiche les deux de la même façon.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupMessage {
+    #[serde(flatten)]
+    pub message: Message,
+    pub sender: RequestedPlayer,
+}
+
+/// Les 50 derniers messages d'un groupe, ou ceux d'avant `before`, en ordre croissant. Pas de
+/// `since` : l'interface relit la dernière page à chaque changement.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupThread {
+    #[serde(default)]
+    pub now: i64,
+    #[serde(default, deserialize_with = "items")]
+    pub messages: Vec<GroupMessage>,
+    #[serde(default, deserialize_with = "lenient_id")]
+    pub last_read_id: u64,
+    #[serde(default)]
+    pub has_more: bool,
+}
+
+#[derive(Deserialize)]
+struct GroupReply {
+    group: Group,
+}
+
+#[derive(Deserialize)]
+struct GroupSent {
+    message: GroupMessage,
+}
+
+/// Groupe lu au site : nom nettoyé (sans nom, il est écarté), membres valides seulement.
+fn group(mut group: Group) -> Option<Group> {
+    group.name = clean(&group.name, GROUP_NAME_MAX, false);
+    if group.name.trim().is_empty() {
+        return None;
+    }
+    group.owner_uuid = group.owner_uuid.to_ascii_lowercase();
+    group.members = group.members.into_iter().filter_map(player).collect();
+    group.last = group.last.map(|last| GroupPreview {
+        preview: preview(last.preview),
+        // Affiché devant l'aperçu : vide plutôt qu'un pseudo invalide.
+        sender_name: Some(last.sender_name).filter(|name| is_player_name(name)).unwrap_or_default(),
+    });
+    Some(group)
+}
+
+/// Message d'un auteur valide (sa tête s'affiche par son pseudo), nettoyé comme ceux des amis.
+fn group_message(entry: GroupMessage) -> Option<GroupMessage> {
+    Some(GroupMessage { sender: player(entry.sender)?, message: message(entry.message) })
+}
+
+fn group_thread(mut thread: GroupThread) -> GroupThread {
+    thread.messages = std::mem::take(&mut thread.messages).into_iter().filter_map(group_message).collect();
+    thread.messages.sort_by_key(|entry| entry.message.id);
+    thread.messages.dedup_by_key(|entry| entry.message.id);
+    thread
+}
+
+fn group_id(id: u64) -> Result<u64, String> {
+    if (1..=ID_MAX).contains(&id) {
+        Ok(id)
+    } else {
+        Err("Groupe introuvable.".into())
+    }
+}
+
+/// Nom d'un groupe : 1 à 32 caractères sans espaces autour, ni `§` ni caractère de contrôle. Le
+/// site refait ces vérifications.
+fn group_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Donne un nom au groupe.".into());
+    }
+    if name.chars().count() > GROUP_NAME_MAX {
+        return Err(format!("Le nom du groupe dépasse {GROUP_NAME_MAX} caractères."));
+    }
+    if name.chars().any(|c| c == '§' || c.is_control() || is_bidi_control(c)) {
+        return Err("Le nom du groupe contient un caractère interdit.".into());
+    }
+    Ok(name.to_owned())
+}
+
+fn group_members(members: &[String]) -> Result<Vec<String>, String> {
+    members.iter().map(|member| player_id(member)).collect()
+}
+
+/// Comme `request`, mais un site sans groupes (route absente) dit « pas encore disponibles ».
+async fn group_request(current: &CurrentSession, tokens: &SiteTokens, send: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder) -> Result<String, String> {
+    site_request(current, tokens, GROUPS_UNAVAILABLE, send).await
+}
+
+fn replied_group(body: &str) -> Result<Group, String> {
+    group(decode::<GroupReply>(body)?.group).ok_or_else(|| UNREADABLE.to_owned())
+}
+
+fn sent_to_group(body: &str) -> Result<GroupMessage, String> {
+    group_message(decode::<GroupSent>(body)?.message).ok_or_else(|| UNREADABLE.to_owned())
+}
+
+/// Nouveau groupe avec 2 à 9 amis (le site vérifie qu'ils le sont) ; on en devient le propriétaire.
+#[tauri::command]
+pub async fn create_group(name: String, members: Vec<String>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<Group, String> {
+    let payload = serde_json::json!({ "name": group_name(&name)?, "members": group_members(&members)? });
+    let body = group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups")).json(&payload)).await?;
+    replied_group(&body)
+}
+
+/// Renommer le groupe (propriétaire seulement).
+#[tauri::command]
+pub async fn rename_group(group: u64, name: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<Group, String> {
+    let group = group_id(group)?;
+    let payload = serde_json::json!({ "name": group_name(&name)? });
+    let body = group_request(&current, &tokens, |http, base| http.patch(format!("{base}/api/launcher/groups/{group}")).json(&payload)).await?;
+    replied_group(&body)
+}
+
+/// Ajouter des amis au groupe (propriétaire seulement, 10 membres au plus).
+#[tauri::command]
+pub async fn add_group_members(group: u64, members: Vec<String>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<Group, String> {
+    let group = group_id(group)?;
+    let payload = serde_json::json!({ "members": group_members(&members)? });
+    let body = group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups/{group}/members")).json(&payload)).await?;
+    replied_group(&body)
+}
+
+/// Retirer un membre (propriétaire), ou quitter le groupe avec son propre UUID.
+#[tauri::command]
+pub async fn remove_group_member(group: u64, member: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let group = group_id(group)?;
+    let member = player_id(&member)?;
+    group_request(&current, &tokens, |http, base| http.delete(format!("{base}/api/launcher/groups/{group}/members/{member}"))).await?;
+    Ok(())
+}
+
+/// Les 50 derniers messages du groupe, ou ceux d'avant `before`.
+#[tauri::command]
+pub async fn group_messages(group: u64, before: Option<u64>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<GroupThread, String> {
+    let group = group_id(group)?;
+    let query = thread_query(before, None, None, None)?;
+    let body = group_request(&current, &tokens, |http, base| http.get(format!("{base}/api/launcher/groups/{group}/messages{query}"))).await?;
+    Ok(group_thread(decode(&body)?))
+}
+
+#[tauri::command]
+pub async fn send_group_message(group: u64, body: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<GroupMessage, String> {
+    let group = group_id(group)?;
+    let payload = serde_json::json!({ "kind": "text", "body": message_body(&body)? });
+    let response = group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups/{group}/messages")).json(&payload)).await?;
+    sent_to_group(&response)
+}
+
+/// GIF choisi dans la recherche, retrouvé chez Giphy par le site comme pour un ami.
+#[tauri::command]
+pub async fn send_group_gif(group: u64, gif_id: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<GroupMessage, String> {
+    let group = group_id(group)?;
+    if !is_gif_id(&gif_id) {
+        return Err("GIF introuvable.".into());
+    }
+    let payload = serde_json::json!({ "kind": "gif", "gifId": gif_id });
+    let response = group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups/{group}/messages")).json(&payload)).await?;
+    sent_to_group(&response)
+}
+
+/// Supprime pour tous un de ses messages dans le groupe.
+#[tauri::command]
+pub async fn delete_group_message(group: u64, id: u64, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let group = group_id(group)?;
+    let id = message_id(id)?;
+    group_request(&current, &tokens, |http, base| http.delete(format!("{base}/api/launcher/groups/{group}/messages/{id}"))).await?;
+    Ok(())
+}
+
+/// Groupe lu jusqu'au message `last_read_id`.
+#[tauri::command]
+pub async fn mark_group_read(group: u64, last_read_id: u64, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let group = group_id(group)?;
+    let payload = serde_json::json!({ "lastReadId": message_id(last_read_id)? });
+    group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups/{group}/read")).json(&payload)).await?;
+    Ok(())
+}
+
+/// Couper ou rétablir les notifications du groupe.
+#[tauri::command]
+pub async fn group_state(group: u64, muted: bool, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let group = group_id(group)?;
+    let payload = serde_json::json!({ "muted": muted });
+    group_request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/groups/{group}/state")).json(&payload)).await?;
     Ok(())
 }
 
@@ -1359,5 +1593,78 @@ mod tests {
         assert_eq!(hosting(entry("7K2M9QX", "Survie", "1.21.1")), None);
         assert_eq!(hosting(entry("7K2M9QXR", "  ", "1.21.1")), None);
         assert_eq!(hosting(entry("7K2M9QXR", "Survie", "1.21.1/../x")), None);
+    }
+
+    #[test]
+    fn reads_groups_in_the_inbox() {
+        let inbox = inbox_of(&format!(
+            r#"{{"schema":1,"unread":4,"conversations":[],"groups":[
+              {{"id":"7","name":"Les {bidi}copains","ownerUuid":"{upper}","members":[{{"uuid":"{upper}","name":"Kanname"}},{{"uuid":"{KANNAME}","name":"../x"}},"oops"],
+                "last":{{"id":"90","fromMe":false,"senderName":"Kanname","kind":"text","preview":"salut\nà tous","at":1792400000000,"deleted":false}},"unread":4,"muted":true,"updatedAt":1792400000001}},
+              {{"id":8,"name":"  ","ownerUuid":"{KANNAME}","members":[],"last":null,"unread":0,"muted":false,"updatedAt":1}},
+              {{"id":9,"name":"Sans message","ownerUuid":"{KANNAME}","members":[],"last":{{"id":3,"fromMe":true,"senderName":"<img>","kind":"gif","preview":"x","at":1,"deleted":true}}}},
+              {{"name":"sans id"}}
+            ]}}"#,
+            upper = KANNAME.to_uppercase(),
+            bidi = '\u{202e}',
+        ));
+        assert_eq!(inbox.groups.iter().map(|group| group.id).collect::<Vec<_>>(), [7, 9], "un groupe sans nom ni identifiant est écarté");
+        let first = &inbox.groups[0];
+        assert_eq!((first.name.as_str(), first.owner_uuid.as_str(), first.unread, first.muted, first.updated_at), ("Les copains", KANNAME, 4, true, 1792400000001));
+        assert_eq!(first.members.iter().map(|member| (member.uuid.as_str(), member.name.as_str())).collect::<Vec<_>>(), [(KANNAME, "Kanname")]);
+        let last = first.last.as_ref().unwrap();
+        assert_eq!((last.preview.id, last.preview.preview.as_str(), last.sender_name.as_str()), (90, "salut à tous", "Kanname"));
+        let deleted = inbox.groups[1].last.as_ref().unwrap();
+        assert!(deleted.preview.deleted && deleted.preview.preview.is_empty() && deleted.sender_name.is_empty());
+        // Aplati pour l'interface : l'aperçu d'un ami, plus le pseudo de l'auteur.
+        let json = serde_json::to_value(first).unwrap();
+        assert_eq!((json["last"]["id"].as_u64(), json["last"]["senderName"].as_str(), json["ownerUuid"].as_str()), (Some(90), Some("Kanname"), Some(KANNAME)));
+        // Site antérieur aux groupes : aucun.
+        assert!(inbox_of(r#"{"schema":1,"conversations":[]}"#).groups.is_empty());
+        assert!(inbox_of(r#"{"schema":1,"conversations":[],"groups":null}"#).groups.is_empty());
+    }
+
+    #[test]
+    fn reads_a_group_thread() {
+        let thread = group_thread(
+            serde_json::from_str(&format!(
+                r#"{{"schema":1,"now":1792400000000,"group":{{"id":7,"name":"Copains"}},"messages":[
+                  {{"id":12,"fromMe":true,"sender":{{"uuid":"{upper}","name":"Kanname"}},"kind":"text","body":"salut\r\n\u0007toi","gif":null,"source":"launcher","at":1792399000000,"deleted":false}},
+                  {{"id":10,"fromMe":false,"sender":{{"uuid":"{KANNAME}","name":"Steve"}},"kind":"gif","body":"chat","gif":{{"id":"abc","url":"https://evil.example/a.gif","width":200,"height":200}},"source":"game","at":1792398000000,"deleted":false}},
+                  {{"id":11,"fromMe":false,"sender":{{"uuid":"{KANNAME}","name":"../x"}},"kind":"text","body":"piège","gif":null,"source":"site","at":1792398500000,"deleted":false}},
+                  {{"id":13,"fromMe":false,"sender":{{"uuid":"{KANNAME}","name":"Steve"}},"kind":"text","body":"secret","gif":null,"source":"site","at":1792399500000,"deleted":true}},
+                  {{"id":"oops"}}
+                ],"lastReadId":"12","hasMore":true}}"#,
+                upper = KANNAME.to_uppercase(),
+            ))
+            .unwrap(),
+        );
+        assert_eq!(thread.messages.iter().map(|entry| entry.message.id).collect::<Vec<_>>(), [10, 12, 13], "un auteur au pseudo invalide est écarté");
+        let [gif, text, deleted] = &thread.messages[..] else { unreachable!() };
+        assert!(gif.message.gif.is_none(), "un GIF hors de Giphy ne s'affiche pas");
+        assert_eq!((text.sender.uuid.as_str(), text.message.body.as_str()), (KANNAME, "salut\ntoi"));
+        assert!(deleted.message.deleted && deleted.message.body.is_empty());
+        assert_eq!((thread.now, thread.last_read_id, thread.has_more), (1792400000000, 12, true));
+        // Aplati pour l'interface : un message d'ami, plus son auteur.
+        let json = serde_json::to_value(text).unwrap();
+        assert_eq!((json["id"].as_u64(), json["fromMe"].as_bool(), json["sender"]["name"].as_str()), (Some(12), Some(true), Some("Kanname")));
+        assert!(json["replyTo"].is_null() && json["reactions"]["mine"].is_null());
+    }
+
+    #[test]
+    fn validates_group_inputs() {
+        assert_eq!(group_name("  Les copains ").unwrap(), "Les copains");
+        assert_eq!(group_name(&"é".repeat(GROUP_NAME_MAX)).unwrap().chars().count(), GROUP_NAME_MAX);
+        assert_eq!(group_name(" \t ").unwrap_err(), "Donne un nom au groupe.");
+        assert_eq!(group_name(&"a".repeat(GROUP_NAME_MAX + 1)).unwrap_err(), "Le nom du groupe dépasse 32 caractères.");
+        for bad in ["§cRouge", "a\u{7}b", "a\u{202e}b", "a\nb"] {
+            assert_eq!(group_name(bad).unwrap_err(), "Le nom du groupe contient un caractère interdit.", "{bad:?}");
+        }
+        assert!(group_id(0).is_err() && group_id(ID_MAX + 1).is_err() && group_id(7).is_ok());
+        assert_eq!(group_members(&[KANNAME.to_uppercase()]).unwrap(), [KANNAME]);
+        assert!(group_members(&[KANNAME.into(), "../x".into()]).is_err());
+        // Site sans groupes : route absente, ou tables du plugin pas encore là.
+        assert_eq!(failure(404, "<!DOCTYPE html>", GROUPS_UNAVAILABLE), GROUPS_UNAVAILABLE);
+        assert_eq!(failure(503, r#"{"schema":1,"error":"Les groupes ne sont pas encore disponibles."}"#, GROUPS_UNAVAILABLE), GROUPS_UNAVAILABLE);
     }
 }

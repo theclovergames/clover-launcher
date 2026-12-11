@@ -21,8 +21,8 @@ export type Route =
   | { tab: "instances"; instance?: string; section?: InstanceSection; mod?: OpenMod }
   /** `minecraft` filtre les modpacks par version. `page` est le numéro de la page de résultats. */
   | { tab: "discover"; kind: ContentKind; target?: string; world?: string; minecraft?: string; page?: number; creator?: CreatorRef; creatorTab?: CreatorKind; project?: OpenProject }
-  /** `friend` : UUID de l'ami dont la conversation est ouverte. */
-  | { tab: "messages"; friend?: string }
+  /** `friend` : UUID de l'ami dont la conversation est ouverte ; `group` : identifiant du groupe ouvert. */
+  | { tab: "messages"; friend?: string; group?: number }
   /** Profil d'un autre joueur, ouvert depuis le Classement, les Messages ou les amis. */
   | { tab: "player"; name: string }
   /** `article` : article ouvert, lu dans le launcher. */
@@ -81,6 +81,8 @@ export type Names = {
   mod: (mod: OpenMod) => string;
   /** Pseudo d'un ami, par son UUID. */
   friend: (uuid: string) => string;
+  /** Nom d'un groupe d'amis, par son identifiant. */
+  group: (id: number) => string;
 };
 
 /** Maillon du fil d'Ariane : son nom, et la page qu'il ouvre (absente pour la page ouverte). */
@@ -112,6 +114,7 @@ export function trail(current: Route, names: Names): Crumb[] {
   } else if (current.tab === "messages") {
     crumbs.push({ label: names.tab("messages"), to: { tab: "messages" } });
     if (current.friend) crumbs.push({ label: names.friend(current.friend) });
+    else if (current.group !== undefined) crumbs.push({ label: names.group(current.group) });
   } else if (current.tab === "player") {
     crumbs.push({ label: current.name });
   } else if (current.tab === "shop") {

@@ -504,7 +504,19 @@ export type Inbox = {
   conversations: Conversation[];
   requests: { incoming: FriendRequest[]; outgoing: FriendRequest[] };
   me: { availability: Availability; until: number | null } | null;
+  /** Groupes d'amis, vides d'un site antérieur aux groupes. */
+  groups: Group[];
 };
+/** Membre d'un groupe d'amis, propriétaire compris. */
+export type GroupMember = { uuid: string; name: string };
+/** Dernier message d'un groupe : l'aperçu d'une conversation, avec le pseudo de son auteur (vide s'il est illisible). */
+export type GroupPreview = MessagePreview & { senderName: string };
+/** Groupe d'amis (3 à 10 membres) ; `members` par ordre d'arrivée ; dates en millisecondes. */
+export type Group = { id: number; name: string; ownerUuid: string; members: GroupMember[]; last: GroupPreview | null; unread: number; muted: boolean; updatedAt: number };
+/** Message d'un groupe : celui d'une conversation (sans réponse, modification ni réaction), et son auteur. */
+export type GroupMessage = ChatMessage & { sender: GroupMember };
+/** Les 50 derniers messages d'un groupe, ou ceux d'avant un message, en ordre croissant. */
+export type GroupThread = { now: number; messages: GroupMessage[]; lastReadId: number; hasMore: boolean };
 /** Joueur bloqué (`/ignore` en jeu) : ni ses messages ni ses demandes d'amis n'arrivent. */
 export type BlockedPlayer = { uuid: string; name: string };
 /** Évènement du flux des messages (`watch_messages`) : boîte changée, ou amis en train d'écrire. */

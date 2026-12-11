@@ -1,10 +1,11 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowRight, Ban, Check, Circle, Clock, Coins, Copy, Download, ExternalLink, Flag, FolderOpen, PenLine, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowRight, Ban, Check, Circle, Clock, Coins, Copy, Download, ExternalLink, Flag, FolderOpen, LogOut, PenLine, RotateCcw, Trash2, UserPlus, UsersRound, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useEffect, useRef, useState } from "react";
 
 import { ModpackVersionSelect } from "@/components/ModpackVersionSelect";
 import { PlayerHead } from "@/components/PlayerHead";
+import { SearchField } from "@/components/SearchField";
 import { ShareLogButton } from "@/components/ShareLogButton";
 import { CapeFront } from "@/components/SkinFront";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,9 +13,11 @@ import type { NameAvailability, NameChange } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { CHAT_RULES, RULES_URL } from "@/lib/chat-rules";
 import { ownedCapeText } from "@/lib/capes";
+import { headUrl } from "@/lib/friends";
+import { codePoints, GROUP_MEMBERS_MAX, GROUP_NAME_MAX } from "@/lib/messages";
 import { modpackOptions } from "@/lib/game-versions";
 import { cn } from "@/lib/utils";
-import type { Cape, ModpackLoader, ModpackSelection, ModpackVersion, SkinModel } from "@/types";
+import type { Cape, GroupMember, ModpackLoader, ModpackSelection, ModpackVersion, SkinModel } from "@/types";
 
 const content = "mc-frame gap-5 border-[var(--mc-outline)] bg-card p-6 ring-0 sm:max-w-[560px]";
 const footer = "-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4";
@@ -329,7 +332,7 @@ export function NameDialog(props: {
  * `install` : rien n'est supprimé, le bouton est celui d'une installation.
  */
 /** `install` ou `pay` : action voulue (installer, payer en crédits ou en pièces), bouton de la couleur principale. */
-const confirmationIcons = { remove: Trash2, block: Ban, install: Download, pay: Coins, restore: RotateCcw };
+const confirmationIcons = { remove: Trash2, block: Ban, leave: LogOut, install: Download, pay: Coins, restore: RotateCcw };
 export type Confirmation = { title: string; description: string; detail?: string; confirm: string; onConfirm: () => void; action?: keyof typeof confirmationIcons };
 
 /**
@@ -424,7 +427,7 @@ export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onCl
               shown?.onConfirm();
               onClose();
             }}
-            className={cn(primaryButton, (action === "remove" || action === "block") && "bg-destructive text-white")}
+            className={cn(primaryButton, (action === "remove" || action === "block" || action === "leave") && "bg-destructive text-white")}
           >
             <Icon className="size-4" aria-hidden />
             {shown?.confirm}
@@ -603,6 +606,148 @@ export function ReportDialog(props: {
             <button type="submit" disabled={!canSubmit} className={cn(primaryButton, "bg-destructive text-white")}>
               {saving ? <Spinner className="size-4" aria-hidden /> : <Flag className="size-4" aria-hidden />}
               Signaler
+            </button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const plainUuid = (uuid: string) => uuid.replace(/-/g, "").toLowerCase();
+
+/**
+ * Nouveau groupe (un nom, 2 à 9 amis), ou amis à ajouter à un groupe (`members` : ses membres, 10
+ * au plus en tout). L'erreur du site s'affiche dans la fenêtre, qui reste ouverte.
+ */
+export function GroupDialog(props: {
+  open: boolean;
+  /** Amis qu'on peut choisir, triés par pseudo. */
+  friends: GroupMember[];
+  /** Absent : nouveau groupe ; sinon ses membres, qui ne sont pas proposés. */
+  members?: GroupMember[];
+  /** Rejette avec le message du site, prêt à afficher. */
+  onSubmit: (name: string, chosen: string[]) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { open, members } = props;
+  const [name, setName] = useState("");
+  const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName("");
+    setQuery("");
+    setChosen([]);
+    setError(null);
+  }, [open]);
+
+  const taken = new Set((members ?? []).map((member) => plainUuid(member.uuid)));
+  const choices = props.friends.filter((friend) => !taken.has(plainUuid(friend.uuid)));
+  const wanted = query.trim().toLowerCase();
+  const shown = wanted ? choices.filter((friend) => friend.name.toLowerCase().includes(wanted)) : choices;
+  // Le compte actif compte parmi les 10 d'un nouveau groupe.
+  const max = members ? Math.max(0, GROUP_MEMBERS_MAX - members.length) : GROUP_MEMBERS_MAX - 1;
+  const nameLength = codePoints(name.trim());
+  const canSubmit = !saving && chosen.length >= (members ? 1 : 2) && chosen.length <= max && (members !== undefined || (nameLength > 0 && nameLength <= GROUP_NAME_MAX));
+  const toggle = (uuid: string) => {
+    setChosen((list) => (list.includes(uuid) ? list.filter((other) => other !== uuid) : [...list, uuid]));
+    setError(null);
+  };
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await props.onSubmit(name.trim(), chosen);
+      props.onClose();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(value) => !value && !saving && props.onClose()}>
+      <DialogContent className={content}>
+        <form onSubmit={submit} className="grid gap-5">
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl font-normal">{members ? "Ajouter des amis" : "Nouveau groupe"}</DialogTitle>
+            <DialogDescription className="text-[13px] leading-relaxed">
+              {members
+                ? `Le groupe compte ${members.length} membres sur ${GROUP_MEMBERS_MAX}. Les nouveaux venus voient les messages déjà écrits.`
+                : "Choisis de 2 à 9 amis : vous vous écrirez à plusieurs ici, sur le site et depuis le menu Clover en jeu."}
+            </DialogDescription>
+          </DialogHeader>
+          {!members && (
+            <label className="grid gap-2">
+              <span className="text-sm font-bold">Nom du groupe</span>
+              <input
+                value={name}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setError(null);
+                }}
+                disabled={saving}
+                autoFocus
+                maxLength={GROUP_NAME_MAX}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="Les copains du samedi"
+                className="h-10 w-full rounded-md border border-border bg-sunken px-3 text-sm text-foreground outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent disabled:opacity-60"
+              />
+            </label>
+          )}
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <span id="group-friends" className="text-sm font-bold">
+                Amis
+              </span>
+              <span aria-live="polite" className="font-pixel text-[11px] text-muted-foreground tabular-nums">
+                {chosen.length}/{max}
+              </span>
+            </div>
+            <SearchField label="Chercher un ami" placeholder="Chercher un ami" value={query} onChange={(event) => setQuery(event.target.value)} />
+            {shown.length > 0 ? (
+              <ul aria-labelledby="group-friends" className="max-h-[232px] overflow-y-auto rounded-md border border-border bg-sunken p-1">
+                {shown.map((friend) => {
+                  const checked = chosen.includes(friend.uuid);
+                  const full = !checked && chosen.length >= max;
+                  return (
+                    <li key={friend.uuid}>
+                      <label className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px]", full ? "opacity-50" : "cursor-pointer hover:bg-white/[0.04]")}>
+                        <input type="checkbox" checked={checked} disabled={full || saving} onChange={() => toggle(friend.uuid)} className="size-4 accent-[var(--primary)]" />
+                        <img src={headUrl(friend.name)} alt="" width={24} height={24} draggable={false} className="pixelated size-6 shrink-0 rounded-[3px]" />
+                        <span className="min-w-0 truncate font-semibold">{friend.name}</span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="rounded-md border border-border bg-sunken px-3 py-6 text-center text-[13px] text-muted-foreground">
+                {wanted ? `Aucun ami ne s'appelle « ${query.trim()} ».` : members ? "Tous tes amis font déjà partie du groupe." : "Ajoute d'abord des amis pour créer un groupe."}
+              </p>
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="text-[12px] text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter className={footer}>
+            <button type="button" onClick={props.onClose} disabled={saving} className={secondaryButton}>
+              Annuler
+            </button>
+            <button type="submit" disabled={!canSubmit} className={primaryButton}>
+              {saving ? <Spinner className="size-4" aria-hidden /> : members ? <UserPlus className="size-4" aria-hidden /> : <UsersRound className="size-4" aria-hidden />}
+              {members ? "Ajouter" : "Créer le groupe"}
             </button>
           </DialogFooter>
         </form>

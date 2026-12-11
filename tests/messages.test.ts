@@ -4,12 +4,14 @@ import test from "node:test";
 import {
   canEdit,
   codePoints,
+  conversationList,
   EDIT_WINDOW_MS,
   filterConversations,
   firstUnreadId,
   freshIncoming,
   freshRequests,
   groupByDay,
+  groupPreviewText,
   isEmojiOnly,
   lastIncomingId,
   masonry,
@@ -23,7 +25,7 @@ import {
   unreadCount,
   withLast,
 } from "../src/lib/messages.ts";
-import type { ChatMessage, Conversation } from "../src/types.ts";
+import type { ChatMessage, Conversation, Group } from "../src/types.ts";
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 9, day, hour, minute).getTime();
 
@@ -212,4 +214,50 @@ test("réactions : la même retire, une autre remplace, deux identiques en une p
     reactionChips({ mine: "😂", theirs: "❤️" }).map((chip) => chip.emoji),
     ["❤️", "😂"],
   );
+});
+
+function group(id: number, name: string, extra: Partial<Group> = {}): Group {
+  return { id, name, ownerUuid: "uuid-A", members: [], last: null, unread: 0, muted: false, updatedAt: 0, ...extra };
+}
+
+const groupLast = (id: number, time: number, senderName = "Kanname", fromMe = false) => ({ ...last(id, time, fromMe), senderName });
+
+test("groupe : une suite ne réunit que les messages du même auteur", () => {
+  assert.equal(sameRun({ ...message(1, false, at(20, 10)), sender: "a" }, { ...message(2, false, at(20, 10, 1)), sender: "a" }), true);
+  assert.equal(sameRun({ ...message(1, false, at(20, 10)), sender: "a" }, { ...message(2, false, at(20, 10, 1)), sender: "b" }), false);
+});
+
+test("groupes et conversations mêlés du plus récent au plus ancien, sans groupe parmi les archivées", () => {
+  const conversations = [conversation("Recent", { last: last(9, at(20, 12)) }), conversation("Old", { last: last(5, at(18, 12)) }), conversation("Silent"), conversation("Gone", { archived: true, last: last(4, at(20, 13)) })];
+  const groups = [group(1, "Copains", { last: groupLast(10, at(19, 12)) }), group(2, "Nouveau", { updatedAt: at(20, 14) })];
+  const names = (items: ReturnType<typeof conversationList>) => items.map((item) => (item.kind === "group" ? item.group.name : item.conversation.friend.name));
+  // Un groupe encore vide se range à sa création : il vient d'être fait.
+  assert.deepEqual(names(conversationList(conversations, groups, "", false)), ["Nouveau", "Recent", "Copains", "Old", "Silent"]);
+  assert.deepEqual(names(conversationList(conversations, groups, "", true)), ["Gone"]);
+  assert.deepEqual(names(conversationList(conversations, groups, "co", false)), ["Copains"]);
+  // Site sans groupes : la liste des conversations, inchangée.
+  assert.deepEqual(names(conversationList(conversations, [], "", false)), ["Recent", "Old", "Silent"]);
+});
+
+test("pastille : les groupes comptent, sauf coupés", () => {
+  assert.equal(unreadCount([conversation("A", { unread: 2 }), group(1, "G", { unread: 3 }), group(2, "H", { unread: 4, muted: true })]), 5);
+});
+
+test("bulles du système : un nouveau message de groupe, pas les miens ni ceux d'un groupe coupé", () => {
+  const start = freshIncoming(null, [], [group(1, "Copains", { last: groupLast(9, at(20, 12)), unread: 1 })]);
+  assert.equal(start.freshGroups.length, 0);
+  const later = [
+    group(1, "Copains", { last: groupLast(11, at(20, 13)), unread: 2 }),
+    group(2, "Moi", { last: groupLast(12, at(20, 13), "", true) }),
+    group(3, "Calme", { last: groupLast(13, at(20, 13)), unread: 1, muted: true }),
+  ];
+  const next = freshIncoming(start.known, [], later);
+  assert.deepEqual(next.freshGroups.map((entry) => entry.name), ["Copains"]);
+  assert.equal(freshIncoming(next.known, [], later).freshGroups.length, 0);
+});
+
+test("aperçu d'un groupe : l'auteur devant son message", () => {
+  assert.equal(groupPreviewText(groupLast(1, 1)), "Kanname : message 1");
+  assert.equal(groupPreviewText(groupLast(1, 1, "Kanname", true)), "Toi : message 1");
+  assert.equal(groupPreviewText({ ...groupLast(1, 1, ""), deleted: true }), "Message supprimé");
 });

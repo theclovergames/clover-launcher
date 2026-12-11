@@ -9,6 +9,7 @@ const names: Names = {
   kind: (kind) => (kind === "shader" ? "Shaders" : kind),
   mod: (mod) => mod.id,
   friend: (uuid) => (uuid === "f1" ? "Kanname" : "Ami"),
+  group: (id) => (id === 7 ? "Copains" : "Groupe"),
 };
 
 test("le bouton Fermer la console rend exactement la pile de navigation précédente", () => {
@@ -100,6 +101,7 @@ test("une conversation ouverte depuis le Profil y ramène, la liste à côté d'
   // Ouverte depuis le menu : pas de page parente, donc pas de « Retour ».
   assert.equal(canGoBack([conversation]), false);
   assert.deepEqual(openFromCrumb(stack, { tab: "messages" }), [{ tab: "profile" }, { tab: "messages" }]);
+  assert.deepEqual(trail({ tab: "messages", group: 7 }, names).map((crumb) => crumb.label), ["Messages", "Copains"]);
 });
 
 test("un profil ouvert depuis le Classement y ramène, sous le seul pseudo du joueur", () => {
