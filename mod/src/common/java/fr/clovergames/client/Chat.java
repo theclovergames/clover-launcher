@@ -7,18 +7,20 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Chat avec un ami dans le menu Clover, directement avec le site (launcher ouvert ou non) : ses
- * derniers messages (relus toutes les 4 secondes tant que la conversation est ouverte), l'envoi et
- * les réactions. L'historique complet et les GIF restent dans le launcher.
+ * Chat avec un ami ou un groupe d'amis dans le menu Clover, directement avec le site (launcher
+ * ouvert ou non) : ses derniers messages (relus toutes les 4 secondes tant que la conversation est
+ * ouverte), l'envoi et, avec un ami, les réactions. L'historique complet et les GIF restent dans le
+ * launcher.
  */
 public final class Chat {
     /** Message : `mine` et `theirs` sont les réactions (un émoji chacun, ou `null`). */
     public static final class Message {
         public final long id, at;
         public final boolean fromMe, gif, deleted;
-        public final String text, mine, theirs;
+        /** `sender` : pseudo de l'auteur dans un groupe, `null` avec un ami. */
+        public final String text, mine, theirs, sender;
 
-        /** Message au format du site (`/api/launcher/messages/{ami}`) ; un GIF y devient son titre. */
+        /** Message au format du site (`/api/launcher/messages/{ami}` ou d'un groupe) ; un GIF y devient son titre. */
         Message(JsonObject json) {
             id = json.get("id").getAsLong();
             at = json.has("at") ? json.get("at").getAsLong() : 0;
@@ -30,6 +32,8 @@ public final class Chat {
             JsonObject reactions = json.has("reactions") && json.get("reactions").isJsonObject() ? json.getAsJsonObject("reactions") : new JsonObject();
             mine = string(reactions, "mine");
             theirs = string(reactions, "theirs");
+            JsonElement author = json.get("sender");
+            sender = author != null && author.isJsonObject() ? string(author.getAsJsonObject(), "name").replace('§', ' ') : null;
         }
 
         private static boolean flag(JsonObject json, String key) {
@@ -49,7 +53,9 @@ public final class Chat {
     private static final int PAGE = 30;
     private static final String MESSAGES = "/api/launcher/messages/";
 
-    private static volatile String friend;
+    /** Route de la conversation ouverte (ami ou groupe), `null` si aucune ; `group` pour un groupe. */
+    private static volatile String route;
+    private static volatile boolean group;
     private static volatile List<Message> messages = Collections.emptyList();
     private static volatile boolean loaded, loading, canWrite, sending;
     private static volatile String error;
@@ -60,16 +66,27 @@ public final class Chat {
     /** Ouvre la conversation avec l'ami `uuid` ; `null` la ferme. */
     public static void open(String uuid) {
         // Identifiant mis dans l'adresse de la route : seulement un UUID.
-        friend = uuid != null && uuid.matches("[0-9a-fA-F-]{32,36}") ? uuid : null;
+        start(uuid != null && uuid.matches("[0-9a-fA-F-]{32,36}") ? MESSAGES + uuid : null, false);
+    }
+
+    /** Ouvre le groupe `id`. */
+    public static void openGroup(long id) {
+        start("/api/launcher/groups/" + id, true);
+    }
+
+    private static void start(String path, boolean isGroup) {
+        route = path;
+        group = isGroup;
         messages = Collections.emptyList();
         loaded = false;
         error = null;
         polledAt = 0;
-        if (friend != null) poll();
+        if (route != null) poll();
     }
 
-    public static String friend() {
-        return friend;
+    /** Groupe ouvert : pas de réactions, l'auteur au-dessus des messages des autres. */
+    public static boolean group() {
+        return group;
     }
 
     /** Messages, plus anciens d'abord. */
@@ -95,13 +112,14 @@ public final class Chat {
 
     /** Relit la conversation ouverte, au plus toutes les 4 secondes ; à appeler à chaque image. */
     public static void poll() {
-        String uuid = friend;
+        String uuid = route;
+        boolean isGroup = group;
         if (uuid == null || loading || System.currentTimeMillis() - polledAt < POLL_MS) return;
         loading = true;
         polledAt = System.currentTimeMillis();
         Friends.LAUNCHER.execute(() -> {
             try {
-                JsonObject reply = Site.call(Friends.account(), "GET", MESSAGES + uuid + "?limit=" + PAGE, null).getAsJsonObject();
+                JsonObject reply = Site.call(Friends.account(), "GET", messages(uuid, isGroup) + "?limit=" + PAGE, null).getAsJsonObject();
                 List<Message> found = new ArrayList<>();
                 for (JsonElement message : reply.getAsJsonArray("messages")) found.add(new Message(message.getAsJsonObject()));
                 long lastRead = reply.has("lastReadId") ? reply.get("lastReadId").getAsLong() : 0;
@@ -109,20 +127,21 @@ public final class Chat {
                 if (!found.isEmpty() && found.get(found.size() - 1).id > lastRead) {
                     try {
                         JsonObject read = new JsonObject();
-                        read.addProperty("upTo", found.get(found.size() - 1).id);
-                        Site.call(Friends.account(), "POST", MESSAGES + uuid + "/read", read);
+                        read.addProperty(isGroup ? "lastReadId" : "upTo", found.get(found.size() - 1).id);
+                        Site.call(Friends.account(), "POST", uuid + "/read", read);
                     } catch (Exception ignored) {
                         // Relu au prochain passage.
                     }
                 }
-                if (uuid.equals(friend)) {
+                if (uuid.equals(route)) {
                     messages = found;
-                    canWrite = reply.get("canWrite").getAsBoolean();
+                    // Un groupe n'a pas `canWrite` : tout membre y écrit.
+                    canWrite = !reply.has("canWrite") || reply.get("canWrite").getAsBoolean();
                     error = null;
                     loaded = true;
                 }
             } catch (Exception e) {
-                if (uuid.equals(friend)) {
+                if (uuid.equals(route)) {
                     error = e.getMessage();
                     loaded = true;
                 }
@@ -133,7 +152,8 @@ public final class Chat {
 
     /** Envoie `text` à l'ami de la conversation ; `done` reçoit `true` si le message est parti. */
     public static void send(String text, java.util.function.Consumer<Boolean> done) {
-        String uuid = friend;
+        String uuid = route;
+        boolean isGroup = group;
         if (uuid == null || sending || text.trim().isEmpty()) return;
         sending = true;
         Friends.LAUNCHER.execute(() -> {
@@ -142,8 +162,8 @@ public final class Chat {
                 JsonObject request = new JsonObject();
                 request.addProperty("kind", "text");
                 request.addProperty("body", text);
-                Message message = sent(Site.call(Friends.account(), "POST", MESSAGES + uuid, request));
-                if (uuid.equals(friend)) {
+                Message message = sent(Site.call(Friends.account(), "POST", messages(uuid, isGroup), request));
+                if (uuid.equals(route)) {
                     List<Message> next = new ArrayList<>(messages);
                     next.add(message);
                     messages = next;
@@ -151,7 +171,7 @@ public final class Chat {
                 }
                 sent = true;
             } catch (Exception e) {
-                if (uuid.equals(friend)) error = e.getMessage();
+                if (uuid.equals(route)) error = e.getMessage();
             }
             sending = false;
             done.accept(sent);
@@ -160,21 +180,26 @@ public final class Chat {
 
     /** Réagit au message `id` avec `emoji` ; le même une seconde fois retire la réaction. */
     public static void react(long id, String emoji) {
-        String uuid = friend;
-        if (uuid == null) return;
+        String uuid = route;
+        if (uuid == null || group) return;
         Friends.LAUNCHER.execute(() -> {
             try {
                 JsonObject request = new JsonObject();
                 request.addProperty("emoji", emoji);
-                Message updated = sent(Site.call(Friends.account(), "POST", MESSAGES + uuid + "/" + id + "/reaction", request));
-                if (!uuid.equals(friend)) return;
+                Message updated = sent(Site.call(Friends.account(), "POST", uuid + "/" + id + "/reaction", request));
+                if (!uuid.equals(route)) return;
                 List<Message> next = new ArrayList<>(messages);
                 for (int i = 0; i < next.size(); i++) if (next.get(i).id == id) next.set(i, updated);
                 messages = next;
             } catch (Exception e) {
-                if (uuid.equals(friend)) error = e.getMessage();
+                if (uuid.equals(route)) error = e.getMessage();
             }
         });
+    }
+
+    /** Messages de la conversation : ceux d'un ami à sa route, ceux d'un groupe sous `/messages`. */
+    private static String messages(String route, boolean group) {
+        return group ? route + "/messages" : route;
     }
 
     /** Réponse d'un envoi ou d'une réaction : `{"message": …}`. */

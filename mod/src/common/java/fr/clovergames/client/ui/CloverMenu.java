@@ -1,5 +1,6 @@
 package fr.clovergames.client.ui;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import fr.clovergames.client.Accounts;
 import fr.clovergames.client.Chat;
@@ -50,8 +51,8 @@ public final class CloverMenu {
         }
     }
 
-    /** `MENU` (clic droit sur un ami) et `STATUS` (choix du statut) : menus surgissants, sans voile. */
-    private enum Dialog { CONFIRM, SETTINGS, INVITE, PICTURE, RULES, ADD, MENU, STATUS }
+    /** `MENU` (clic droit sur un ami ou un groupe) et `STATUS` (choix du statut) : menus surgissants, sans voile. */
+    private enum Dialog { CONFIRM, SETTINGS, INVITE, PICTURE, RULES, ADD, GROUP, MENU, STATUS }
 
     /**
      * Ligne d'un menu surgissant : pastille de statut (`dot`, 0 : aucune), précision en dessous
@@ -98,6 +99,8 @@ public final class CloverMenu {
     private static final Difficulty[] DIFFICULTIES = {Difficulty.PEACEFUL, Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD};
     private static final String[] DIFFICULTY_LABELS = {"Paisible", "Facile", "Normale", "Difficile"};
     private static final int QUERY_MAX = 16, POP_ROW = 16;
+    /** Groupe d'amis, comme le vérifie le site : un nom de 32 caractères, 2 à 9 amis avec soi. */
+    private static final int GROUP_NAME_MAX = 32, GROUP_MIN = 2, GROUP_MAX = 9;
     /** Statuts qu'on peut se choisir, comme dans le launcher et sur le site. */
     private static final String[] STATUSES = {"online", "busy", "away", "invisible"};
     private static final String[] STATUS_LABELS = {"En ligne", "Occupé", "Absent", "Invisible"};
@@ -123,9 +126,9 @@ public final class CloverMenu {
     private Dialog dialog;
     /** Cases de la fenêtre des conditions : âge, CGU et politique lues. */
     private boolean ageOk, readOk;
-    /** Règles du chat cochées, et l'ami dont le chat s'ouvrira une fois acceptées. */
+    /** Règles du chat cochées, et la conversation qui s'ouvrira une fois acceptées. */
     private boolean rulesOk;
-    private Friends.Friend rulesFor;
+    private Runnable afterRules;
     private Confirm confirm;
     /** Réglages du monde choisis, en indices de `MODES` et `DIFFICULTIES`. */
     private int mode, difficulty;
@@ -138,8 +141,9 @@ public final class CloverMenu {
     /** Fenêtre « Ajouter un ami » : pseudo tapé, réponse du site (`addError` : refus), envoi en cours. */
     private String addName = "", addResult;
     private boolean addError, adding;
-    /** Ami du menu du clic droit, statut dont on choisit la durée, et l'angle des menus surgissants. */
+    /** Ami ou groupe du menu du clic droit, statut dont on choisit la durée, et l'angle des menus surgissants. */
     private Friends.Friend menuFor;
+    private Friends.Group menuGroup;
     private String statusPick;
     private int popX, popY;
     /** Dernier clic, où s'ouvre le menu du clic droit. */
@@ -149,8 +153,14 @@ public final class CloverMenu {
     /** Échec d'une action, affiché quelques secondes en bas de la page Amis. */
     private String notice;
     private long noticeAt;
-    /** Conversation ouverte dans la page Amis, son brouillon, et les messages sautés depuis le bas. */
+    /** Fenêtre « Nouveau groupe » : nom, amis cochés (UUID), défilement, refus du site, création en cours. */
+    private String groupName = "", groupError;
+    private final Set<String> groupPicks = new HashSet<>();
+    private int groupScroll;
+    private boolean creating;
+    /** Conversation ouverte dans la page Amis (un ami ou un groupe), son brouillon, et les messages sautés depuis le bas. */
     private Friends.Friend chatWith;
+    private Friends.Group chatGroup;
     private String draft = "";
     private int chatScroll;
     /** Captures, plus récentes d'abord, et celle ouverte en grand. */
@@ -402,20 +412,32 @@ public final class CloverMenu {
         if (amount == 0) return true;
         int step = amount > 0 ? 1 : -1;
         if (dialog == Dialog.INVITE) inviteScroll -= step;
+        else if (dialog == Dialog.GROUP) groupScroll -= step;
         else if (dialog == Dialog.PICTURE) showPicture(picture - step);
-        else if (dialog == null && chatWith != null) chatScroll += step;
+        else if (dialog == null && chatting()) chatScroll += step;
         else if (dialog == null) scroll -= step;
         return true;
     }
 
-    /** Une saisie de texte est ouverte (chat, recherche d'amis ou d'invitation, pseudo à ajouter). */
+    /** Une saisie de texte est ouverte (chat, recherche d'amis ou d'invitation, pseudo à ajouter, nom de groupe). */
     public boolean typing() {
-        return dialog == null && (chatWith != null || tab == Tab.FRIENDS) || dialog == Dialog.INVITE || dialog == Dialog.ADD;
+        return dialog == null && (chatting() || tab == Tab.FRIENDS) || dialog == Dialog.INVITE || dialog == Dialog.ADD || dialog == Dialog.GROUP;
     }
 
-    /** Caractères tapés : le message du chat, une recherche, ou le pseudo à ajouter. */
+    private boolean chatting() {
+        return chatWith != null || chatGroup != null;
+    }
+
+    /** Caractères tapés : le message du chat, une recherche, le pseudo à ajouter ou le nom du groupe. */
     public boolean type(String typed) {
-        if (dialog == null && chatWith != null) {
+        if (dialog == Dialog.GROUP) {
+            for (char ch : typed.toCharArray()) {
+                if (ch >= ' ' && ch != '§' && ch != 127 && groupName.length() < GROUP_NAME_MAX) groupName += ch;
+            }
+            groupError = null;
+            return true;
+        }
+        if (dialog == null && chatting()) {
             for (char ch : typed.toCharArray()) {
                 if (ch >= ' ' && ch != '§' && ch != 127 && draft.length() < Chat.BODY_MAX) draft += ch;
             }
@@ -445,7 +467,13 @@ public final class CloverMenu {
 
     /** Effacement et Entrée dans le chat et la recherche, flèches entre les captures ; `false` si la touche ne sert pas. */
     public boolean key(int key) {
-        if (dialog == null && chatWith != null) {
+        if (dialog == Dialog.GROUP) {
+            if (key == KEY_BACKSPACE && !groupName.isEmpty()) groupName = groupName.substring(0, groupName.length() - 1);
+            else if (key == KEY_ENTER || key == KEY_KP_ENTER) createGroup();
+            else return false;
+            return true;
+        }
+        if (dialog == null && chatting()) {
             if (key == KEY_BACKSPACE) {
                 // Un émoji tient sur deux `char` : on l'efface en entier.
                 int cut = draft.length() >= 2 && Character.isLowSurrogate(draft.charAt(draft.length() - 1)) ? 2 : 1;
@@ -467,7 +495,7 @@ public final class CloverMenu {
             else return false;
             return true;
         }
-        if (dialog == null && chatWith == null && tab == Tab.FRIENDS && key == KEY_BACKSPACE) {
+        if (dialog == null && !chatting() && tab == Tab.FRIENDS && key == KEY_BACKSPACE) {
             if (!search.isEmpty()) search = search.substring(0, search.length() - 1);
             scroll = 0;
             return true;
@@ -484,7 +512,7 @@ public final class CloverMenu {
         if (Terms.accepted() != Boolean.TRUE) show.accept(parent);
         else if (dialog == Dialog.CONFIRM) dialog = confirm.back;
         else if (dialog != null) dialog = null;
-        else if (chatWith != null) closeChat();
+        else if (chatting()) closeChat();
         else if (tab == Tab.FRIENDS && !search.isEmpty()) search = "";
         else show.accept(parent);
     }
@@ -526,9 +554,10 @@ public final class CloverMenu {
             boolean popover = !gate && (dialog == Dialog.MENU || dialog == Dialog.STATUS);
             if (!popover) canvas.fill(0, 0, width, height, 0x99000000);
             if (gate) terms(top, width, height);
-            else if (dialog == Dialog.MENU) popover(top, width, height, friendMenu());
+            else if (dialog == Dialog.MENU) popover(top, width, height, menuGroup != null ? groupMenu() : friendMenu());
             else if (dialog == Dialog.STATUS) popover(top, width, height, statusMenu());
             else if (dialog == Dialog.ADD) addFriend(top, width, height);
+            else if (dialog == Dialog.GROUP) newGroup(top, width, height);
             else if (dialog == Dialog.CONFIRM) confirm(top, width, height);
             else if (dialog == Dialog.SETTINGS) settings(top, width, height);
             else if (dialog == Dialog.INVITE) invite(top, width, height);
@@ -587,7 +616,7 @@ public final class CloverMenu {
     // Amis
 
     private void friends(Ui ui, int x, int y, int w, int h) {
-        if (chatWith != null) {
+        if (chatting()) {
             chat(ui, x, y, w, h);
             return;
         }
@@ -599,7 +628,7 @@ public final class CloverMenu {
         int refresh = ui.buttonWidth("Actualiser", "refresh");
         ui.button(x + 8, bottom, "Actualiser", "refresh", Friends.loading() ? null : act(() -> Friends.refresh(() -> {})));
         boolean failed = notice != null && System.currentTimeMillis() - noticeAt < 6_000;
-        String hint = failed ? notice : "Clic droit sur un ami : plus d'actions";
+        String hint = failed ? notice : "Clic droit : plus d'actions";
         int hintRoom = w - 16 - refresh - ui.buttonWidth("Retour", null) - 20;
         if (hintRoom > 60) ui.c.text(ui.fit(hint, hintRoom), x + 18 + refresh, bottom + 4, failed ? Ui.BERRY : Ui.alpha(Ui.LICHEN, 0x99), false);
         int listBottom = bottom - 8, room = listBottom - top;
@@ -611,15 +640,21 @@ public final class CloverMenu {
             empty(ui, x, top, w, room, "x", false, "Amis indisponibles", Ui.BERRY, Friends.friendsError());
             return;
         }
-        int add = ui.buttonWidth("Ajouter", "plus");
-        ui.field(x + 8, top - 2, w - 16 - add - 6, search, "Rechercher un ami…", "search");
+        int add = ui.buttonWidth("Ajouter", "plus"), make = ui.buttonWidth("Groupe", "plus");
+        ui.field(x + 8, top - 2, w - 16 - add - 6 - make - 4, search, "Rechercher un ami…", "search");
+        if (ui.button(x + w - 8 - add - 4 - make, top - 1, "Groupe", "plus", act(this::openNewGroup))) ui.tip("Créer un groupe d'amis");
         ui.button(x + w - 8 - add, top - 1, "Ajouter", "plus", act(this::openAdd));
         top += 22;
         room = listBottom - top;
-        // Demandes reçues, puis les amis dans l'ordre du launcher (joignables, en ligne, hors ligne),
-        // puis les demandes envoyées.
+        // Demandes reçues, les amis joignables, les groupes, puis les autres amis dans l'ordre du
+        // launcher (en ligne, hors ligne), puis les demandes envoyées.
         String q = search.toLowerCase(Locale.ROOT);
-        List<Object> incoming = new ArrayList<>(), outgoing = new ArrayList<>(), joinable = new ArrayList<>(), online = new ArrayList<>(), offline = new ArrayList<>();
+        List<Object> incoming = new ArrayList<>(), outgoing = new ArrayList<>(), joinable = new ArrayList<>(), online = new ArrayList<>(), offline = new ArrayList<>(), groups = new ArrayList<>();
+        for (Friends.Group group : Friends.groups()) {
+            boolean match = group.name.toLowerCase(Locale.ROOT).contains(q);
+            for (String member : group.members) match |= member.toLowerCase(Locale.ROOT).contains(q);
+            if (match) groups.add(group);
+        }
         for (Friends.Request request : Friends.requests()) {
             if (request.name.toLowerCase(Locale.ROOT).contains(q)) (request.incoming ? incoming : outgoing).add(request);
         }
@@ -629,6 +664,7 @@ public final class CloverMenu {
         List<Object> items = new ArrayList<>();
         section(items, "Demandes reçues", incoming);
         section(items, "Joignables maintenant", joinable);
+        section(items, "Groupes", groups);
         section(items, "En ligne", online);
         section(items, "Hors ligne", offline);
         section(items, "Demandes envoyées", outgoing);
@@ -640,6 +676,7 @@ public final class CloverMenu {
         boolean highlight = !incoming.isEmpty() || !joinable.isEmpty();
         scroll = list(ui, items, scroll, x + 6, top, w - 16, listBottom, ROW, highlight, (item, ry) -> {
             if (item instanceof Friends.Request) requestRow(ui, (Friends.Request) item, x + 6, ry, w - 16);
+            else if (item instanceof Friends.Group) groupRow(ui, (Friends.Group) item, x + 6, ry, w - 16);
             else row(ui, (Friends.Friend) item, x + 6, ry, w - 16);
         });
         ui.scrollbar(x + w - 7, top, room, scroll, shown, items.size());
@@ -741,6 +778,63 @@ public final class CloverMenu {
         ui.c.text(ui.fit(request.incoming ? "Veut devenir ton ami" : "Demande envoyée", room), x + 32, y + 14, Ui.alpha(Ui.LICHEN, 0xB0), false);
     }
 
+    /** Groupe : têtes de trois membres en grappe, nom, dernier message, non lus ; clic : son chat. */
+    private void groupRow(Ui ui, Friends.Group group, int x, int y, int w) {
+        int h = ROW - 2;
+        boolean hover = ui.over(x, y, w, h);
+        if (hover) ui.c.fill(x, y, x + w, y + h, 0x0CF1ECE2);
+        List<String> faces = others(group);
+        int[][] at = {{6, 2}, {16, 2}, {11, 12}};
+        for (int i = Math.min(faces.size(), 3) - 1; i >= 0; i--) ui.head(faces.get(i), x + at[i][0], y + at[i][1], 1, 0);
+        String unread = group.unread > 99 ? "99+" : group.unread > 0 ? String.valueOf(group.unread) : null;
+        int pill = unread == null ? 0 : ui.c.width(unread) + 6;
+        if (unread != null) {
+            int px = x + w - pill - 6;
+            ui.c.fill(px, y + 7, px + pill, y + 18, group.muted ? Ui.ROOT : Ui.BERRY);
+            ui.c.text(unread, px + 3, y + 9, group.muted ? Ui.LICHEN : Ui.PAPER, false);
+        }
+        int room = w - 32 - (pill > 0 ? pill + 6 : 0) - 6;
+        ui.c.text(ui.fit("§l" + group.name, room), x + 32, y + 4, Ui.PAPER, false);
+        String line = group.preview != null ? group.preview : group.members.size() + " membres";
+        ui.c.text(ui.fit(line, room), x + 32, y + 14, Ui.alpha(Ui.LICHEN, 0xB0), false);
+        ui.area(x, y, w, h, act(() -> openGroupChat(group)));
+        ui.context(x, y, w, h, () -> {
+            menuFor = null;
+            menuGroup = group;
+            popX = clickX;
+            popY = clickY;
+            dialog = Dialog.MENU;
+        });
+    }
+
+    /** Membres du groupe sans soi, par ordre d'arrivée. */
+    private static List<String> others(Friends.Group group) {
+        List<String> others = new ArrayList<>();
+        for (String member : group.members) if (!member.equalsIgnoreCase(player())) others.add(member);
+        return others;
+    }
+
+    /** Menu du clic droit sur un groupe : l'ouvrir, ses notifications, le quitter. */
+    private List<Item> groupMenu() {
+        Friends.Group group = menuGroup;
+        List<Item> items = new ArrayList<>();
+        items.add(new Item("Écrire", 0, false, false, null, () -> openGroupChat(group)));
+        JsonObject mute = new JsonObject();
+        mute.addProperty("muted", !group.muted);
+        items.add(new Item(group.muted ? "Rétablir les notifications" : "Couper les notifications", 0, false, false, null,
+                () -> Friends.act("POST", "/api/launcher/groups/" + group.id + "/state", mute, this::failed)));
+        // Le propriétaire qui part passe la main au plus ancien membre ; le dernier supprime le groupe.
+        String line = group.members.size() <= 1 ? "Le groupe sera supprimé." : group.owned ? (others(group).isEmpty() ? "Le plus ancien membre" : others(group).get(0)) + " en deviendra propriétaire." : "Tu ne verras plus ses messages.";
+        items.add(new Item("Quitter le groupe", 0, true, false, null, () -> ask(new Confirm("Quitter « " + group.name + " » ?",
+                line, "Pour revenir, il faudra que son propriétaire t'y ajoute.", "Quitter", () -> leave(group), null))));
+        return items;
+    }
+
+    private void leave(Friends.Group group) {
+        if (chatGroup != null && chatGroup.id == group.id) closeChat();
+        Friends.act("DELETE", "/api/launcher/groups/" + group.id + "/members/" + Friends.myId(), null, this::failed);
+    }
+
     /** Accepter, refuser ou annuler une demande d'ami. */
     private void answer(Friends.Request request, String action) {
         JsonObject body = new JsonObject();
@@ -817,6 +911,7 @@ public final class CloverMenu {
 
     private void openFriendMenu(Friends.Friend friend) {
         menuFor = friend;
+        menuGroup = null;
         popX = clickX;
         popY = clickY;
         dialog = Dialog.MENU;
@@ -928,24 +1023,113 @@ public final class CloverMenu {
         });
     }
 
+    private void openNewGroup() {
+        groupName = "";
+        groupPicks.clear();
+        groupScroll = 0;
+        groupError = null;
+        dialog = Dialog.GROUP;
+    }
+
+    /** Fenêtre « Nouveau groupe » : son nom, puis 2 à 9 amis à cocher. */
+    private void newGroup(Ui ui, int width, int height) {
+        int w = Math.min(width - 20, 300), h = Math.min(height - 20, 240);
+        int[] at = window(ui, width, height, w, h, "friends", Ui.LEAF_HI, "Nouveau groupe");
+        int x = at[0], y = at[1];
+        ui.field(x + 12, y + 30, w - 24, groupName, "Nom du groupe", null);
+        int picked = groupPicks.size();
+        ui.section("Amis · " + picked + "/" + GROUP_MAX, x + 12, y + 54, w - 24, picked > GROUP_MAX ? Ui.BERRY : Ui.LICHEN);
+        int top = y + 66, bottom = y + h - 32;
+        ui.hline(x + 2, x + w - 2, bottom + 2, Ui.ROOT);
+        String label = creating ? "Création…" : "Créer";
+        int go = ui.buttonWidth(label, creating ? null : "check");
+        boolean ready = !creating && !groupName.trim().isEmpty() && picked >= GROUP_MIN && picked <= GROUP_MAX;
+        ui.button(x + w - 12 - go, y + h - 24, label, creating ? null : "check", ready ? act(this::createGroup) : null);
+        int close = ui.buttonWidth("Fermer", null);
+        ui.button(x + w - 12 - go - 8 - close, y + h - 24, "Fermer", null, act(() -> dialog = null));
+        String note = groupError != null ? groupError : picked < GROUP_MIN ? "Coche au moins " + GROUP_MIN + " amis." : null;
+        if (note != null) ui.c.text(ui.fit(note, w - 24 - go - close - 20), x + 12, y + h - 20, groupError != null ? Ui.BERRY : Ui.LICHEN, false);
+        List<Object> items = new ArrayList<>(Friends.friends());
+        if (items.isEmpty()) {
+            empty(ui, x, top, w, bottom - top, "friends", false, "Pas encore d'amis Clover", Ui.PAPER, "Ajoute-les depuis la page Amis.");
+            return;
+        }
+        groupScroll = list(ui, items, groupScroll, x + 8, top, w - 20, bottom - 2, INVITE_ROW, false, (item, ry) -> {
+            Friends.Friend friend = (Friends.Friend) item;
+            boolean on = groupPicks.contains(friend.uuid);
+            int rx = x + 8, rw = w - 20;
+            boolean hover = ui.area(rx, ry, rw, INVITE_ROW - 2, act(() -> {
+                if (!groupPicks.remove(friend.uuid) && groupPicks.size() < GROUP_MAX) groupPicks.add(friend.uuid);
+                groupError = null;
+            }));
+            if (hover) ui.c.fill(rx, ry, rx + rw, ry + INVITE_ROW - 2, 0x0CF1ECE2);
+            ui.head(friend.name, rx + 4, ry + 2, 2, dot(friend.status));
+            ui.c.text(ui.fit(friend.name, rw - 50), rx + 28, ry + 6, Ui.PAPER, false);
+            int bx = rx + rw - 16, by = ry + 5;
+            ui.c.fill(bx + 1, by + 1, bx + 10, by + 10, 0xFF000000);
+            ui.c.fill(bx, by, bx + 9, by + 9, on ? hover ? Ui.LEAF_HI : Ui.LEAF : hover ? 0xFF474747 : 0xFF323232);
+            if (on) ui.icon("check", bx + 1, by + 1, Ui.TEXT, 1);
+        });
+        ui.scrollbar(x + w - 9, top, bottom - 2 - top, groupScroll, shown, items.size());
+    }
+
+    /** Crée le groupe puis ouvre son chat ; le refus du site reste dans la fenêtre. */
+    private void createGroup() {
+        String name = groupName.trim();
+        if (creating || name.isEmpty() || groupPicks.size() < GROUP_MIN || groupPicks.size() > GROUP_MAX) return;
+        creating = true;
+        JsonObject body = new JsonObject();
+        body.addProperty("name", name);
+        JsonArray members = new JsonArray();
+        for (String uuid : groupPicks) members.add(uuid);
+        body.add("members", members);
+        Friends.act("POST", "/api/launcher/groups", body, error -> {
+            creating = false;
+            if (error != null) {
+                groupError = error;
+                return;
+            }
+            dialog = null;
+            // Le plus récent de mes groupes : celui qu'on vient de créer.
+            Friends.Group created = null;
+            for (Friends.Group group : Friends.groups()) if (group.owned && (created == null || group.id > created.id)) created = group;
+            if (created != null) openGroupChat(created);
+        });
+    }
+
     // Chat
 
     private void openChat(Friends.Friend friend) {
-        if (!Terms.chatAccepted()) {
-            rulesFor = friend;
-            rulesOk = false;
-            dialog = Dialog.RULES;
-            return;
-        }
+        if (rulesFirst(() -> openChat(friend))) return;
         chatWith = friend;
+        chatGroup = null;
         draft = "";
         chatScroll = 0;
         Chat.open(friend.uuid);
     }
 
+    private void openGroupChat(Friends.Group group) {
+        if (rulesFirst(() -> openGroupChat(group))) return;
+        chatWith = null;
+        chatGroup = group;
+        draft = "";
+        chatScroll = 0;
+        Chat.openGroup(group.id);
+    }
+
+    /** Règles du chat pas encore acceptées : leur fenêtre, puis `then`. */
+    private boolean rulesFirst(Runnable then) {
+        if (Terms.chatAccepted()) return false;
+        afterRules = then;
+        rulesOk = false;
+        dialog = Dialog.RULES;
+        return true;
+    }
+
     /** Retour à la liste, dont les messages non lus sont relus. */
     private void closeChat() {
         chatWith = null;
+        chatGroup = null;
         Chat.open(null);
         Friends.refresh(() -> {});
     }
@@ -966,22 +1150,32 @@ public final class CloverMenu {
     }
 
     /**
-     * Conversation avec `chatWith` : en-tête à sa tête, messages en bulles (les siens à droite, en
-     * vert), réactions en pastilles sous la bulle, barre de réactions au survol, saisie en bas.
+     * Conversation avec `chatWith` ou `chatGroup` : en-tête à sa tête (ou celles du groupe), messages
+     * en bulles (les siens à droite, en vert ; dans un groupe, l'auteur au-dessus des autres),
+     * réactions avec un ami (pastilles sous la bulle, barre au survol), saisie en bas.
      */
     private void chat(Ui ui, int x, int y, int w, int h) {
         Chat.poll();
         Friends.Friend friend = chatWith;
-        ui.head(friend.name, x + 8, y + 5, 2, dot(friend.status));
-        ui.c.text(ui.fit("§l" + friend.name, w - 50), x + 30, y + 5, Ui.PAPER, true);
-        ui.c.text(ui.fit(activity(friend), w - 50), x + 30, y + 15, activityColor(friend), false);
+        Friends.Group group = chatGroup;
+        if (group != null) {
+            List<String> faces = others(group);
+            for (int i = Math.min(faces.size(), 2) - 1; i >= 0; i--) ui.head(faces.get(i), x + 8 + i * 8, y + 5 + i * 4, 1, 0);
+            ui.c.text(ui.fit("§l" + group.name, w - 50), x + 30, y + 5, Ui.PAPER, true);
+            ui.c.text(ui.fit(group.members.size() + " membres · " + (faces.isEmpty() ? "toi" : String.join(", ", faces) + " et toi"), w - 50), x + 30, y + 15, Ui.alpha(Ui.LICHEN, 0xB0), false);
+        } else {
+            ui.head(friend.name, x + 8, y + 5, 2, dot(friend.status));
+            ui.c.text(ui.fit("§l" + friend.name, w - 50), x + 30, y + 5, Ui.PAPER, true);
+            ui.c.text(ui.fit(activity(friend), w - 50), x + 30, y + 15, activityColor(friend), false);
+        }
         ui.hline(x + 2, x + w - 2, y + 26, Ui.ROOT);
         int top = y + 32;
         int bottom = footer(ui, x, y, w, h);
         boolean writable = Chat.canWrite() || !Chat.loaded();
         int send = ui.buttonWidth("Envoyer", "play"), back = ui.buttonWidth("Retour", null);
         int fieldW = w - 16 - back - 6 - send - 6;
-        ui.field(x + 8, bottom - 1, fieldW, draft, writable ? "Écris à " + friend.name + "…" : "Conversation en lecture seule", null);
+        String to = group != null ? "Écris au groupe…" : "Écris à " + friend.name + "…";
+        ui.field(x + 8, bottom - 1, fieldW, draft, writable ? to : "Conversation en lecture seule", null);
         boolean ready = Chat.canWrite() && !Chat.sending() && !draft.trim().isEmpty();
         ui.button(x + 8 + fieldW + 6, bottom, "Envoyer", "play", ready ? act(this::sendDraft) : null);
         int room = bottom - 8 - top;
@@ -992,7 +1186,7 @@ public final class CloverMenu {
         }
         if (messages.isEmpty()) {
             if (Chat.error() != null) empty(ui, x, top, w, room, "x", false, "Conversation indisponible", Ui.BERRY, Chat.error());
-            else empty(ui, x, top, w, room, "friends", false, "Aucun message pour l'instant", Ui.PAPER, "Dis bonjour à " + friend.name + " !");
+            else empty(ui, x, top, w, room, "friends", false, "Aucun message pour l'instant", Ui.PAPER, group != null ? "Dis bonjour au groupe !" : "Dis bonjour à " + friend.name + " !");
             return;
         }
         if (Chat.error() != null) ui.c.text(ui.fit(Chat.error(), w - 20), x + 10, bottom - 18, Ui.BERRY, false);
@@ -1002,11 +1196,15 @@ public final class CloverMenu {
             Chat.Message message = messages.get(i);
             List<String> lines = bubbleLines(ui, message, max - 10);
             boolean reacted = message.mine != null || message.theirs != null;
-            int bw = 10, bh = lines.size() * 10 + 6, mh = bh + (reacted ? 8 : 0);
+            // Groupe : l'auteur au-dessus du premier de ses messages d'affilée.
+            Chat.Message before = i > 0 ? messages.get(i - 1) : null;
+            boolean author = message.sender != null && !message.fromMe && (before == null || before.fromMe || !message.sender.equals(before.sender));
+            int bw = 10, bh = lines.size() * 10 + 6, label = author ? 10 : 0, mh = label + bh + (reacted ? 8 : 0);
             for (String line : lines) bw = Math.max(bw, ui.c.width(line) + 10);
             if (by - mh < top) break;
             int my = by - mh, bx = message.fromMe ? x + w - 10 - bw : x + 10;
-            bubble(ui, message, lines, bx, my, bw, bh, x + 6, w - 12);
+            if (author) ui.c.text(ui.fit(message.sender, max), bx + 1, my, Ui.LICHEN, false);
+            bubble(ui, message, lines, bx, my + label, bw, bh, x + 6, w - 12);
             by = my - 4;
         }
         ui.scrollbar(x + w - 7, top, room, messages.size() - 1 - chatScroll, 1, messages.size());
@@ -1043,7 +1241,7 @@ public final class CloverMenu {
             if (ui.area(px, by + bh - 3, 13, 11, act(() -> Chat.react(message.id, mine)))) ui.tip("Retirer ta réaction");
             pill(ui, mine, px, by + bh - 3, true);
         }
-        if (!hover || message.deleted || !Chat.canWrite()) return;
+        if (!hover || message.deleted || !Chat.canWrite() || Chat.group()) return;
         int barW = Chat.REACTIONS.length * 11 + 4, barX = message.fromMe ? bx - 6 - barW : bx + bw + 6;
         ui.ring(barX, by, barW, 15, Ui.INK);
         ui.inside(barX, by, barW, 15, Ui.BARK);
@@ -1324,13 +1522,14 @@ public final class CloverMenu {
         ui.button(x + w - pad - bw, by, go, "check", rulesOk ? act(() -> {
             Terms.acceptChat();
             dialog = null;
-            if (rulesFor != null) openChat(rulesFor);
-            rulesFor = null;
+            Runnable then = afterRules;
+            afterRules = null;
+            if (then != null) then.run();
         }) : null);
         int cancel = ui.buttonWidth("Annuler", null);
         ui.button(x + w - pad - bw - 6 - cancel, by, "Annuler", null, act(() -> {
             dialog = null;
-            rulesFor = null;
+            afterRules = null;
         }));
     }
 
