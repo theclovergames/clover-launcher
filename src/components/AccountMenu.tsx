@@ -69,6 +69,7 @@ export function RemoveAccountButton({ name, onClick }: { name: string; onClick: 
 /** Statut et bascule entre comptes depuis la barre de titre ; mène aussi au vote, au Discord et au site. */
 export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, accounts, onUse, onRemove, onAdd, onRename, onOpenLink, defaultOpen }: Props) {
   const [open, setOpen] = useState(defaultOpen ?? false);
+  const others = accounts.filter((account) => !account.active);
   const run = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -103,7 +104,7 @@ export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, 
       <PopoverContent
         align="end"
         sideOffset={8}
-        // Focus sur le menu, pas sur son premier bouton : Entrée retirerait le compte actif.
+        // Focus sur le menu, pas sur son premier bouton : Entrée y lancerait une action par mégarde.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus();
@@ -113,25 +114,20 @@ export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, 
         <div className="border-b border-border p-1.5">
           <StatusMenu name={profile.name} status={status} onChange={onStatus} />
         </div>
-        <ul className="flex flex-col p-1.5">
-          {accounts.map((account) => (
-            <li key={account.profile.uuid} className="flex items-center gap-1">
-              {account.active ? (
-                <div className={`${row} min-w-0 flex-1`}>
-                  <PlayerHead skin={account.skin} size={28} />
-                  <span className="flex-1 truncate">{account.profile.name}</span>
-                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-bold text-primary">Compte actif</span>
-                </div>
-              ) : (
+        {/* Le compte actif est déjà l'en-tête : la liste ne propose que les autres (son retrait est dans Réglages). */}
+        {others.length > 0 && (
+          <ul className="flex flex-col p-1.5">
+            {others.map((account) => (
+              <li key={account.profile.uuid} className="flex items-center gap-1">
                 <button type="button" onClick={run(() => onUse(account.profile.uuid))} className={`${item} min-w-0 flex-1`}>
                   <PlayerHead skin={account.skin} size={28} />
                   <span className="flex-1 truncate">{account.profile.name}</span>
                 </button>
-              )}
-              <RemoveAccountButton name={account.profile.name} onClick={() => onRemove(account.profile.uuid)} />
-            </li>
-          ))}
-        </ul>
+                <RemoveAccountButton name={account.profile.name} onClick={() => onRemove(account.profile.uuid)} />
+              </li>
+            ))}
+          </ul>
+        )}
 
         <div className="flex flex-col border-t border-border p-1.5">
           <button type="button" onClick={run(onRename)} className={`${item} text-muted-foreground hover:text-foreground`}>
