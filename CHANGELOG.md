@@ -3,6 +3,14 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## Prochaine version
+
+### Corrections
+
+- Le menu du compte ne montre plus deux fois le compte actif : il reste en tête avec son statut,
+  et la liste dessous ne propose que les autres comptes. Le compte actif se retire depuis
+  Réglages › Comptes.
+
 ## 0.10.0 (11 décembre 2026)
 
 ### Nouveautés
