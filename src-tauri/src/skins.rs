@@ -144,13 +144,28 @@ pub async fn apply(session: &Session, texture: &str, model: &str, cape: Option<&
 
     let currently = session.profile.capes.iter().find(|cape| cape.active).map(|cape| cape.id.as_str());
     if currently != cape {
-        let request = match cape {
-            Some(id) => http.put(format!("{PROFILE_URL}/capes/active")).json(&json!({ "capeId": id })),
-            None => http.delete(format!("{PROFILE_URL}/capes/active")),
-        };
-        profile = checked(request.bearer_auth(&session.minecraft_token).send().await?).await?;
+        profile = checked(cape_request(&http, cape).bearer_auth(&session.minecraft_token).send().await?).await?;
     }
     Ok(auth::update_profile(session, &profile)?)
+}
+
+/// Porte la cape `cape` du compte, ou l'enlève avec `None`, sans renvoyer le skin.
+pub async fn set_cape(session: &Session, cape: Option<&str>) -> Result<Session> {
+    let http = crate::game::download::client();
+    let profile = checked(cape_request(&http, cape).bearer_auth(&session.minecraft_token).send().await?).await?;
+    Ok(auth::update_profile(session, &profile)?)
+}
+
+fn cape_request(http: &reqwest::Client, cape: Option<&str>) -> reqwest::RequestBuilder {
+    match cape {
+        Some(id) => http.put(format!("{PROFILE_URL}/capes/active")).json(&json!({ "capeId": id })),
+        None => http.delete(format!("{PROFILE_URL}/capes/active")),
+    }
+}
+
+/// Texture d'une cape ou du skin du compte (`textures.minecraft.net`), en `data:image/png;base64,…`.
+pub async fn texture(url: &str) -> Result<String> {
+    Ok(data_url(&png(url).await?))
 }
 
 /// Octets PNG d'un skin (bibliothèque, Découverte ou compte), vérifiés, pour l'enregistrer ailleurs.

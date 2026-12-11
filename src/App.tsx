@@ -880,6 +880,21 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     return () => void unlisten.then((stop) => stop());
   }, [launchReady, startGame, selectInstance]);
 
+  // Skin ou cape changés depuis le jeu (menu Clover) : même profil que s'ils l'étaient ici.
+  useEffect(() => {
+    const unlisten = listen<Profile>("profile-changed", ({ payload }) => setProfile(payload));
+    return () => void unlisten.then((stop) => stop());
+  }, []);
+
+  // Compte ajouté, changé ou retiré depuis le jeu (menu Clover) : liste et profil actif relus.
+  useEffect(() => {
+    const unlisten = listen<Profile | null>("accounts-changed", ({ payload }) => {
+      setProfile(payload);
+      void refreshStored();
+    });
+    return () => void unlisten.then((stop) => stop());
+  }, [refreshStored]);
+
   /** « Fermer » : comme la croix de la fenêtre du jeu ; sans réponse, « Forcer » le tue. */
   const stopGame = useCallback(async (instance: string, force: boolean) => {
     setClosing((current) => ({ ...current, [instance]: "asked" }));

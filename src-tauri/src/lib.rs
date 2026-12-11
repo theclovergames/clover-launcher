@@ -935,6 +935,11 @@ async fn apply_skin(
     // Pas de verrou pendant l'envoi : un réseau lent ne bloque pas « Jouer » ni le site.
     let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
     let updated = skins::apply(&session, &texture, &model, cape.as_deref()).await.map_err(|e| e.to_string())?;
+    remember_profile(updated, &state, &current).await
+}
+
+/// Garde la session au profil à jour (skin, cape), si son compte est toujours l'actif.
+pub(crate) async fn remember_profile(updated: auth::Session, state: &AppState, current: &CurrentSession) -> Result<auth::Profile, String> {
     let profile = updated.profile.clone();
     state.update(|stored| stored.upsert_account(account_ref(&profile)))?;
     let mut guard = current.0.lock().await;
@@ -1185,6 +1190,7 @@ pub fn run() {
         .manage(import::Detected::default())
         .manage(Presence::start())
         .manage(notifications::SiteTokens::default())
+        .manage(servers::bridge::Bridge::default())
         .manage(update::PendingUpdate::default())
         .manage(splash::Splash::default())
         .manage(servers::Servers::default())
@@ -1227,6 +1233,7 @@ pub fn run() {
             let paths = game::Paths::new(app.handle())?;
             let root = paths.root.clone();
             servers::p2p::log_to(root.join("logs").join("p2p.log"));
+            servers::bridge::start(app.handle().clone());
             let path = store::path(&root);
             let mut stored = store::Stored::load(&path);
             let last = instances::resolve(&stored, stored.last_launched_instance.as_deref().or(Some(instances::BUILTIN))).unwrap_or_else(|_| instances::Instance::builtin());
@@ -1402,6 +1409,8 @@ pub fn run() {
             messages::mark_messages_read,
             messages::conversation_state,
             messages::report_message,
+            servers::bridge::chat_rules,
+            servers::bridge::accept_chat_rules,
             messages::search_gifs,
             messages::send_friend_request,
             messages::answer_friend_request,

@@ -3,6 +3,7 @@ package fr.clovergames.client;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import org.spongepowered.asm.mixin.MixinEnvironment;
 
 /** Mod caché du Clover Launcher : la présence démarre avec le jeu, les mixins ajoutent l'icône. */
 public final class CloverClient implements ClientModInitializer {
@@ -29,5 +30,14 @@ public final class CloverClient implements ClientModInitializer {
         } catch (Throwable e) {
             System.out.println("[cloverclient] selftest en échec : " + e);
         }
+        // Les écrans visés ne se chargent qu'à leur ouverture : l'audit applique tous les mixins tout de suite.
+        Minecraft.getInstance().execute(() -> {
+            try {
+                MixinEnvironment.getCurrentEnvironment().audit();
+                System.out.println("[cloverclient] selftest mixins ok");
+            } catch (Throwable e) {
+                System.out.println("[cloverclient] selftest mixins en échec : " + e);
+            }
+        });
     }
 }

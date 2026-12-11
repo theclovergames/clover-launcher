@@ -1,4 +1,5 @@
-import { ArrowRight, Check, Circle, Clock, Coins, Copy, Download, Flag, FolderOpen, PenLine, RotateCcw, Trash2, X } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ArrowRight, Check, Circle, Clock, Coins, Copy, Download, ExternalLink, Flag, FolderOpen, PenLine, RotateCcw, Trash2, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useEffect, useRef, useState } from "react";
 
@@ -9,6 +10,7 @@ import { CapeFront } from "@/components/SkinFront";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { NameAvailability, NameChange } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
+import { CHAT_RULES, RULES_URL } from "@/lib/chat-rules";
 import { ownedCapeText } from "@/lib/capes";
 import { modpackOptions } from "@/lib/game-versions";
 import { cn } from "@/lib/utils";
@@ -334,6 +336,70 @@ export type Confirmation = { title: string; description: string; detail?: string
  * Confirmation d'une action qui ne se défait pas d'un clic (supprimer, retirer, installer un
  * doublon). Le texte reste affiché pendant l'animation de fermeture.
  */
+/** Règles du chat avant la première conversation ; « Discuter » attend la case cochée. */
+export function ChatRulesDialog({ open, onAccept, onClose }: { open: boolean; onAccept: () => Promise<void>; onClose: () => void }) {
+  const [agreed, setAgreed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (open) {
+      setAgreed(false);
+      setError(null);
+    }
+  }, [open]);
+  const accept = () => {
+    setSaving(true);
+    setError(null);
+    onAccept().then(
+      () => setSaving(false),
+      (reason) => {
+        setSaving(false);
+        setError(`Accord non enregistré : ${reason}`);
+      },
+    );
+  };
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className={content}>
+        <DialogHeader>
+          <DialogTitle className="font-display text-2xl font-normal">Règles du chat</DialogTitle>
+          <DialogDescription className="text-[13px] leading-relaxed">Le chat entre amis suit le règlement de Clover Games, ici comme en jeu. L'essentiel :</DialogDescription>
+        </DialogHeader>
+        <ol className="divide-y divide-border rounded-md border border-border bg-sunken px-4">
+          {CHAT_RULES.map((rule, index) => (
+            <li key={rule} className="flex gap-3 py-2.5 text-[13px]">
+              <span className="font-pixel text-primary">{index + 1}.</span>
+              {rule}
+            </li>
+          ))}
+        </ol>
+        <button type="button" onClick={() => void openUrl(RULES_URL)} className={cn(secondaryButton, "self-start")}>
+          <ExternalLink className="size-4" aria-hidden />
+          Règlement complet
+        </button>
+        <label className="flex items-start gap-2.5 text-[13px] leading-relaxed">
+          <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} disabled={saving} className="mt-1 accent-[var(--primary)]" />
+          <span>J'ai lu ces règles et je les respecterai.</span>
+        </label>
+        {error && (
+          <p role="alert" className="text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+        <DialogFooter className={footer}>
+          <button type="button" onClick={onClose} className={secondaryButton}>
+            Annuler
+          </button>
+          <button type="button" onClick={accept} disabled={!agreed || saving} className={primaryButton}>
+            {saving ? <Spinner className="size-4" aria-hidden /> : <Check className="size-4" aria-hidden />}
+            Discuter
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onClose: () => void }) {
   const last = useRef(ask);
   if (ask) last.current = ask;

@@ -3,8 +3,14 @@
   "package": "fr.clovergames.client.mixin",
   "compatibilityLevel": "JAVA_${java}",
   "client": [
+    "IntegratedServerMixin",
+    "JoinAccessor",
+    "JoinMultiplayerScreenMixin",
+    "MenuButtonMixin",
     "NameTagMixin",
-    "PlayerTabOverlayMixin"
+    "PauseAccessor",
+    "PlayerTabOverlayMixin",
+    "ServerSelectionListMixin"
   ],
   "injectors": {
     "defaultRequire": ${require}

@@ -1,0 +1,40 @@
+package fr.clovergames.client.ui;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.ResourceLocation;
+
+/** Capture en texture dans l'interface, Minecraft 1.20.1 à 1.21.1 : `GuiGraphics`. */
+final class Blit {
+    private static int textures;
+
+    private Blit() {}
+
+    /** Pixels de l'écran par unité d'interface : la capture est envoyée à cette définition. */
+    static int scale() {
+        return Math.max(1, (int) Math.round(Minecraft.getInstance().getWindow().getGuiScale()));
+    }
+
+    static void draw(GuiGraphics graphics, Pixels pixels, int x, int y, int w, int h) {
+        if (pixels.texture == null) {
+            DynamicTexture texture = pixels.upload();
+            if (texture == null) return;
+            ResourceLocation id = ResourceLocation.tryParse("cloverclient:picture/" + textures++);
+            Minecraft.getInstance().getTextureManager().register(id, texture);
+            pixels.texture = id;
+            pixels.release = () -> Minecraft.getInstance().getTextureManager().release(id);
+        }
+        ResourceLocation id = (ResourceLocation) pixels.texture;
+        int tw = pixels.width, th = pixels.height;
+        graphics.blit(id, x, y, w, h, 0, 0, tw, th, tw, th);
+    }
+
+    /** Le texte de 1.20 à 1.21.5 s'écrit en profondeur : sans recul, celui de la page perce la fenêtre. */
+    static void above(GuiGraphics graphics, Runnable draw) {
+        graphics.pose().pushPose();
+        graphics.pose().translate(0, 0, 200);
+        draw.run();
+        graphics.pose().popPose();
+    }
+}

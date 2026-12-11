@@ -45,6 +45,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { api } from "@/lib/api";
 import { AVAILABILITIES, type ChosenStatus, shownStatus } from "@/lib/availability";
 import { countBadge, primaryButton, secondaryButton } from "@/lib/buttons";
+import { CHAT_RULES_VERSION } from "@/lib/chat-rules";
 import { QUICK_REACTIONS } from "@/lib/emojis";
 import { findMode, headUrl, joinableMode, presence } from "@/lib/friends";
 import {
@@ -70,7 +71,7 @@ import {
   withLast,
 } from "@/lib/messages";
 import { cn } from "@/lib/utils";
-import { type Confirmation, ConfirmDialog, ReportDialog } from "@/screens/Dialogs";
+import { ChatRulesDialog, type Confirmation, ConfirmDialog, ReportDialog } from "@/screens/Dialogs";
 import type { ChatFriend, ChatMessage, Conversation, FriendRequest, GifResult, Inbox, MessagePreview, MessageSource, Thread } from "@/types";
 
 /** Conversation ouverte : nouveaux messages toutes les 3 s au premier plan, 5 s fenêtre visible derrière une autre (le site où l'on écrit). */
@@ -94,7 +95,7 @@ type Mode = { id: string; name: string; quickPlay: boolean };
 
 export type MessagesServices = Pick<
   typeof api,
-  "messageThread" | "sendMessage" | "sendGif" | "editMessage" | "reactMessage" | "deleteMessage" | "markMessagesRead" | "sendTyping" | "setConversationState" | "reportMessage" | "searchGifs" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend"
+  "messageThread" | "sendMessage" | "sendGif" | "editMessage" | "reactMessage" | "deleteMessage" | "markMessagesRead" | "sendTyping" | "setConversationState" | "reportMessage" | "searchGifs" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend" | "chatRules" | "acceptChatRules"
 >;
 
 type Props = {
@@ -933,6 +934,9 @@ function ThreadPane(props: {
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  /** Règles du chat : relues à chaque conversation ouverte, l'accord a pu venir du jeu entre-temps. */
+  const [rules, setRules] = useState<"unknown" | "ok" | "needed">("unknown");
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
   const [reporting, setReporting] = useState<ChatMessage | null>(null);
@@ -960,6 +964,23 @@ function ThreadPane(props: {
   const friend = loaded?.friend ?? conversation.friend;
   const name = friend.name;
   const canWrite = loaded?.canWrite ?? conversation.canWrite;
+
+  useEffect(() => {
+    let live = true;
+    services.chatRules().then(
+      (version) => {
+        if (!live) return;
+        const needed = version < CHAT_RULES_VERSION;
+        setRules(needed ? "needed" : "ok");
+        setRulesOpen(needed);
+      },
+      // Accord illisible : le chat reste ouvert plutôt que bloqué sans recours.
+      () => live && setRules("ok"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [services, uuid]);
   const muted = loaded?.muted ?? conversation.muted;
   const archived = loaded?.archived ?? conversation.archived;
 
@@ -1483,7 +1504,14 @@ function ThreadPane(props: {
         {announce}
       </p>
 
-      {canWrite ? (
+      {canWrite && rules === "needed" ? (
+        <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border px-5 py-4 text-[13px] text-muted-foreground">
+          Accepte les règles du chat pour écrire à {name}.
+          <button type="button" onClick={() => setRulesOpen(true)} className={primaryButton}>
+            Lire les règles
+          </button>
+        </div>
+      ) : canWrite ? (
         <form onSubmit={(event) => void submit(event)} className="flex shrink-0 flex-col gap-1.5 border-t border-border px-4 pt-3 pb-3.5 *:mx-auto *:w-full *:max-w-[992px]">
           {(reply || editing) && (
             <div className="flex items-center gap-2 rounded-md bg-sunken px-3 py-1.5 text-xs">
@@ -1565,6 +1593,16 @@ function ThreadPane(props: {
       )}
 
       <ConfirmDialog ask={confirm} onClose={() => setConfirm(null)} />
+      <ChatRulesDialog
+        open={canWrite && rulesOpen}
+        onAccept={async () => {
+          await services.acceptChatRules(CHAT_RULES_VERSION);
+          setRules("ok");
+          setRulesOpen(false);
+          requestAnimationFrame(() => textarea.current?.focus());
+        }}
+        onClose={() => setRulesOpen(false)}
+      />
       <ReportDialog
         target={reporting && { name, excerpt: excerpt(reporting) }}
         onSubmit={async (reason) => {
