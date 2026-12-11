@@ -1,0 +1,326 @@
+package fr.clovergames.client;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import fr.clovergames.client.mixin.PauseAccessor;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.client.server.LanServer;
+import net.minecraft.util.HttpUtil;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameType;
+
+/**
+ * Amis Clover en jeu : la liste vient du site, launcher ouvert ou non ; leurs serveurs (dans le
+ * menu Clover et dans la liste Multijoueur, en entrées LAN jamais enregistrées dans `servers.dat`
+ * ni sondées tant qu'on ne clique pas) et le monde solo ouvert à ses amis passent par le launcher.
+ */
+public final class Friends {
+    /** Liste Multijoueur à reconstruire quand les serveurs des amis sont connus (`ServerSelectionListMixin`). */
+    public interface Refresh {
+        void cloverclient$refresh();
+    }
+
+    /** `publishServer` de la version de Minecraft, sur `port`, nouveaux joueurs en `mode`. */
+    public interface Publish {
+        boolean publish(IntegratedServer server, int port, GameType mode, boolean commands);
+    }
+
+    /**
+     * Ami Clover : `status` `online`, `busy`, `away` ou `null` hors ligne ; `server` est ce qu'il
+     * héberge (`null` sinon), en `minecraft`, joignable à `address` s'il est de la version du jeu.
+     */
+    public static final class Friend {
+        public final String uuid, name, status, activity, server, minecraft;
+        public final long lastSeen;
+        public final boolean world;
+        public final String address;
+        /** Messages non lus de cet ami. */
+        public final int unread;
+
+        /** Ami d'une conversation du site (`/api/launcher/messages`), avec ses messages non lus. */
+        Friend(JsonObject json, int unread, String address) {
+            uuid = json.get("uuid").getAsString();
+            name = plain(json.get("name").getAsString());
+            // Statut choisi dans son launcher, sinon simplement en ligne.
+            String availability = string(json, "availability");
+            boolean online = json.has("online") && json.get("online").isJsonPrimitive() && json.get("online").getAsBoolean();
+            status = availability != null && availability.matches("online|busy|away") ? availability : online ? "online" : null;
+            activity = string(json, "server");
+            lastSeen = json.has("lastSeen") && json.get("lastSeen").isJsonPrimitive() ? json.get("lastSeen").getAsLong() : 0;
+            JsonObject hosting = hosting(json);
+            server = hosting == null ? null : plain(hosting.get("name").getAsString());
+            minecraft = hosting == null ? null : hosting.get("minecraft").getAsString();
+            world = hosting != null && hosting.has("world") && hosting.get("world").getAsBoolean();
+            this.unread = unread;
+            this.address = address;
+        }
+
+        public boolean joinable() {
+            return address != null;
+        }
+
+        private static String string(JsonObject json, String key) {
+            return json.has(key) && !json.get(key).isJsonNull() ? plain(json.get(key).getAsString()) : null;
+        }
+    }
+
+    public enum Host { IDLE, OPENING, OPEN, FAILED }
+
+    /** Invitation envoyée à un ami : en cours, partie, ou refusée (`error`). */
+    public static final class Invite {
+        public final boolean sent;
+        public final String error;
+
+        Invite(boolean sent, String error) {
+            this.sent = sent;
+            this.error = error;
+        }
+    }
+
+    static final ExecutorService LAUNCHER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "Clover launcher");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static volatile List<Friend> friends = Collections.emptyList();
+    private static volatile boolean loaded, loading;
+    private static volatile String friendsError;
+    private static volatile Host host = Host.IDLE;
+    private static volatile String code, hostError;
+    /** Change à chaque arrêt : une réponse du launcher arrivée après n'a plus d'effet. */
+    private static volatile int generation;
+    /** Invitations du monde ouvert, par UUID d'ami ; vidées à l'arrêt. */
+    private static final Map<String, Invite> invites = new ConcurrentHashMap<>();
+
+    private Friends() {}
+
+    /** Bouton du menu Clover : partout sauf dans le menu pause réduit (F3 + Échap). */
+    public static boolean menu(Screen screen) {
+        boolean shown = !(screen instanceof PauseScreen) || ((PauseAccessor) screen).cloverclient$showPauseMenu();
+        // Réponse prête avant l'ouverture du menu : pas de fenêtre des conditions qui clignote.
+        if (shown) Terms.check();
+        return shown;
+    }
+
+    /** Tous les amis, joignables d'abord (ordre du launcher). */
+    public static List<Friend> friends() {
+        return friends;
+    }
+
+    public static int joinable() {
+        int count = 0;
+        for (Friend friend : friends) if (friend.joinable()) count++;
+        return count;
+    }
+
+    public static boolean loaded() {
+        return loaded;
+    }
+
+    public static boolean loading() {
+        return loading;
+    }
+
+    public static String friendsError() {
+        return friendsError;
+    }
+
+    /** Entrées des amis, ajoutées aux parties LAN. */
+    public static List<LanServer> servers() {
+        List<LanServer> servers = new ArrayList<>();
+        for (Friend friend : friends) if (friend.joinable()) servers.add(new LanServer("★ " + friend.name + " · " + friend.server, friend.address));
+        return servers;
+    }
+
+    /** Compte de la partie, pour le site. */
+    static Site.Account account() {
+        return new ModernGame().account();
+    }
+
+    /**
+     * Demande au site les amis, puis au launcher (s'il est ouvert) un port local pour chacun de ceux
+     * qui hébergent la version du jeu : la connexion vers l'ami ne s'établit qu'au premier clic
+     * dessus. `done` sur le thread du jeu.
+     */
+    public static void refresh(Runnable done) {
+        if (loading) return;
+        loading = true;
+        Minecraft minecraft = Minecraft.getInstance();
+        LAUNCHER.execute(() -> {
+            List<Friend> found = new ArrayList<>();
+            try {
+                JsonObject inbox = Site.call(account(), "GET", "/api/launcher/messages", null).getAsJsonObject();
+                String version = FabricLoader.getInstance().getModContainer("minecraft").map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("");
+                for (JsonElement element : inbox.getAsJsonArray("conversations")) {
+                    JsonObject conversation = element.getAsJsonObject();
+                    // Anciens amis : leur historique reste dans le launcher.
+                    if (!conversation.has("isFriend") || !conversation.get("isFriend").getAsBoolean()) continue;
+                    JsonObject friend = conversation.getAsJsonObject("friend");
+                    JsonObject hosting = hosting(friend);
+                    String address = null;
+                    if (hosting != null && version.equals(hosting.get("minecraft").getAsString()) && Launcher.present()) {
+                        try {
+                            JsonObject join = new JsonObject();
+                            join.addProperty("code", hosting.get("code").getAsString());
+                            address = Launcher.call("join", join).getAsString();
+                        } catch (Exception e) {
+                            // Launcher fermé : l'ami reste dans la liste, sans Rejoindre.
+                        }
+                    }
+                    found.add(new Friend(friend, conversation.has("unread") ? conversation.get("unread").getAsInt() : 0, address));
+                }
+                // Joignables d'abord, puis en ligne, puis vus le plus récemment.
+                found.sort(Comparator.comparing((Friend friend) -> !friend.joinable())
+                        .thenComparing(friend -> friend.status == null)
+                        .thenComparing(friend -> -friend.lastSeen)
+                        .thenComparing(friend -> friend.name.toLowerCase(Locale.ROOT)));
+                friends = found;
+                friendsError = null;
+            } catch (Exception e) {
+                System.out.println("[cloverclient] amis non chargés : " + e);
+                friendsError = e.getMessage();
+            }
+            loaded = true;
+            loading = false;
+            minecraft.execute(done);
+        });
+    }
+
+    public static Host host() {
+        return host;
+    }
+
+    /** Code d'invitation du monde ouvert, en `XXXX-XXXX`. */
+    public static String code() {
+        return code;
+    }
+
+    public static String hostError() {
+        return hostError;
+    }
+
+    /**
+     * Ouvre le monde solo en LAN sur un port libre (ou reprend celui déjà ouvert, `mode` et
+     * `commands` alors inchangés), règle sa difficulté, puis l'ouvre aux amis par le launcher.
+     * Thread du jeu.
+     */
+    public static void host(Minecraft minecraft, Publish publish, GameType mode, Difficulty difficulty, boolean commands) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        if (server == null || host == Host.OPENING || host == Host.OPEN) return;
+        // Sans forcer : un monde à difficulté verrouillée (ou hardcore) la garde.
+        server.execute(() -> server.setDifficulty(difficulty, false));
+        int port;
+        if (server.isPublished()) {
+            port = server.getPort();
+        } else {
+            port = HttpUtil.getAvailablePort();
+            if (!publish.publish(server, port, mode, commands)) {
+                hostError = "Minecraft n'a pas pu ouvrir le monde.";
+                host = Host.FAILED;
+                return;
+            }
+        }
+        String name = worldName(minecraft);
+        int current = generation;
+        host = Host.OPENING;
+        LAUNCHER.execute(() -> {
+            try {
+                JsonObject request = new JsonObject();
+                request.addProperty("port", port);
+                request.addProperty("name", name);
+                String value = Launcher.call("host", request).getAsString();
+                if (current != generation) return;
+                code = value.length() == 8 ? value.substring(0, 4) + "-" + value.substring(4) : value;
+                host = Host.OPEN;
+            } catch (Exception e) {
+                if (current != generation) return;
+                hostError = "Monde ouvert en LAN seulement : " + e.getMessage();
+                host = Host.FAILED;
+            }
+        });
+    }
+
+    /** Les amis ne peuvent plus rejoindre par le launcher ; le monde reste ouvert en LAN. */
+    public static void stopHosting() {
+        if (host == Host.IDLE) return;
+        generation++;
+        host = Host.IDLE;
+        code = null;
+        invites.clear();
+        LAUNCHER.execute(() -> {
+            try {
+                Launcher.call("unhost", null);
+            } catch (Exception e) {
+                System.out.println("[cloverclient] monde toujours annoncé : " + e);
+            }
+        });
+    }
+
+    public static Invite invitation(Friend friend) {
+        return invites.get(friend.uuid);
+    }
+
+    /** Envoie à `friend` un message d'invitation au monde ouvert (une fois par ouverture). */
+    public static void invite(Friend friend) {
+        if (host != Host.OPEN || invites.containsKey(friend.uuid)) return;
+        invites.put(friend.uuid, new Invite(false, null));
+        int current = generation;
+        LAUNCHER.execute(() -> {
+            Invite result;
+            try {
+                JsonObject request = new JsonObject();
+                request.addProperty("friend", friend.uuid);
+                Launcher.call("invite", request);
+                result = new Invite(true, null);
+            } catch (Exception e) {
+                result = new Invite(false, e.getMessage() == null ? "Échec de l'envoi." : e.getMessage());
+            }
+            if (current == generation) invites.put(friend.uuid, result);
+        });
+    }
+
+    /** Invitation refusée : on peut réessayer. */
+    public static void forgetInvite(Friend friend) {
+        invites.remove(friend.uuid);
+    }
+
+    /** Monde solo arrêté : le launcher cesse de l'annoncer. */
+    public static void worldClosed() {
+        stopHosting();
+    }
+
+    /** Nom du monde solo en cours. */
+    public static String worldName(Minecraft minecraft) {
+        IntegratedServer server = minecraft.getSingleplayerServer();
+        return server == null ? "" : worldName(server.getMotd(), minecraft.getUser().getName());
+    }
+
+    /** Le MOTD du serveur intégré est « <joueur> - <monde> » : seul le monde compte. */
+    static String worldName(String motd, String player) {
+        String prefix = player + " - ";
+        return plain(motd.startsWith(prefix) ? motd.substring(prefix.length()) : motd);
+    }
+
+    private static JsonObject hosting(JsonObject friend) {
+        JsonElement hosting = friend.get("hosting");
+        return hosting != null && hosting.isJsonObject() ? hosting.getAsJsonObject() : null;
+    }
+
+    /** Sans codes de mise en forme (`§`), choisis par l'ami. */
+    private static String plain(String text) {
+        return text.replace('§', ' ');
+    }
+}

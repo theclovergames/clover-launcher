@@ -6,7 +6,9 @@ import java.util.Collection;
 import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.ResourceLocation;
@@ -39,5 +41,19 @@ public final class Compat {
 
     static Collection<UUID> onlinePlayers(ClientPacketListener connection) {
         return connection.getOnlinePlayerIds();
+    }
+
+    public static Component text(String text) {
+        return Component.literal(text);
+    }
+
+    /** Entrée de serveur pour rejoindre `address`, jamais enregistrée. */
+    public static ServerData serverData(String name, String address) {
+        return new ServerData(name, address, false);
+    }
+
+    /** Modèle 3D du joueur connecté : le jeu n'a pas de widget pour ça avant Minecraft 1.20.2. */
+    public static AbstractWidget avatar(Minecraft minecraft, int width, int height) {
+        return null;
     }
 }

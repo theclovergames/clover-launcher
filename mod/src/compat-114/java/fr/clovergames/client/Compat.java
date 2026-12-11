@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextComponent;
@@ -40,5 +41,10 @@ public final class Compat {
         List<UUID> players = new ArrayList<>();
         for (PlayerInfo info : connection.getOnlinePlayers()) players.add(info.getProfile().getId());
         return players;
+    }
+
+    /** Entrée de serveur pour rejoindre `address`, jamais enregistrée. */
+    public static ServerData serverData(String name, String address) {
+        return new ServerData(name, address, false);
     }
 }

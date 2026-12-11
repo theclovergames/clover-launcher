@@ -238,6 +238,7 @@ pub async fn spawn(
     let mut child = tokio::process::Command::new(&java)
         .args(&arguments)
         .current_dir(&paths.game)
+        .envs(app.state::<crate::servers::bridge::Bridge>().env(instance, &vanilla.id).map(|value| ("CLOVER_LAUNCHER", value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -306,6 +307,7 @@ pub async fn spawn(
         eprintln!("[game] Minecraft fermé ({instance}, code {code:?})");
         game.finish(code);
         app.state::<crate::history::History>().finish(&root, &instance, code);
+        crate::servers::bridge::game_closed(&app, &instance);
         let _ = app.emit("game-exited", Exited { instance, code });
     });
     Ok(())

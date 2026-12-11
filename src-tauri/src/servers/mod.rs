@@ -10,6 +10,7 @@ mod awake;
 pub mod files;
 mod properties;
 pub mod tunnel;
+pub(crate) mod bridge;
 pub(crate) mod hosting;
 pub(crate) mod p2p;
 mod upnp;
@@ -213,6 +214,16 @@ pub struct Servers {
     routes: std::sync::Mutex<std::collections::HashMap<String, Route>>,
     /// Serveurs d'amis rejoints en pair à pair, par code : ouverts jusqu'à la fermeture du launcher.
     guests: tokio::sync::Mutex<std::collections::HashMap<String, p2p::Guest>>,
+    /// Monde solo ouvert aux amis depuis le jeu (`bridge`), tant que la partie dure.
+    world: std::sync::Mutex<Option<World>>,
+}
+
+pub(crate) struct World {
+    pub instance: String,
+    pub code: String,
+    pub info: p2p::Info,
+    /// Ouvert tant que la valeur vit.
+    pub _host: p2p::Host,
 }
 
 impl Servers {
@@ -229,9 +240,23 @@ impl Servers {
     }
 
     /// Code et fiche d'un serveur public lancé, annoncés aux amis.
+    /// `bool` : monde solo ouvert depuis le jeu.
     // shortcut: un seul serveur annoncé (le site n'en garde qu'un) ; à revoir si les amis doivent en voir plusieurs.
-    pub(crate) fn shared(&self) -> Option<(String, p2p::Info)> {
-        self.routes.lock().expect("serveurs").values().find_map(|route| Some((route.code.clone()?, route.info.clone()?)))
+    pub(crate) fn shared(&self) -> Option<(String, p2p::Info, bool)> {
+        let server = self.routes.lock().expect("serveurs").values().find_map(|route| Some((route.code.clone()?, route.info.clone()?, false)));
+        server.or_else(|| self.world.lock().expect("serveurs").as_ref().map(|world| (world.code.clone(), world.info.clone(), true)))
+    }
+
+    /// Port local du serveur d'ami `code` (déjà normalisé), ouvert au premier appel.
+    pub(crate) async fn guest(&self, code: String) -> Result<u16, String> {
+        let mut guests = self.guests.lock().await;
+        if let Some(guest) = guests.get(&code) {
+            return Ok(guest.port);
+        }
+        let guest = p2p::join(code.clone()).await?;
+        let port = guest.port;
+        guests.insert(code, guest);
+        Ok(port)
     }
 
     /// `localhost:<port>` d'un serveur d'ami rejoint en pair à pair.
@@ -894,18 +919,7 @@ pub async fn prepare_join<R: tauri::Runtime>(id: String, app: AppHandle<R>, stat
 pub async fn join_code<R: tauri::Runtime>(code: String, app: AppHandle<R>, state: State<'_, AppState>) -> Result<Join, String> {
     let code = p2p::normalize(&code).ok_or("Un code d'invitation a 8 lettres ou chiffres.")?;
     let info = p2p::info(&code).await?.ok_or("Ce serveur n'est pas lancé, ou ce code n'existe pas.")?;
-    let servers = app.state::<Servers>();
-    let mut guests = servers.guests.lock().await;
-    let port = match guests.get(&code) {
-        Some(guest) => guest.port,
-        None => {
-            let guest = p2p::join(code.clone()).await?;
-            let port = guest.port;
-            guests.insert(code, guest);
-            port
-        }
-    };
-    drop(guests);
+    let port = app.state::<Servers>().guest(code).await?;
     join_with(&app, &state, &info, format!("localhost:{port}")).await
 }
 

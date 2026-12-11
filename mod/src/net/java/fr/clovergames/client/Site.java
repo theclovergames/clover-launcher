@@ -20,7 +20,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Échanges avec clovergames.fr, depuis le thread de la présence uniquement.
+ * Échanges avec clovergames.fr : présence, amis et messages du menu Clover, sans le launcher.
  *
  * <p>Le mod prouve le compte du joueur comme un serveur Minecraft le ferait, par la même route que
  * le launcher (`/api/launcher/session`) : il appelle `join` chez Mojang avec un `serverId` donné
@@ -45,27 +45,33 @@ final class Site {
     private static final String SITE_URL = siteUrl();
     /** Attente après une connexion refusée (compte hors ligne, Mojang indisponible), en ms. */
     private static final long AUTH_RETRY_MS = 10 * 60 * 1000;
+    /** La même, quand le joueur attend la réponse dans le menu Clover. */
+    private static final long MENU_RETRY_MS = 15 * 1000;
+    /** Contrat des routes des messages, le même que le launcher. */
+    private static final String CONTRACT = "X-Clover-Messages";
     private static final int TIMEOUT_MS = 10_000;
     private static final Gson GSON = new Gson();
+    private static final boolean SELFTEST = Boolean.getBoolean("cloverclient.selftest");
 
     private static String token;
     private static UUID tokenOwner;
-    private static long nextAuth;
+    /** Dernière tentative de connexion, pour espacer les essais refusés. */
+    private static long authAt;
 
     private Site() {}
 
     /** Signale ce joueur en jeu ; rend ceux de `players` qui jouent aussi avec le launcher. */
     static Set<UUID> presence(Account account, List<UUID> players) throws IOException {
-        String bearer = token(account);
+        String bearer = token(account, AUTH_RETRY_MS);
         if (bearer == null) return Collections.emptySet();
 
         JsonArray uuids = new JsonArray();
         for (UUID player : players) uuids.add(new JsonPrimitive(undashed(player)));
         JsonObject body = new JsonObject();
         body.add("uuids", uuids);
-        Response response = send("/api/launcher/presence", body, bearer);
+        Response response = send("POST", "/api/launcher/presence", body, bearer);
         if (response.status == 401) {
-            token = null;
+            forget(bearer);
             return Collections.emptySet();
         }
         if (response.status != 200) throw new IOException("presence : HTTP " + response.status);
@@ -78,42 +84,88 @@ final class Site {
         return Collections.unmodifiableSet(online);
     }
 
-    private static String token(Account account) throws IOException {
+    /**
+     * Route des messages ou des amis (`GET` sans corps, `POST` avec) ; rend la réponse JSON, ou lève
+     * l'erreur du site, en français. Bloquant : jamais depuis le thread du jeu.
+     */
+    static JsonElement call(Account account, String method, String path, JsonObject body) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            String bearer = token(account, MENU_RETRY_MS);
+            if (bearer == null) throw new IOException("Connexion à ton compte Clover impossible pour l'instant.");
+            Response response = send(method, path, body, bearer);
+            // Jeton expiré : un nouveau, une seule fois.
+            if (response.status == 401 && attempt == 0) {
+                forget(bearer);
+                continue;
+            }
+            if (response.status >= 200 && response.status < 300) {
+                return response.body.isEmpty() ? null : GSON.fromJson(response.body, JsonElement.class);
+            }
+            throw new IOException(failure(response));
+        }
+    }
+
+    /** Message d'erreur du contrat (`{"error": …}`), sinon selon le code HTTP. */
+    private static String failure(Response response) {
+        try {
+            JsonObject json = GSON.fromJson(response.body, JsonObject.class);
+            if (json != null && json.has("error") && json.get("error").isJsonPrimitive()) return json.get("error").getAsString();
+        } catch (RuntimeException ignored) {
+            // Page d'erreur HTML : le code suffit.
+        }
+        if (response.status == 429) return "Trop de demandes, patiente un instant.";
+        if (response.status == 404) return "Pas encore disponible sur le site.";
+        return "Le site ne répond pas (HTTP " + response.status + ").";
+    }
+
+    private static synchronized void forget(String bearer) {
+        if (!bearer.equals(token)) return;
+        token = null;
+        authAt = 0;
+    }
+
+    /** Partagé par la présence et le menu : une seule connexion à la fois. */
+    private static synchronized String token(Account account, long retryMs) throws IOException {
         UUID owner = account.id();
         if (token != null && owner.equals(tokenOwner)) return token;
-        if (System.currentTimeMillis() < nextAuth) return null;
-        nextAuth = System.currentTimeMillis() + AUTH_RETRY_MS;
+        long now = System.currentTimeMillis();
+        if (now - authAt < retryMs) return null;
+        authAt = now;
 
         String uuid = undashed(owner);
-        Response challenge = send("/api/launcher/session?uuid=" + uuid, null, null);
+        Response challenge = send("GET", "/api/launcher/session?uuid=" + uuid, null, null);
         if (challenge.status != 200) return null;
         String serverId = GSON.fromJson(challenge.body, JsonObject.class).get("serverId").getAsString();
         try {
             account.join(serverId);
         } catch (AuthenticationException e) {
-            return null;
+            // Développement (`runClient`, compte hors ligne) : seul un site local de test l'accepte.
+            if (!SELFTEST) return null;
         }
 
         JsonObject body = new JsonObject();
         body.addProperty("uuid", uuid);
         body.addProperty("name", account.name());
-        Response session = send("/api/launcher/session", body, null);
+        Response session = send("POST", "/api/launcher/session", body, null);
         if (session.status != 200) return null;
         token = GSON.fromJson(session.body, JsonObject.class).get("token").getAsString();
         tokenOwner = owner;
         return token;
     }
 
-    /** GET sans corps, POST JSON avec. */
-    private static Response send(String path, JsonObject body, String bearer) throws IOException {
+    /** `body` JSON, ou `null` (GET). */
+    private static Response send(String method, String path, JsonObject body, String bearer) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) URI.create(SITE_URL + path).toURL().openConnection();
         try {
             connection.setConnectTimeout(TIMEOUT_MS);
             connection.setReadTimeout(TIMEOUT_MS);
             connection.setRequestProperty("User-Agent", "CloverClient");
-            if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
+            if (bearer != null) {
+                connection.setRequestProperty("Authorization", "Bearer " + bearer);
+                connection.setRequestProperty(CONTRACT, "1");
+            }
+            connection.setRequestMethod(method);
             if (body != null) {
-                connection.setRequestMethod("POST");
                 connection.setDoOutput(true);
                 connection.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream out = connection.getOutputStream()) {

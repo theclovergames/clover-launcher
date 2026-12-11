@@ -354,29 +354,32 @@ pub async fn info(code: &str) -> Result<Option<Info>, String> {
     response.error_for_status().map_err(|e| e.to_string())?.json().await.map(Some).map_err(|e| e.to_string())
 }
 
-/// Se connecte au serveur `code` et ouvre un port local pour Minecraft.
+/// Ouvre un port local pour Minecraft vers le serveur `code`. La connexion à l'hôte se fait au
+/// premier joueur : une entrée de la liste Multijoueur ne coûte rien tant qu'on ne la rejoint pas.
 pub async fn join(code: String) -> Result<Guest, String> {
-    let (peer, states) = reach(&code).await?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let task = tauri::async_runtime::spawn(async move {
-        let (mut peer, mut states) = (peer, states);
+        let mut reached: Option<(Peer, watch::Receiver<RTCPeerConnectionState>)> = None;
         while let Ok((stream, _)) = listener.accept().await {
             let mut stale = false;
             // Un essai, puis un second sur une connexion refaite : le jeu attend 30 s.
             for _ in 0..2 {
-                // Connexion tombée depuis (box redémarrée, hôte relancé), ou canal resté fermé : on la refait.
-                let dropped = matches!(*states.borrow(), RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected);
+                // Pas encore connecté, connexion tombée depuis (box redémarrée, hôte relancé), ou canal resté fermé : on la refait.
+                let dropped = reached.as_ref().is_none_or(|(_, states)| matches!(*states.borrow(), RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed | RTCPeerConnectionState::Disconnected));
                 if stale || dropped {
-                    let _ = peer.connection.close().await;
+                    if let Some((peer, _)) = reached.take() {
+                        let _ = peer.connection.close().await;
+                    }
                     match reach(&code).await {
-                        Ok(reached) => (peer, states) = reached,
+                        Ok(connected) => reached = Some(connected),
                         Err(error) => {
                             note(format!("serveur {code} injoignable : {error}"));
                             break;
                         }
                     }
                 }
+                let Some((peer, _)) = &reached else { break };
                 match peer.connection.create_data_channel(GAME, None).await {
                     Ok(channel) if tokio::time::timeout(OPEN_TIMEOUT, opened(&channel)).await == Ok(true) => {
                         tokio::spawn(pipe(channel, stream));

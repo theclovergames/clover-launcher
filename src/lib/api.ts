@@ -310,6 +310,9 @@ export const api = {
   setConversationState: (friend: string, state: { archived?: boolean; muted?: boolean; clear?: boolean }) =>
     invoke<void>("conversation_state", { friend, archived: state.archived ?? null, muted: state.muted ?? null, clear: state.clear ?? null }),
   reportMessage: (friend: string, id: number, reason: string) => invoke<void>("report_message", { friend, id, reason }),
+  /** Version des règles du chat acceptée par le compte connecté, au launcher ou en jeu (0 : jamais). */
+  chatRules: () => invoke<number>("chat_rules"),
+  acceptChatRules: (version: number) => invoke<void>("accept_chat_rules", { version }),
   /** GIF de Giphy par le site ; les tendances sans recherche. */
   searchGifs: (query: string, offset = 0) => invoke<GifPage>("search_gifs", { query: query.trim() || null, offset }),
   /** Enregistre une image PNG (carte de profil) là où le joueur le choisit ; `null` s'il annule. */

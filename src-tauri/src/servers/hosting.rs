@@ -20,8 +20,8 @@ static ANNOUNCED: AtomicBool = AtomicBool::new(false);
 pub async fn publish<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let (current, tokens) = (app.state::<CurrentSession>(), app.state::<SiteTokens>());
     match app.state::<Servers>().shared() {
-        Some((code, info)) => {
-            let payload = announce(&code, &info);
+        Some((code, info, world)) => {
+            let payload = announce(&code, &info, world);
             site_request(&current, &tokens, UNAVAILABLE, |http, base| http.post(format!("{base}/api/launcher/hosting")).json(&payload)).await?;
             ANNOUNCED.store(true, Ordering::Relaxed);
         }
@@ -45,7 +45,7 @@ pub fn publish_later<R: tauri::Runtime>(app: &AppHandle<R>) {
 }
 
 /// Corps de `POST /api/launcher/hosting`, aux longueurs que le site accepte.
-fn announce(code: &str, info: &p2p::Info) -> serde_json::Value {
+fn announce(code: &str, info: &p2p::Info, world: bool) -> serde_json::Value {
     let loader = match info.kind {
         Kind::Fabric => Some("fabric"),
         Kind::Forge => Some("forge"),
@@ -59,7 +59,7 @@ fn announce(code: &str, info: &p2p::Info) -> serde_json::Value {
         "minecraft": info.minecraft,
         "loader": loader,
         "modpack": info.modpack.as_deref().map(short).filter(|modpack| !modpack.is_empty()),
-        "world": false,
+        "world": world,
     })
 }
 
@@ -70,7 +70,7 @@ mod tests {
     #[test]
     fn announces_the_loader_family_within_site_limits() {
         let info = p2p::Info { name: format!("  {}", "a".repeat(80)), kind: Kind::Fabric, minecraft: "1.21.1".into(), loader: Some("0.16.9".into()), modpack: Some(" ".into()) };
-        let body = announce("7K2M9QXR", &info);
+        let body = announce("7K2M9QXR", &info, false);
         assert_eq!(body["name"].as_str().unwrap().len(), 64);
         assert_eq!(body["loader"], "fabric");
         assert!(body["modpack"].is_null());

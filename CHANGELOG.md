@@ -3,6 +3,20 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## Prochaine version
+
+### Nouveautés
+
+- Mod Clover 1.3.0 : un menu Clover dans le jeu, depuis l'écran titre et le menu pause, de
+  Minecraft 1.14.4 à 26.3. On y trouve ses amis (Rejoindre en un clic, chat avec réactions), ses
+  captures d'écran, sa garde-robe (skins de la bibliothèque et capes du compte, portés sans quitter
+  la partie) et ses comptes : le bouton du compte ouvre un menu pour passer d'un compte du
+  launcher à l'autre à chaud, en ajouter ou en retirer.
+- Un monde solo s'ouvre aux amis depuis le jeu, en pair à pair, et les amis qui hébergent
+  apparaissent dans la liste Multijoueur.
+- Règles du chat : demandées une fois par compte avant la première conversation, au launcher
+  comme en jeu ; acceptées d'un côté, elles ne se redemandent pas de l'autre.
+
 ## 0.8.2 (10 décembre 2026)
 
 ### Nouveautés
