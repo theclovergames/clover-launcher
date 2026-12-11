@@ -1,9 +1,10 @@
-import { ArrowUpRight, Check, CircleAlert, Clock, Play, RotateCcw, Send, UserMinus, UserPlus, UserRoundX, X } from "lucide-react";
+import { ArrowUpRight, Ban, Check, CircleAlert, Clock, Play, RotateCcw, Send, UserMinus, UserPlus, UserRoundX, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useState } from "react";
 
 import { CharacterColumn } from "@/components/CharacterColumn";
 import { EmptyState } from "@/components/EmptyState";
+import { blockConfirmation } from "@/components/FriendMenu";
 import { LevelBlock, longDate, type Mode, ModeTiles, ModeTilesSkeleton, Playtime, RecentAchievements, Section, Skeleton, useModeTiles } from "@/components/PlayerStats";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
@@ -28,7 +29,7 @@ type Props = {
   /** Une demande a changé : la liste des conversations et la pastille se relisent. */
   onFriendsChanged: () => void;
   onNotice: (message: string) => void;
-  services?: Pick<typeof api, "playerProfile" | "playerLook" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend">;
+  services?: Pick<typeof api, "playerProfile" | "playerLook" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend" | "blockPlayer" | "unblockPlayer">;
 };
 
 /** Skin par défaut de Mojang (Steve ou Alex selon l'UUID), quand le compte n'en porte pas d'autre. */
@@ -51,7 +52,7 @@ const ACTION_DONE: Record<"accept" | "decline" | "cancel", string> = {
 
 /**
  * Boutons d'amitié selon le lien avec le joueur : l'ajouter, voir sa demande en attente (et
- * l'annuler), accepter ou refuser la sienne, ou lui écrire et le retirer une fois amis.
+ * l'annuler), accepter ou refuser la sienne, lui écrire et le retirer une fois amis, ou le débloquer.
  */
 function FriendActions(props: {
   player: OtherPlayer;
@@ -62,9 +63,18 @@ function FriendActions(props: {
   onAnswer: (action: "accept" | "decline" | "cancel") => void;
   onWrite: () => void;
   onRemove: () => void;
+  onUnblock: () => void;
 }) {
   const { player, relation, busy } = props;
   const spinner = busy && <Spinner className="size-4" aria-hidden />;
+  if (relation === "blocked") {
+    return (
+      <button type="button" disabled={busy} onClick={props.onUnblock} className={secondaryButton}>
+        {spinner || <Ban className="size-4" aria-hidden />}
+        Débloquer
+      </button>
+    );
+  }
   if (relation === "friend") {
     return (
       <>
@@ -228,6 +238,39 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
     }
   };
 
+  const block = async () => {
+    if (!player) return;
+    setBusy(true);
+    try {
+      await services.blockPlayer(player.uuid);
+      setLink({ relation: "blocked", canRequest: false });
+      onNotice(`${player.name} est bloqué.`);
+      onFriendsChanged();
+    } catch (reason) {
+      onNotice(String(reason));
+    } finally {
+      refreshLink();
+      setBusy(false);
+    }
+  };
+
+  const unblock = async () => {
+    if (!player) return;
+    setBusy(true);
+    try {
+      await services.unblockPlayer(player.uuid);
+      setLink({ relation: "none", canRequest: true });
+      onNotice(`${player.name} est débloqué.`);
+      onFriendsChanged();
+    } catch (reason) {
+      onNotice(String(reason));
+    } finally {
+      // Ses réglages décident s'il accepte une demande : le lien réel est relu.
+      refreshLink();
+      setBusy(false);
+    }
+  };
+
   const askRemove = (target: OtherPlayer) =>
     setAsking({
       title: `Retirer ${target.name} de tes amis ?`,
@@ -308,7 +351,7 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
               <Skeleton className="h-9 w-40" />
             ) : (
               player && (
-                <FriendActions player={player} relation={relation} canRequest={canRequest} busy={busy} onRequest={() => void request()} onAnswer={(action) => void answer(action)} onWrite={() => onWrite(player.uuid)} onRemove={() => askRemove(player)} />
+                <FriendActions player={player} relation={relation} canRequest={canRequest} busy={busy} onRequest={() => void request()} onAnswer={(action) => void answer(action)} onWrite={() => onWrite(player.uuid)} onRemove={() => askRemove(player)} onUnblock={() => void unblock()} />
               )
             )}
             {join && (
@@ -321,6 +364,12 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
               Voir sur le site
               <ArrowUpRight className="size-4" aria-hidden />
             </button>
+            {player && !loading && relation !== "blocked" && relation !== "self" && (
+              <button type="button" disabled={busy} onClick={() => setAsking(blockConfirmation(player.name, relation === "friend", () => void block()))} className={secondaryButton}>
+                <Ban className="size-4" aria-hidden />
+                Bloquer
+              </button>
+            )}
           </div>
         </header>
 

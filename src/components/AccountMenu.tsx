@@ -5,7 +5,9 @@ import coinsIcon from "@/assets/icons/coins.png";
 import creditsIcon from "@/assets/icons/credits.png";
 import { linkTone, SITE_LINKS } from "@/components/HomeExtras";
 import { PlayerHead } from "@/components/PlayerHead";
+import { StatusDot, StatusMenu } from "@/components/StatusMenu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AVAILABILITIES, type ChosenStatus } from "@/lib/availability";
 import { secondaryButton } from "@/lib/buttons";
 import { formatCoins, formatCompactBalance, formatCredits } from "@/lib/shop";
 import { cn } from "@/lib/utils";
@@ -19,6 +21,9 @@ type Props = {
   credits: number | null;
   pieces: number | null;
   skin: string | null;
+  /** Statut du compte actif, à un clic de partout : pastille sur la tête, menu en haut. */
+  status: ChosenStatus;
+  onStatus: (next: ChosenStatus) => void;
   accounts: Account[];
   onUse: (uuid: string) => void;
   onRemove: (uuid: string) => void;
@@ -61,8 +66,8 @@ export function RemoveAccountButton({ name, onClick }: { name: string; onClick: 
   );
 }
 
-/** Bascule entre comptes en un clic depuis la barre de titre, et mène au vote, au Discord et au site. */
-export function AccountMenu({ profile, credits, pieces, skin, accounts, onUse, onRemove, onAdd, onRename, onOpenLink, defaultOpen }: Props) {
+/** Statut et bascule entre comptes depuis la barre de titre ; mène aussi au vote, au Discord et au site. */
+export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, accounts, onUse, onRemove, onAdd, onRename, onOpenLink, defaultOpen }: Props) {
   const [open, setOpen] = useState(defaultOpen ?? false);
   const run = (action: () => void) => () => {
     setOpen(false);
@@ -74,12 +79,18 @@ export function AccountMenu({ profile, credits, pieces, skin, accounts, onUse, o
       <PopoverTrigger asChild>
         <button
           type="button"
-          title="Comptes"
+          title="Statut et comptes"
           className={cn(secondaryButton, "h-11 py-1 pr-2.5 pl-1.5 data-[state=open]:text-accent")}
         >
-          <PlayerHead skin={skin} size={24} />
+          <span className="relative flex shrink-0">
+            <PlayerHead skin={skin} size={24} />
+            <StatusDot availability={status.availability} className="border-secondary" />
+          </span>
           <span className="flex flex-col items-start gap-0.5 text-left leading-none">
-            <span>{profile.name}</span>
+            <span>
+              {profile.name}
+              <span className="sr-only">, {AVAILABILITIES[status.availability].label}</span>
+            </span>
             <span className="flex items-center gap-2.5">
               <Amount icon={creditsIcon} amount={credits} format={formatCredits} noun="crédits" />
               <Amount icon={coinsIcon} amount={pieces} format={formatCoins} noun="pièces" />
@@ -99,6 +110,9 @@ export function AccountMenu({ profile, credits, pieces, skin, accounts, onUse, o
         }}
         className="mc-frame w-[290px] gap-0 border-[var(--mc-outline)] bg-card p-0 ring-0 outline-none"
       >
+        <div className="border-b border-border p-1.5">
+          <StatusMenu name={profile.name} status={status} onChange={onStatus} />
+        </div>
         <ul className="flex flex-col p-1.5">
           {accounts.map((account) => (
             <li key={account.profile.uuid} className="flex items-center gap-1">

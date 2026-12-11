@@ -23,8 +23,9 @@ export function StatusDot({ availability, className }: { availability: Availabil
 }
 
 /**
- * Ton statut, en bas de la liste des conversations : tête, pseudo, statut et échéance. Le menu le
- * change ; Occupé, Absent et Invisible se choisissent pour une durée, comme sur Discord.
+ * Ton statut, en bas de la liste des conversations et en haut du menu du compte : tête, pseudo,
+ * statut et échéance. Le menu le change ; Occupé, Absent et Invisible se choisissent pour une
+ * durée, comme sur Discord.
  */
 export function StatusMenu({ name, status, onChange }: { name: string; status: ChosenStatus; onChange: (next: ChosenStatus) => void }) {
   const current = AVAILABILITIES[status.availability];

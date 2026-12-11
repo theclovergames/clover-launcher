@@ -1,9 +1,6 @@
 import {
-  Archive,
-  ArchiveRestore,
   ArrowDown,
   Ban,
-  Bell,
   BellOff,
   Check,
   CheckCheck,
@@ -11,7 +8,6 @@ import {
   CloudOff,
   Copy,
   Ellipsis,
-  Eraser,
   Flag,
   Gamepad2,
   Globe,
@@ -25,22 +21,22 @@ import {
   SendHorizontal,
   SmilePlus,
   Trash2,
-  UserMinus,
   UserPlus,
   UserRound,
   X,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
-import { type ComponentType, type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { EmojiPanel, EmojiPicker } from "@/components/EmojiPicker";
 import { EmptyState } from "@/components/EmptyState";
+import { CONTEXT, type ConversationActions, ConversationMenuItems, DROPDOWN, type MenuParts, RightClickMenu, useFriendActions } from "@/components/FriendMenu";
 import { GifPicker } from "@/components/GifPicker";
 import { SearchField } from "@/components/SearchField";
 import { StatusDot, StatusMenu } from "@/components/StatusMenu";
 import { Tabs } from "@/components/Tabs";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "@/lib/api";
 import { AVAILABILITIES, type ChosenStatus, shownStatus } from "@/lib/availability";
@@ -72,7 +68,7 @@ import {
 } from "@/lib/messages";
 import { cn } from "@/lib/utils";
 import { ChatRulesDialog, type Confirmation, ConfirmDialog, ReportDialog } from "@/screens/Dialogs";
-import type { ChatFriend, ChatMessage, Conversation, FriendRequest, GifResult, Inbox, MessagePreview, MessageSource, Thread } from "@/types";
+import type { BlockedPlayer, ChatFriend, ChatMessage, Conversation, FriendRequest, GifResult, Inbox, MessagePreview, MessageSource, Thread } from "@/types";
 
 /** Conversation ouverte : nouveaux messages toutes les 3 s au premier plan, 5 s fenêtre visible derrière une autre (le site où l'on écrit). */
 const THREAD_POLL_MS = 3_000;
@@ -95,7 +91,7 @@ type Mode = { id: string; name: string; quickPlay: boolean };
 
 export type MessagesServices = Pick<
   typeof api,
-  "messageThread" | "sendMessage" | "sendGif" | "editMessage" | "reactMessage" | "deleteMessage" | "markMessagesRead" | "sendTyping" | "setConversationState" | "reportMessage" | "searchGifs" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend" | "chatRules" | "acceptChatRules"
+  "messageThread" | "sendMessage" | "sendGif" | "editMessage" | "reactMessage" | "deleteMessage" | "markMessagesRead" | "sendTyping" | "setConversationState" | "reportMessage" | "searchGifs" | "sendFriendRequest" | "answerFriendRequest" | "removeFriend" | "blockedPlayers" | "blockPlayer" | "unblockPlayer" | "chatRules" | "acceptChatRules"
 >;
 
 type Props = {
@@ -187,90 +183,6 @@ function FriendHead({ friend, size }: { friend: ChatFriend; size: number }) {
       <img src={headUrl(friend.name)} alt="" width={size} height={size} draggable={false} style={{ width: size, height: size }} className={cn("pixelated rounded-[4px]", !shown && "opacity-60 grayscale-[35%]")} />
       <StatusDot availability={shown} />
     </span>
-  );
-}
-
-/** Entrées d'un menu, du bouton « … » (DropdownMenu) ou du clic droit (ContextMenu) : mêmes actions dans les deux. */
-type MenuParts = {
-  Item: ComponentType<{ destructive?: boolean; disabled?: boolean; onSelect?: () => void; className?: string; title?: string; "aria-label"?: string; children: ReactNode }>;
-  Separator: ComponentType;
-};
-const DROPDOWN: MenuParts = { Item: DropdownMenuItem, Separator: DropdownMenuSeparator };
-const CONTEXT: MenuParts = { Item: ContextMenuItem, Separator: ContextMenuSeparator };
-
-/** Actions sur une conversation, depuis la liste ou son en-tête ; absentes si elles n'ont pas de sens ici. */
-type ConversationActions = {
-  onOpen?: () => void;
-  onProfile: () => void;
-  join?: { label: string; disabled: boolean; onSelect: () => void };
-  onMarkRead?: () => void;
-  archived: boolean;
-  muted: boolean;
-  onState: (change: { archived?: boolean; muted?: boolean }) => void;
-  onClear?: { disabled: boolean; onSelect: () => void };
-  /** Ami actuel seulement (pas un ancien ami). */
-  onRemoveFriend?: () => void;
-};
-
-function ConversationMenuItems({ parts: { Item, Separator }, actions }: { parts: MenuParts; actions: ConversationActions }) {
-  return (
-    <>
-      {actions.onOpen && (
-        <Item onSelect={actions.onOpen}>
-          <Send aria-hidden />
-          Ouvrir la conversation
-        </Item>
-      )}
-      <Item onSelect={actions.onProfile}>
-        <UserRound aria-hidden />
-        Voir le profil
-      </Item>
-      {actions.join && (
-        <Item disabled={actions.join.disabled} onSelect={actions.join.onSelect}>
-          <Play aria-hidden />
-          {actions.join.label}
-        </Item>
-      )}
-      <Separator />
-      {actions.onMarkRead && (
-        <Item onSelect={actions.onMarkRead}>
-          <CheckCheck aria-hidden />
-          Marquer comme lu
-        </Item>
-      )}
-      <Item onSelect={() => actions.onState({ archived: !actions.archived })}>
-        {actions.archived ? <ArchiveRestore aria-hidden /> : <Archive aria-hidden />}
-        {actions.archived ? "Désarchiver" : "Archiver"}
-      </Item>
-      <Item onSelect={() => actions.onState({ muted: !actions.muted })}>
-        {actions.muted ? <Bell aria-hidden /> : <BellOff aria-hidden />}
-        {actions.muted ? "Rétablir les notifications" : "Couper les notifications"}
-      </Item>
-      {(actions.onClear || actions.onRemoveFriend) && <Separator />}
-      {actions.onClear && (
-        <Item destructive disabled={actions.onClear.disabled} onSelect={actions.onClear.onSelect}>
-          <Eraser aria-hidden />
-          Vider la conversation
-        </Item>
-      )}
-      {actions.onRemoveFriend && (
-        <Item destructive onSelect={actions.onRemoveFriend}>
-          <UserMinus aria-hidden />
-          Retirer des amis
-        </Item>
-      )}
-    </>
-  );
-}
-
-/** Clic droit sur `children` : le menu s'ouvre sous le curseur ; sans `menu`, rien ne change. */
-function RightClickMenu({ label, children, menu }: { label: string; children: ReactNode; menu: ReactNode }) {
-  if (!menu) return children;
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent aria-label={label}>{menu}</ContextMenuContent>
-    </ContextMenu>
   );
 }
 
@@ -413,6 +325,30 @@ function FriendRequests({ requests, busy, onAnswer, onOpenPlayer }: { requests: 
   );
 }
 
+/** Joueurs bloqués, sous les conversations : un pseudo ouvre le profil, « Débloquer » les laisse de nouveau écrire. */
+function BlockedPlayers({ players, busy, onUnblock, onOpenPlayer }: { players: BlockedPlayer[]; busy: string | null; onUnblock: (player: BlockedPlayer) => void; onOpenPlayer: (name: string) => void }) {
+  return (
+    <section aria-labelledby="blocked-players" className="mt-2 border-t border-border pt-2">
+      <h2 id="blocked-players" className="px-2.5 pt-1 pb-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+        Joueurs bloqués
+      </h2>
+      <ul className="flex flex-col gap-0.5">
+        {players.map((player) => (
+          <li key={player.uuid} className="flex items-center gap-3 rounded-lg px-2.5 py-2">
+            <img src={headUrl(player.name)} alt="" width={36} height={36} draggable={false} className="pixelated size-9 shrink-0 rounded-[4px] opacity-60 grayscale-[35%]" />
+            <button type="button" onClick={() => onOpenPlayer(player.name)} title={`Voir le profil de ${player.name}`} className="min-w-0 flex-1 truncate text-left text-[13px] font-bold underline-offset-2 hover:underline">
+              {player.name}
+            </button>
+            <button type="button" disabled={busy === player.uuid} onClick={() => onUnblock(player)} aria-label={`Débloquer ${player.name}`} className={cn(secondaryButton, "h-8 shrink-0 px-2.5 text-xs [--mc-radius:5px]")}>
+              Débloquer
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** « Ajouter un ami » : une demande par pseudo, à un joueur déjà venu sur le serveur. */
 function AddFriend({ onSend }: { onSend: (name: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
@@ -479,6 +415,8 @@ function ConversationList({
   onSendRequest,
   onOpenPlayer,
   actionsFor,
+  blocked,
+  onUnblock,
   me,
   status,
   onStatus,
@@ -493,6 +431,8 @@ function ConversationList({
   onSendRequest: (name: string) => Promise<boolean>;
   onOpenPlayer: (name: string) => void;
   actionsFor: (conversation: Conversation) => ConversationActions;
+  blocked: BlockedPlayer[];
+  onUnblock: (player: BlockedPlayer) => void;
   me: string;
   status: ChosenStatus;
   onStatus: (next: ChosenStatus) => void;
@@ -554,6 +494,7 @@ function ConversationList({
             ))}
           </ul>
         )}
+        {view === "all" && !query.trim() && blocked.length > 0 && <BlockedPlayers players={blocked} busy={requestBusy} onUnblock={onUnblock} onOpenPlayer={onOpenPlayer} />}
       </div>
       {inbox && error && (
         <p role="status" className="flex items-start gap-2 border-t border-border px-4 py-2.5 text-[11px] leading-snug text-muted-foreground">
@@ -916,6 +857,7 @@ function ThreadPane(props: {
   updateInbox: Props["updateInbox"];
   refreshInbox: Props["refreshInbox"];
   onRemoveFriend: () => void;
+  onBlock: () => void;
   services: MessagesServices;
   changes: number;
   /** L'ami est en train d'écrire. */
@@ -1352,6 +1294,7 @@ function ThreadPane(props: {
     onState: (change) => void changeState(change),
     onClear: { disabled: !loaded || loaded.messages.length === 0, onSelect: clearConversation },
     onRemoveFriend: conversation.isFriend ? props.onRemoveFriend : undefined,
+    onBlock: props.onBlock,
   };
   const seenId = loaded ? seenMessageId(loaded.messages, loaded.seenUpTo) : null;
   const entries = [...(loaded?.messages ?? []).map(entryOf), ...pending.map(pendingEntry)];
@@ -1638,11 +1581,25 @@ function DividedRow({ divider, children }: { divider: boolean; children: ReactNo
  * les 3 s quand la fenêtre est au premier plan.
  */
 export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox, updateInbox, changes = 0, typing = [], modes, playBusy, onPlay, onNotice, onOpenPlayer, me, status, onStatus, services = api }: Props) {
-  /** UUID de la demande en cours de traitement. */
+  /** UUID de la demande, ou du joueur à débloquer, en cours de traitement. */
   const [requestBusy, setRequestBusy] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<Confirmation | null>(null);
   /** Change quand une conversation change depuis la liste (vidée, ami retiré) : ouverte, elle se recharge. */
   const [reloads, setReloads] = useState(0);
+  /** Vide aussi d'un site qui ne gère pas encore le blocage : la section n'apparaît pas. */
+  const [blocked, setBlocked] = useState<BlockedPlayer[]>([]);
+  const loadBlocked = useCallback(() => services.blockedPlayers().then(setBlocked, () => {}), [services]);
+  // Relue à chaque évènement du flux : un blocage en jeu (/ignore) ou sur le site s'y ajoute.
+  useEffect(() => void loadBlocked(), [loadBlocked, changes]);
+  const friendActions = useFriendActions({
+    services,
+    updateInbox,
+    refreshInbox,
+    onNotice,
+    onChanged: () => {
+      setReloads((count) => count + 1);
+      void loadBlocked();
+    },
+  });
   useEffect(() => {
     let cancelled = false;
     let timer = 0;
@@ -1687,6 +1644,20 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
     }
   };
 
+  const unblock = async (player: BlockedPlayer) => {
+    setRequestBusy(player.uuid);
+    try {
+      await services.unblockPlayer(player.uuid);
+      setBlocked((list) => list.filter((other) => other.uuid !== player.uuid));
+      onNotice(`${player.name} est débloqué.`);
+    } catch (reason) {
+      onNotice(String(reason));
+    } finally {
+      setRequestBusy(null);
+      void refreshInbox();
+    }
+  };
+
   const sendRequest = async (name: string) => {
     try {
       const sent = await services.sendFriendRequest(name);
@@ -1723,16 +1694,6 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
   }
   const friendless = inbox !== null && inbox.conversations.length === 0;
 
-  /** Archiver ou couper les notifications depuis la liste, sans ouvrir la conversation. */
-  const setState = (conversation: Conversation, change: { archived?: boolean; muted?: boolean }) =>
-    services
-      .setConversationState(conversation.friend.uuid, change)
-      .then(() => {
-        updateInbox((current) => ({ ...current, conversations: updateConversation(current.conversations, conversation.friend.uuid, (entry) => ({ ...entry, ...change })) }));
-        if (change.archived !== undefined) onNotice(change.archived ? `Conversation avec ${conversation.friend.name} archivée.` : `Conversation avec ${conversation.friend.name} remise dans la liste.`);
-      })
-      .catch((reason) => onNotice(String(reason)));
-
   const markRead = (conversation: Conversation) => {
     const last = conversation.last;
     if (!last) return;
@@ -1743,7 +1704,7 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
   };
 
   const clear = (conversation: Conversation) =>
-    setConfirm({
+    friendActions.ask({
       title: "Vider la conversation ?",
       description: `Tous les messages disparaissent pour toi seulement : ${conversation.friend.name} garde les siens. Les prochains messages arriveront comme d'habitude.`,
       confirm: "Vider",
@@ -1757,31 +1718,6 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
           .catch((reason) => onNotice(String(reason))),
     });
 
-  const removeFriend = (conversation: Conversation) => {
-    const { uuid, name } = conversation.friend;
-    setConfirm({
-      title: `Retirer ${name} de tes amis ?`,
-      description: "Vous ne pourrez plus vous écrire. Votre conversation reste lisible, et tu pourras lui renvoyer une demande plus tard.",
-      confirm: "Retirer",
-      onConfirm: () =>
-        void services
-          .removeFriend(uuid)
-          .then(() => {
-            // Sans message, la conversation d'un ancien ami disparaît de la liste.
-            updateInbox((current) => ({
-              ...current,
-              conversations: conversation.last
-                ? updateConversation(current.conversations, uuid, (entry) => ({ ...entry, isFriend: false, canWrite: false }))
-                : current.conversations.filter((entry) => entry.friend.uuid !== uuid),
-            }));
-            setReloads((count) => count + 1);
-            onNotice(`${name} ne fait plus partie de tes amis.`);
-            void refreshInbox();
-          })
-          .catch((reason) => onNotice(String(reason))),
-    });
-  };
-
   const listActions = (conversation: Conversation): ConversationActions => {
     const join = joinableMode(conversation.friend, modes);
     return {
@@ -1790,10 +1726,8 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
       join: join && { label: `Rejoindre sur ${join.name}`, disabled: playBusy, onSelect: () => onPlay(join.id) },
       onMarkRead: conversation.unread > 0 && conversation.last ? () => markRead(conversation) : undefined,
       archived: conversation.archived,
-      muted: conversation.muted,
-      onState: (change) => void setState(conversation, change),
       onClear: { disabled: conversation.last === null, onSelect: () => clear(conversation) },
-      onRemoveFriend: conversation.isFriend ? () => removeFriend(conversation) : undefined,
+      ...friendActions.actions(conversation),
     };
   };
   const conversation = friend && inbox ? (inbox.conversations.find((entry) => plain(entry.friend.uuid) === plain(friend)) ?? null) : null;
@@ -1810,6 +1744,8 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
         onSendRequest={sendRequest}
         onOpenPlayer={onOpenPlayer}
         actionsFor={listActions}
+        blocked={blocked}
+        onUnblock={(player) => void unblock(player)}
         me={me}
         status={status}
         onStatus={onStatus}
@@ -1826,7 +1762,8 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
           onOpenPlayer={onOpenPlayer}
           updateInbox={updateInbox}
           refreshInbox={refreshInbox}
-          onRemoveFriend={() => removeFriend(conversation)}
+          onRemoveFriend={() => friendActions.removeFriend(conversation)}
+          onBlock={() => friendActions.block(conversation)}
           services={services}
           changes={changes}
           typing={typing.some((uuid) => plain(uuid) === plain(conversation.friend.uuid))}
@@ -1855,7 +1792,7 @@ export function MessagesScreen({ friend, onOpen, inbox, inboxError, refreshInbox
           )}
         </section>
       )}
-      <ConfirmDialog ask={confirm} onClose={() => setConfirm(null)} />
+      {friendActions.dialog}
     </main>
   );
 }

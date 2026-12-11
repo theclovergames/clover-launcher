@@ -243,6 +243,18 @@ pub struct Requests {
     pub outgoing: Vec<FriendRequest>,
 }
 
+/// Statuts qu'on peut se choisir.
+const AVAILABILITIES: [&str; 4] = ["online", "busy", "away", "invisible"];
+
+/// Statut choisi, enregistré par le site (depuis le launcher, le site ou le jeu) : `until` en
+/// millisecondes, `None` jusqu'à ce qu'on le change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Me {
+    pub availability: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub until: Option<i64>,
+}
+
 /// Conversations du compte : tous les amis, même sans message, et les anciens amis avec historique.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -260,6 +272,9 @@ pub struct Inbox {
     /// Absentes d'un site antérieur aux demandes d'amis : aucune.
     #[serde(default, deserialize_with = "requests")]
     pub requests: Requests,
+    /// Absent d'un site qui n'enregistre pas encore le statut : le launcher garde le sien.
+    #[serde(default, deserialize_with = "lenient")]
+    pub me: Option<Me>,
 }
 
 /// Une page d'une conversation, avec les messages modifiés ou supprimés depuis `since`.
@@ -514,10 +529,20 @@ fn friend_requests(list: Vec<FriendRequest>) -> Vec<FriendRequest> {
         .collect()
 }
 
+/// Statut inconnu (contrat plus récent) : « En ligne », mais `me` reste, pour que le launcher ne
+/// réécrive pas par-dessus un choix fait ailleurs. « En ligne » n'a pas d'échéance.
+fn me(me: Me) -> Me {
+    match me.availability.as_str() {
+        "busy" | "away" | "invisible" => Me { until: me.until.filter(|until| *until > 0), ..me },
+        _ => Me { availability: "online".into(), until: None },
+    }
+}
+
 fn inbox(mut inbox: Inbox) -> Inbox {
     inbox.conversations = inbox.conversations.into_iter().filter_map(conversation).collect();
     inbox.requests.incoming = friend_requests(std::mem::take(&mut inbox.requests.incoming));
     inbox.requests.outgoing = friend_requests(std::mem::take(&mut inbox.requests.outgoing));
+    inbox.me = inbox.me.map(me);
     inbox
 }
 
@@ -865,14 +890,23 @@ pub async fn delete_message(friend: String, id: u64, for_all: bool, current: Sta
     Ok(())
 }
 
-/// Statut choisi dans la page Messages (`online`, `busy`, `away`, `invisible`), redit chaque minute
-/// tant que le launcher est ouvert : le site l'oublie après 3 minutes sans nouvelle.
-#[tauri::command]
-pub async fn set_availability(availability: String, app: tauri::AppHandle, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
-    if !matches!(availability.as_str(), "online" | "busy" | "away" | "invisible") {
+/// Corps de `/api/launcher/availability` : le statut choisi et son échéance, ou `{}` (simple signal
+/// de présence, le statut enregistré par le site ne change pas).
+fn availability_payload(availability: Option<&str>, until: Option<i64>) -> Result<Value, String> {
+    let Some(availability) = availability else { return Ok(serde_json::json!({})) };
+    if !AVAILABILITIES.contains(&availability) {
         return Err("Statut inconnu.".into());
     }
-    let payload = serde_json::json!({ "availability": availability });
+    let until = until.filter(|until| *until > 0 && availability != "online");
+    Ok(serde_json::json!({ "availability": availability, "until": until }))
+}
+
+/// Statut choisi (`online`, `busy`, `away`, `invisible`) et son échéance, ou sans `availability` un
+/// simple signal de présence ; redit chaque minute tant que le launcher est ouvert : le site
+/// l'oublie après 3 minutes sans nouvelle.
+#[tauri::command]
+pub async fn set_availability(availability: Option<String>, until: Option<i64>, app: tauri::AppHandle, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let payload = availability_payload(availability.as_deref(), until)?;
     site_request(&current, &tokens, "Statut pas encore disponible.", |http, base| http.post(format!("{base}/api/launcher/availability")).json(&payload)).await?;
     // Le serveur ouvert aux amis est redit au même rythme.
     if let Err(error) = crate::servers::hosting::publish(&app).await {
@@ -965,7 +999,7 @@ pub async fn search_gifs(query: Option<String>, offset: Option<u32>, current: St
 
 const REQUESTS_UNAVAILABLE: &str = "Les demandes d'amis ne sont pas encore disponibles dans le launcher.";
 
-/// Joueur d'une demande envoyée.
+/// Joueur d'une demande envoyée, ou joueur bloqué.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RequestedPlayer {
     pub uuid: String,
@@ -1016,6 +1050,53 @@ pub async fn remove_friend(friend: String, current: State<'_, CurrentSession>, t
         http.delete(format!("{base}/api/launcher/friends/{friend}"))
     })
     .await?;
+    Ok(())
+}
+
+const BLOCKS_UNAVAILABLE: &str = "Le site ne gère pas encore le blocage.";
+
+#[derive(Deserialize)]
+struct Blocks {
+    #[serde(default, deserialize_with = "items")]
+    blocked: Vec<RequestedPlayer>,
+}
+
+/// Joueurs bloqués au pseudo et à l'UUID valides, comme les amis.
+fn blocked(blocks: Blocks) -> Vec<RequestedPlayer> {
+    blocks
+        .blocked
+        .into_iter()
+        .filter_map(|mut player| {
+            player.uuid = player.uuid.to_ascii_lowercase();
+            (is_uuid(&player.uuid) && is_player_name(&player.name)).then_some(player)
+        })
+        .collect()
+}
+
+fn player_id(player: &str) -> Result<String, String> {
+    Some(player.trim().to_ascii_lowercase()).filter(|player| is_uuid(player)).ok_or_else(|| "Joueur introuvable.".to_owned())
+}
+
+/// Joueurs bloqués par le compte actif (`/ignore` en jeu), triés par pseudo par le site.
+#[tauri::command]
+pub async fn blocked_players(current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<Vec<RequestedPlayer>, String> {
+    let body = site_request(&current, &tokens, BLOCKS_UNAVAILABLE, |http, base| http.get(format!("{base}/api/launcher/blocks"))).await?;
+    Ok(blocked(decode(&body)?))
+}
+
+/// Bloque un joueur : le site retire l'amitié et les demandes en attente ; ses messages et ses
+/// demandes ne passent plus.
+#[tauri::command]
+pub async fn block_player(player: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let player = player_id(&player)?;
+    site_request(&current, &tokens, BLOCKS_UNAVAILABLE, |http, base| http.post(format!("{base}/api/launcher/blocks/{player}"))).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn unblock_player(player: String, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<(), String> {
+    let player = player_id(&player)?;
+    site_request(&current, &tokens, BLOCKS_UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/blocks/{player}"))).await?;
     Ok(())
 }
 
@@ -1080,6 +1161,42 @@ mod tests {
 
     fn inbox_of(json: &str) -> Inbox {
         inbox(serde_json::from_str(json).unwrap())
+    }
+
+    #[test]
+    fn reads_the_saved_status() {
+        let saved = |json: &str| inbox_of(&format!(r#"{{"schema":1,"conversations":[],"me":{json}}}"#)).me;
+        assert_eq!(saved(r#"{"availability":"busy","until":1792400000000}"#), Some(Me { availability: "busy".into(), until: Some(1792400000000) }));
+        assert_eq!(saved(r#"{"availability":"invisible","until":null}"#), Some(Me { availability: "invisible".into(), until: None }));
+        // En ligne n'a pas d'échéance ; un statut inconnu vaut « En ligne », sans perdre `me`.
+        assert_eq!(saved(r#"{"availability":"online","until":5}"#), Some(Me { availability: "online".into(), until: None }));
+        assert_eq!(saved(r#"{"availability":"dnd","until":5}"#), Some(Me { availability: "online".into(), until: None }));
+        assert_eq!(saved(r#"{"availability":"away","until":"demain"}"#), Some(Me { availability: "away".into(), until: None }));
+        assert_eq!(saved(r#""oops""#), None);
+        // Site qui n'enregistre pas encore le statut.
+        assert_eq!(inbox_of(r#"{"schema":1,"conversations":[]}"#).me, None);
+    }
+
+    #[test]
+    fn availability_body_is_a_choice_or_a_presence_signal() {
+        assert_eq!(availability_payload(None, Some(5)).unwrap(), serde_json::json!({}));
+        assert_eq!(availability_payload(Some("busy"), Some(1792400000000)).unwrap(), serde_json::json!({ "availability": "busy", "until": 1792400000000_i64 }));
+        assert_eq!(availability_payload(Some("away"), None).unwrap(), serde_json::json!({ "availability": "away", "until": null }));
+        assert_eq!(availability_payload(Some("online"), Some(5)).unwrap(), serde_json::json!({ "availability": "online", "until": null }));
+        assert!(availability_payload(Some("dnd"), None).is_err());
+    }
+
+    #[test]
+    fn reads_blocked_players() {
+        let list = blocked(
+            serde_json::from_str(&format!(r#"{{"schema":1,"blocked":[{{"uuid":"{}","name":"Kanname"}},{{"uuid":"{KANNAME}","name":"../x"}},{{"uuid":"x","name":"Valid"}},"oops"]}}"#, KANNAME.to_uppercase())).unwrap(),
+        );
+        assert_eq!(list.iter().map(|player| (player.uuid.as_str(), player.name.as_str())).collect::<Vec<_>>(), [(KANNAME, "Kanname")]);
+        assert!(blocked(serde_json::from_str(r#"{"schema":1}"#).unwrap()).is_empty());
+        assert_eq!(player_id(&KANNAME.to_uppercase()).unwrap(), KANNAME);
+        assert!(player_id("../x").is_err());
+        // Site sans blocage : route absente.
+        assert_eq!(failure(404, "<!DOCTYPE html>", BLOCKS_UNAVAILABLE), BLOCKS_UNAVAILABLE);
     }
 
     #[test]
