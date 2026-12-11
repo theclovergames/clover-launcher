@@ -10,6 +10,11 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
 - Le menu du compte ne montre plus deux fois le compte actif : il reste en tête avec son statut,
   et la liste dessous ne propose que les autres comptes. Le compte actif se retire depuis
   Réglages › Comptes.
+- Mod Clover 1.5.1 : en Minecraft 26.3, le clic gauche (souris ou touchpad) agit de nouveau dans
+  le menu Clover ; le jeu numérote désormais les boutons de la souris autrement, et le menu prenait
+  chaque clic gauche pour un clic droit.
+- Mod Clover 1.5.1 : le nom d'un bouton de la barre, au survol, s'affiche devant le logo de
+  Minecraft sur l'écran titre au lieu de passer dessous.
 
 ## 0.10.0 (11 décembre 2026)
 
