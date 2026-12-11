@@ -3,7 +3,7 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
-## Prochaine version
+## 0.10.1 (11 décembre 2026)
 
 ### Corrections
 
