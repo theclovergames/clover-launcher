@@ -8,13 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NotificationBell } from "@/components/NotificationBell";
 import { type NavTab, SideNav, TAB_LABELS } from "@/components/SideNav";
 import { AccountMenu } from "@/components/AccountMenu";
+import { useFriendActions } from "@/components/FriendMenu";
 import { TitleBar } from "@/components/TitleBar";
 import { type UpdateState, UpdateToast } from "@/components/UpdateToast";
 import { MessageToast } from "@/components/MessageToast";
 import { api, type Catalogue, type MachineLevel, type SiteFeed, type SkinEntry, type Stored, type StorageUsage, type SystemInfo } from "@/lib/api";
 import { ownedCapeText } from "@/lib/capes";
 import { accent, sceneOf } from "@/lib/appearance";
-import { type ChosenStatus, ONLINE, readStatus, saveStatus } from "@/lib/availability";
+import { type ChosenStatus, currentStatus, ONLINE, readStatus, saveStatus } from "@/lib/availability";
 import { setCrashReports } from "@/lib/crash-reports";
 import { formatLog } from "@/lib/log";
 import { freshIncoming, freshRequests, previewText, sortConversations, unreadCount } from "@/lib/messages";
@@ -521,20 +522,17 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   desktopNotifications.current = settings?.systemNotifications ?? true;
   const messageSound = useRef(true);
   messageSound.current = settings?.messageSound ?? true;
-  /** Statut choisi dans Messages, par compte et gardé d'un lancement à l'autre ; « Occupé » coupe sons, bulles et alertes. */
+  /**
+   * Statut choisi, par compte et gardé d'un lancement à l'autre : celui enregistré par le site
+   * (`inbox.me`) s'il le donne, le choix gardé ici n'en est alors que la copie ; « Occupé » coupe
+   * sons, bulles et alertes.
+   */
   const statusOwner = profile?.uuid ?? null;
+  const statusOwnerRef = useRef(statusOwner);
+  statusOwnerRef.current = statusOwner;
   const [chosenStatus, setChosenStatus] = useState<Record<string, ChosenStatus>>({});
-  const myStatus = statusOwner ? (chosenStatus[statusOwner] ?? readStatus(statusOwner)) : ONLINE;
+  const localStatus = statusOwner ? (chosenStatus[statusOwner] ?? readStatus(statusOwner)) : ONLINE;
   const quiet = useRef(false);
-  quiet.current = myStatus.availability === "busy";
-  const changeStatus = useCallback(
-    (next: ChosenStatus) => {
-      if (!statusOwner) return;
-      saveStatus(statusOwner, next);
-      setChosenStatus((current) => ({ ...current, [statusOwner]: next }));
-    },
-    [statusOwner],
-  );
 
   // ── Messages entre amis : liste des conversations, pastille de la colonne, bulles du système ──
   const [inbox, setInbox] = useState<Inbox | null>(null);
@@ -594,28 +592,57 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
       }
       setInbox({ ...next, conversations: sortConversations(next.conversations) });
       setInboxError(null);
+      // Copie du statut enregistré : il s'affiche dès le prochain lancement, avant la première relève.
+      if (next.me && statusOwnerRef.current) saveStatus(statusOwnerRef.current, next.me);
     } catch (reason) {
       // Site injoignable ou messages pas encore en ligne : la liste gardée reste affichée.
       if (generation === inboxGeneration.current) setInboxError(String(reason));
     }
   }, []);
   const updateInbox = useCallback((change: (inbox: Inbox) => Inbox) => setInbox((current) => current && change(current)), []);
+  /** Menu d'un ami de l'accueil : mêmes actions que dans les Messages. */
+  const friendActions = useFriendActions({ updateInbox, refreshInbox, onNotice: setNotice });
+
+  const myStatus = currentStatus(inbox?.me, localStatus);
+  quiet.current = myStatus.availability === "busy";
+  const statusSaved = Boolean(inbox?.me);
+  /** `chosen` : choix du joueur, dont l'échec s'affiche ; faux pour le retour en ligne à l'échéance. */
+  const changeStatus = useCallback(
+    (next: ChosenStatus, chosen = true) => {
+      if (!statusOwner) return;
+      saveStatus(statusOwner, next);
+      setChosenStatus((current) => ({ ...current, [statusOwner]: next }));
+      // Affiché tout de suite ; la relève qui suit l'enregistrement le confirme.
+      setInbox((current) => (current?.me ? { ...current, me: next } : current));
+      api.setAvailability(next).catch((reason) => chosen && setNotice(String(reason)));
+    },
+    [statusOwner],
+  );
 
   const signedIn = phase === "app" && Boolean(profile);
 
-  // Statut redit au site chaque minute tant que le launcher est ouvert (il l'oublie après 3 sans
-  // nouvelle : launcher fermé, hors ligne) ; à son échéance, retour à « En ligne ».
+  // Présence redite au site chaque minute tant que le launcher est ouvert (il l'oublie après 3 sans
+  // nouvelle : launcher fermé, hors ligne). Un site qui enregistre le statut ne reçoit que la
+  // présence, pour ne pas écraser un choix fait sur le site ou en jeu ; un plus ancien, le statut
+  // gardé ici. La première relève de la boîte dit lequel des deux.
+  const statusKnown = inbox !== null || inboxError !== null;
+  const heartbeat = useRef(localStatus);
+  heartbeat.current = localStatus;
   useEffect(() => {
-    if (!signedIn) return;
-    const send = () => void api.setAvailability(myStatus.availability).catch(() => {});
+    if (!signedIn || !statusKnown) return;
+    const send = () => void api.setAvailability(statusSaved ? null : heartbeat.current).catch(() => {});
     send();
     const timer = window.setInterval(send, AVAILABILITY_EVERY_MS);
-    const expiry = myStatus.until === null ? 0 : window.setTimeout(() => changeStatus(ONLINE), Math.max(0, myStatus.until - Date.now()));
-    return () => {
-      window.clearInterval(timer);
-      window.clearTimeout(expiry);
-    };
-  }, [signedIn, myStatus.availability, myStatus.until, changeStatus]);
+    return () => window.clearInterval(timer);
+  }, [signedIn, statusOwner, statusKnown, statusSaved]);
+
+  // À son échéance, retour à « En ligne » : le site qui enregistre le statut le fait de lui-même,
+  // la boîte relue le dit.
+  useEffect(() => {
+    if (!signedIn || myStatus.until === null) return;
+    const expiry = window.setTimeout(() => (statusSaved ? void refreshInbox() : changeStatus(ONLINE, false)), Math.max(0, myStatus.until - Date.now()));
+    return () => window.clearTimeout(expiry);
+  }, [signedIn, myStatus.until, statusSaved, refreshInbox, changeStatus]);
   const { account: shopAccount, error: shopAccountError, refresh: refreshShopAccount } = useShopAccount(signedIn ? profile?.uuid ?? null : null, api.shopAccount);
   useEffect(() => {
     if (!signedIn) return;
@@ -1589,6 +1616,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               credits={shopAccount?.credits ?? null}
               pieces={shopAccount?.pieces ?? null}
               skin={profile.skin?.url ?? activeAccount?.skinUrl ?? null}
+              status={myStatus}
+              onStatus={changeStatus}
               accounts={accounts}
               onUse={useAccount}
               onRemove={removeAccount}
@@ -1666,6 +1695,10 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onWrite={(friend) => push({ tab: "messages", friend })}
               onJoinFriend={joinFriend}
               onOpenPlayer={openPlayer}
+              friendMenu={(friend) => {
+                const conversation = inbox?.conversations.find((entry) => entry.friend.uuid === friend.uuid);
+                return conversation && friendActions.actions(conversation);
+              }}
               onOpenFriends={() => navigate("messages")}
               onOpenLeaderboard={() => navigate("leaderboard")}
               onReadNews={(item) =>
@@ -2033,6 +2066,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         )}
         {noticeToast}
       </div>
+      {friendActions.dialog}
     </div>
   );
 }

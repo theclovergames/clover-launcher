@@ -245,6 +245,8 @@ pub enum Relation {
     Outgoing,
     /// Demande reçue, en attente.
     Incoming,
+    /// Bloqué par le compte actif (`/ignore` en jeu).
+    Blocked,
     #[serde(other)]
     None,
 }
@@ -354,7 +356,8 @@ mod tests {
         assert!(!player.stats.modes.as_ref().unwrap()[0].stats.contains_key("name"));
         let relation = |json: &str| serde_json::from_str::<Relation>(json).unwrap();
         assert_eq!(relation(r#""self""#), Relation::Myself);
-        assert_eq!(relation(r#""blocked""#), Relation::None);
+        assert_eq!(relation(r#""blocked""#), Relation::Blocked);
+        assert_eq!(relation(r#""stranger""#), Relation::None);
         let bad: OtherPlayer = serde_json::from_str(r#"{"uuid":"x","name":"Kanname","relation":"none","stats":{}}"#).unwrap();
         assert!(other_player(bad).is_err());
     }

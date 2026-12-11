@@ -7,7 +7,7 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
 
 ### Nouveautés
 
-- Mod Clover 1.3.0 : un menu Clover dans le jeu, depuis l'écran titre et le menu pause, de
+- Mod Clover 1.4.0 : un menu Clover dans le jeu, depuis l'écran titre et le menu pause, de
   Minecraft 1.14.4 à 26.3. On y trouve ses amis (Rejoindre en un clic, chat avec réactions), ses
   captures d'écran, sa garde-robe (skins de la bibliothèque et capes du compte, portés sans quitter
   la partie) et ses comptes : le bouton du compte ouvre un menu pour passer d'un compte du
@@ -16,6 +16,18 @@ Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git d
   apparaissent dans la liste Multijoueur.
 - Règles du chat : demandées une fois par compte avant la première conversation, au launcher
   comme en jeu ; acceptées d'un côté, elles ne se redemandent pas de l'autre.
+- Statut à un clic de partout : le bouton du compte, en haut à droite, porte ta pastille et ouvre
+  le menu avec ton statut en tête. Il est gardé par le site : choisi dans le launcher, sur le site
+  ou en jeu, il te suit partout et reste après un redémarrage.
+- Bloquer un joueur, depuis sa conversation, son profil ou la carte des amis de l'accueil : il ne
+  fait plus partie de tes amis, et ni ses messages ni ses demandes ne t'arrivent, comme avec
+  `/ignore` en jeu. Les joueurs bloqués se retrouvent en bas des Messages, d'où les débloquer.
+- Clic droit sur un ami de l'accueil : écrire, voir son profil, le rejoindre, couper ses
+  notifications, le retirer ou le bloquer.
+- La page Amis du menu Clover en jeu cherche parmi tes amis, en ajoute par leur pseudo, répond
+  aux demandes reçues ou annule les tiennes, et change ton statut. Un clic droit sur un ami
+  propose de lui écrire, de le rejoindre, de couper ses notifications, de le retirer ou de le
+  bloquer.
 
 ## 0.8.2 (10 décembre 2026)
 

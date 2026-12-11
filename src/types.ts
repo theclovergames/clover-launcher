@@ -493,8 +493,20 @@ export type ChatMessage = {
 export type Conversation = { friend: ChatFriend; last: MessagePreview | null; unread: number; archived: boolean; muted: boolean; canWrite: boolean; isFriend: boolean };
 /** Demande d'ami en attente ; dates en millisecondes, elle expire d'elle-même à `expiresAt`. */
 export type FriendRequest = { uuid: string; name: string; at: number; expiresAt: number };
-/** `now` : heure du site ; `gifs` : recherche de GIF disponible ; `requests` : demandes d'amis en attente. */
-export type Inbox = { now: number; unread: number; gifs: boolean; conversations: Conversation[]; requests: { incoming: FriendRequest[]; outgoing: FriendRequest[] } };
+/**
+ * `now` : heure du site ; `gifs` : recherche de GIF disponible ; `requests` : demandes d'amis en attente ;
+ * `me` : statut choisi enregistré par le site (launcher, site ou jeu), `null` d'un site qui ne le garde pas encore.
+ */
+export type Inbox = {
+  now: number;
+  unread: number;
+  gifs: boolean;
+  conversations: Conversation[];
+  requests: { incoming: FriendRequest[]; outgoing: FriendRequest[] };
+  me: { availability: Availability; until: number | null } | null;
+};
+/** Joueur bloqué (`/ignore` en jeu) : ni ses messages ni ses demandes d'amis n'arrivent. */
+export type BlockedPlayer = { uuid: string; name: string };
 /** Évènement du flux des messages (`watch_messages`) : boîte changée, ou amis en train d'écrire. */
 export type InboxEvent = { kind: "change" } | { kind: "typing"; friends: string[] };
 /** Une page de conversation ; `updates` : messages modifiés ou supprimés depuis la page précédente. */
@@ -513,8 +525,8 @@ export type Thread = {
 };
 /** Temps qu'il fait chez le joueur (relais Clover, MET Norway), pour le ciel de l'accueil. */
 export type Weather = { sky: "clear" | "fair" | "cloudy" | "overcast" | "fog" | "rain" | "storm" | "snow"; heavy: boolean; temperature: number | null };
-/** Lien du compte actif avec un autre joueur : demande `outgoing` envoyée, `incoming` reçue. */
-export type Relation = "self" | "friend" | "outgoing" | "incoming" | "none";
+/** Lien du compte actif avec un autre joueur : demande `outgoing` envoyée, `incoming` reçue, `blocked` que le compte actif a bloqué. */
+export type Relation = "self" | "friend" | "outgoing" | "incoming" | "blocked" | "none";
 /** Profil d'un autre joueur (`/api/launcher/players`) : sans crédits, pièces ni amis, présence réservée à ses amis. */
 export type OtherPlayer = { uuid: string; name: string; relation: Relation; canRequest: boolean; stats: PlayerStats };
 /** Résultat d'une demande d'ami : `accepted` si ce joueur avait déjà demandé. */

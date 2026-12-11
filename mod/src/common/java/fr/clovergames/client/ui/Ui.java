@@ -31,13 +31,16 @@ final class Ui {
     private static final class Hit {
         final int x0, y0, x1, y1;
         final Runnable action;
+        /** Clic droit plutôt que gauche. */
+        final boolean right;
 
-        Hit(int x0, int y0, int x1, int y1, Runnable action) {
+        Hit(int x0, int y0, int x1, int y1, Runnable action, boolean right) {
             this.x0 = x0;
             this.y0 = y0;
             this.x1 = x1;
             this.y1 = y1;
             this.action = action;
+            this.right = right;
         }
     }
 
@@ -95,8 +98,12 @@ final class Ui {
         }
 
         boolean click(double x, double y) {
+            return click(x, y, false);
+        }
+
+        boolean click(double x, double y, boolean right) {
             for (Hit hit : list) {
-                if (x >= hit.x0 && x < hit.x1 && y >= hit.y0 && y < hit.y1) {
+                if (hit.right == right && x >= hit.x0 && x < hit.x1 && y >= hit.y0 && y < hit.y1) {
                     hit.action.run();
                     return true;
                 }
@@ -111,8 +118,13 @@ final class Ui {
 
     /** Zone cliquable sans dessin ; renvoie le survol. */
     boolean area(int x, int y, int w, int h, Runnable action) {
-        hits.add(new Hit(x, y, x + w, y + h, action));
+        hits.add(new Hit(x, y, x + w, y + h, action, false));
         return over(x, y, w, h);
+    }
+
+    /** Zone du clic droit (menu contextuel), sans dessin. */
+    void context(int x, int y, int w, int h, Runnable action) {
+        hits.add(new Hit(x, y, x + w, y + h, action, true));
     }
 
     /** Contour noir à coins en escalier d'1 px, sans recouvrement (les fonds translucides restent nets). */

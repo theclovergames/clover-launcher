@@ -1,6 +1,7 @@
 import { ArrowRight, Trophy, Users, Wrench } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import type { FriendMenuActions } from "@/components/FriendMenu";
 import { FriendRow } from "@/components/FriendRow";
 import { HomeSky } from "@/components/HomeSky";
 import type { Scene } from "@/lib/appearance";
@@ -80,6 +81,8 @@ type Props = {
   onJoinFriend?: (code: string) => void;
   /** Ouvre le profil d'un ami. */
   onOpenPlayer?: (name: string) => void;
+  /** Clic droit sur un ami : ses actions des Messages (notifications, retirer, bloquer). */
+  friendMenu?: (friend: ChatFriend) => FriendMenuActions | undefined;
   /** Lien de la carte des amis : page Messages. */
   onOpenFriends?: () => void;
   /** Encart « Joue à plusieurs » de la carte des amis : page Classement. */
@@ -129,7 +132,7 @@ function FriendsInvite({ onOpen, className }: { onOpen?: () => void; className?:
 }
 
 /** Amis, sous l'activité quand la fenêtre est large : où ils sont, les rejoindre, leur écrire. */
-function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOpenPlayer, onOpenFriends, onOpenLeaderboard }: { friends: ChatFriend[] | null; modes: ModeStatus[]; busy: boolean; onPlay: (mode: string) => void; onJoinFriend?: (code: string) => void; onWrite?: (friend: string) => void; onOpenPlayer?: (name: string) => void; onOpenFriends?: () => void; onOpenLeaderboard?: () => void }) {
+function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: { friends: ChatFriend[] | null; modes: ModeStatus[]; busy: boolean; onPlay: (mode: string) => void; onJoinFriend?: (code: string) => void; onWrite?: (friend: string) => void; onOpenPlayer?: (name: string) => void; friendMenu?: (friend: ChatFriend) => FriendMenuActions | undefined; onOpenFriends?: () => void; onOpenLeaderboard?: () => void }) {
   const online = friends?.filter((friend) => shownStatus(friend)).length ?? 0;
   return (
     <section aria-labelledby="home-friends-title" className="tile flex min-h-40 flex-1 flex-col gap-3 p-4">
@@ -168,6 +171,7 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
                 onJoinHosting={onJoinFriend}
                 onWrite={onWrite && (() => onWrite(friend.uuid))}
                 onOpen={onOpenPlayer && (() => onOpenPlayer(friend.name))}
+                menu={friendMenu?.(friend)}
               />
             ))}
           </ul>
@@ -184,7 +188,7 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
  * les articles, colonne qui défile si la fenêtre manque de hauteur ; fenêtre large (plein écran),
  * deux colonnes : l'activité et les amis, puis les articles et le vote.
  */
-export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, onOpenFriends, onOpenLeaderboard }: Props) {
+export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
   const skin = useHeroSkin();
   const busy = modesBusy ?? play.kind !== "ready";
   const current = instances.find((entry) => entry.id === selectedInstance) ?? instances[0];
@@ -252,7 +256,7 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
               {sessions?.length === 0 && <p className="text-[10px] leading-relaxed text-muted-foreground">Lance une partie : elle apparaîtra ici une fois terminée.</p>}
             </section>
             <div className="hidden min-h-0 flex-1 flex-col min-[1600px]:flex">
-              <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
+              <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} friendMenu={friendMenu} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
             </div>
           </div>
           <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">

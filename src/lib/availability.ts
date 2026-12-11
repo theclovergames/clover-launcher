@@ -54,6 +54,16 @@ export function saveStatus(owner: string, status: ChosenStatus) {
   }
 }
 
+/**
+ * Statut du compte actif : celui enregistré par le site (`saved`, choisi dans le launcher, sur le site
+ * ou en jeu) s'il le donne, sinon celui gardé dans le launcher (site qui ne l'enregistre pas encore).
+ * Échu : « En ligne ».
+ */
+export function currentStatus(saved: ChosenStatus | null | undefined, local: ChosenStatus, now = Date.now()): ChosenStatus {
+  if (!saved) return local;
+  return saved.until !== null && saved.until <= now ? ONLINE : saved;
+}
+
 /** Ce qu'on voit d'un ami : son statut du launcher, sinon « En ligne » s'il joue ; `null` hors ligne. */
 export function shownStatus(friend: Pick<ChatFriend, "online" | "availability">): Exclude<Availability, "invisible"> | null {
   return friend.availability ?? (friend.online ? "online" : null);

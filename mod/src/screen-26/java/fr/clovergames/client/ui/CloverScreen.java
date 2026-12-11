@@ -47,7 +47,7 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        return event.button() == InputConstants.MOUSE_BUTTON_LEFT && menu.click(event.x(), event.y());
+        return menu.click(event.x(), event.y(), event.button());
     }
 
     @Override

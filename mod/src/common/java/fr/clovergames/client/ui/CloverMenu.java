@@ -1,5 +1,6 @@
 package fr.clovergames.client.ui;
 
+import com.google.gson.JsonObject;
 import fr.clovergames.client.Accounts;
 import fr.clovergames.client.Chat;
 import fr.clovergames.client.Compat;
@@ -14,8 +15,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -47,7 +50,28 @@ public final class CloverMenu {
         }
     }
 
-    private enum Dialog { CONFIRM, SETTINGS, INVITE, PICTURE, RULES }
+    /** `MENU` (clic droit sur un ami) et `STATUS` (choix du statut) : menus surgissants, sans voile. */
+    private enum Dialog { CONFIRM, SETTINGS, INVITE, PICTURE, RULES, ADD, MENU, STATUS }
+
+    /**
+     * Ligne d'un menu surgissant : pastille de statut (`dot`, 0 : aucune), précision en dessous
+     * (`hint`, ou aucune), rouge si `danger`, grisée sans `run`.
+     */
+    private static final class Item {
+        final String label, hint;
+        final int dot;
+        final boolean danger, checked;
+        final Runnable run;
+
+        Item(String label, int dot, boolean danger, boolean checked, String hint, Runnable run) {
+            this.label = label;
+            this.dot = dot;
+            this.danger = danger;
+            this.checked = checked;
+            this.hint = hint;
+            this.run = run;
+        }
+    }
 
     /** Confirmation : titre, deux lignes, bouton rouge ; « Annuler » revient à `back`. */
     private static final class Confirm {
@@ -73,7 +97,15 @@ public final class CloverMenu {
     private static final String[] MODE_LABELS = {"Survie", "Créatif", "Aventure", "Spectateur"};
     private static final Difficulty[] DIFFICULTIES = {Difficulty.PEACEFUL, Difficulty.EASY, Difficulty.NORMAL, Difficulty.HARD};
     private static final String[] DIFFICULTY_LABELS = {"Paisible", "Facile", "Normale", "Difficile"};
-    private static final int QUERY_MAX = 16;
+    private static final int QUERY_MAX = 16, POP_ROW = 16;
+    /** Statuts qu'on peut se choisir, comme dans le launcher et sur le site. */
+    private static final String[] STATUSES = {"online", "busy", "away", "invisible"};
+    private static final String[] STATUS_LABELS = {"En ligne", "Occupé", "Absent", "Invisible"};
+    private static final String[] STATUS_HINTS = {null, "Pas de son ni de bulle", null, "Hors ligne pour tes amis"};
+    private static final long[] DURATIONS = {15 * 60_000L, 3_600_000L, 8 * 3_600_000L, 24 * 3_600_000L, 72 * 3_600_000L, 0};
+    private static final String[] DURATION_LABELS = {"Pendant 15 minutes", "Pendant 1 heure", "Pendant 8 heures", "Pendant 24 heures", "Pendant 3 jours", "Jusqu'à ce que je le change"};
+    /** Pseudo Minecraft, comme le vérifie le site. */
+    private static final String PLAYER_NAME = "[A-Za-z0-9_]{3,16}";
     private static final int KEY_ENTER = 257, KEY_BACKSPACE = 259, KEY_RIGHT = 262, KEY_LEFT = 263, KEY_KP_ENTER = 335;
 
     private final Minecraft minecraft = Minecraft.getInstance();
@@ -101,6 +133,22 @@ public final class CloverMenu {
     /** Recherche et défilement de la fenêtre d'invitation. */
     private String query = "";
     private int inviteScroll;
+    /** Recherche de la page Amis. */
+    private String search = "";
+    /** Fenêtre « Ajouter un ami » : pseudo tapé, réponse du site (`addError` : refus), envoi en cours. */
+    private String addName = "", addResult;
+    private boolean addError, adding;
+    /** Ami du menu du clic droit, statut dont on choisit la durée, et l'angle des menus surgissants. */
+    private Friends.Friend menuFor;
+    private String statusPick;
+    private int popX, popY;
+    /** Dernier clic, où s'ouvre le menu du clic droit. */
+    private int clickX, clickY;
+    /** Joueurs (UUID) dont une action attend le site : leurs boutons sont inertes. */
+    private final Set<String> pending = new HashSet<>();
+    /** Échec d'une action, affiché quelques secondes en bas de la page Amis. */
+    private String notice;
+    private long noticeAt;
     /** Conversation ouverte dans la page Amis, son brouillon, et les messages sautés depuis le bas. */
     private Friends.Friend chatWith;
     private String draft = "";
@@ -338,8 +386,15 @@ public final class CloverMenu {
         ui.c.text(text, x + 5, y + 4, Ui.PAPER, false);
     }
 
-    public boolean click(double x, double y) {
-        return hits.click(x, y);
+    /** Clic gauche (`button` 0) ou droit (1) ; un clic droit ferme le menu surgissant ouvert. */
+    public boolean click(double x, double y, int button) {
+        clickX = (int) x;
+        clickY = (int) y;
+        if (button == 1 && (dialog == Dialog.MENU || dialog == Dialog.STATUS)) {
+            dialog = null;
+            return true;
+        }
+        return (button == 0 || button == 1) && hits.click(x, y, button == 1);
     }
 
     /** Molette : un élément par cran, dans la fenêtre d'invitation si elle est ouverte. */
@@ -353,17 +408,31 @@ public final class CloverMenu {
         return true;
     }
 
-    /** Caractères tapés : le message du chat, ou la recherche de la fenêtre d'invitation. */
-    /** Une saisie de texte est ouverte (chat, recherche d'invitation). */
+    /** Une saisie de texte est ouverte (chat, recherche d'amis ou d'invitation, pseudo à ajouter). */
     public boolean typing() {
-        return dialog == null && chatWith != null || dialog == Dialog.INVITE;
+        return dialog == null && (chatWith != null || tab == Tab.FRIENDS) || dialog == Dialog.INVITE || dialog == Dialog.ADD;
     }
 
+    /** Caractères tapés : le message du chat, une recherche, ou le pseudo à ajouter. */
     public boolean type(String typed) {
         if (dialog == null && chatWith != null) {
             for (char ch : typed.toCharArray()) {
                 if (ch >= ' ' && ch != '§' && ch != 127 && draft.length() < Chat.BODY_MAX) draft += ch;
             }
+            return true;
+        }
+        if (dialog == Dialog.ADD) {
+            for (char ch : typed.toCharArray()) {
+                if ((ch < 128 && Character.isLetterOrDigit(ch) || ch == '_') && addName.length() < 16) addName += ch;
+            }
+            addResult = null;
+            return true;
+        }
+        if (dialog == null && tab == Tab.FRIENDS) {
+            for (char ch : typed.toCharArray()) {
+                if (ch >= ' ' && ch != '§' && ch != 127 && search.length() < QUERY_MAX) search += ch;
+            }
+            scroll = 0;
             return true;
         }
         if (dialog != Dialog.INVITE) return false;
@@ -392,6 +461,17 @@ public final class CloverMenu {
             if (!query.isEmpty()) query = query.substring(0, query.length() - 1);
             return true;
         }
+        if (dialog == Dialog.ADD) {
+            if (key == KEY_BACKSPACE && !addName.isEmpty()) addName = addName.substring(0, addName.length() - 1);
+            else if (key == KEY_ENTER || key == KEY_KP_ENTER) sendRequest();
+            else return false;
+            return true;
+        }
+        if (dialog == null && chatWith == null && tab == Tab.FRIENDS && key == KEY_BACKSPACE) {
+            if (!search.isEmpty()) search = search.substring(0, search.length() - 1);
+            scroll = 0;
+            return true;
+        }
         if (dialog == Dialog.PICTURE && (key == KEY_LEFT || key == KEY_RIGHT)) {
             showPicture(picture + (key == KEY_LEFT ? -1 : 1));
             return true;
@@ -405,6 +485,7 @@ public final class CloverMenu {
         else if (dialog == Dialog.CONFIRM) dialog = confirm.back;
         else if (dialog != null) dialog = null;
         else if (chatWith != null) closeChat();
+        else if (tab == Tab.FRIENDS && !search.isEmpty()) search = "";
         else show.accept(parent);
     }
 
@@ -423,6 +504,7 @@ public final class CloverMenu {
     private void select(Tab item) {
         tab = item;
         scroll = 0;
+        search = "";
         if (item == Tab.CAPTURES) loadCaptures();
         if (item == Tab.WARDROBE && !Wardrobe.loaded()) Wardrobe.refresh();
     }
@@ -441,8 +523,12 @@ public final class CloverMenu {
         else if (tab == Tab.CAPTURES) captures(ui, x, M, w, h);
         else wardrobe(ui, x, M, w, h);
         if (gate || dialog != null) canvas.above(() -> {
-            canvas.fill(0, 0, width, height, 0x99000000);
+            boolean popover = !gate && (dialog == Dialog.MENU || dialog == Dialog.STATUS);
+            if (!popover) canvas.fill(0, 0, width, height, 0x99000000);
             if (gate) terms(top, width, height);
+            else if (dialog == Dialog.MENU) popover(top, width, height, friendMenu());
+            else if (dialog == Dialog.STATUS) popover(top, width, height, statusMenu());
+            else if (dialog == Dialog.ADD) addFriend(top, width, height);
             else if (dialog == Dialog.CONFIRM) confirm(top, width, height);
             else if (dialog == Dialog.SETTINGS) settings(top, width, height);
             else if (dialog == Dialog.INVITE) invite(top, width, height);
@@ -505,14 +591,17 @@ public final class CloverMenu {
             chat(ui, x, y, w, h);
             return;
         }
-        List<Friends.Friend> list = Friends.friends();
-        int joinable = Friends.joinable(), online = 0;
-        for (Friends.Friend friend : list) if (friend.status != null) online++;
-        String status = !Friends.loaded() || Friends.friendsError() != null || list.isEmpty() ? null
-                : joinable > 0 ? joinable + (joinable > 1 ? " JOIGNABLES" : " JOIGNABLE") : online + " EN LIGNE";
-        int top = header(ui, x, y, w, "friends", Ui.LEAF_HI, "Amis", status, joinable > 0 ? Ui.LEAF_HI : Ui.LICHEN);
+        // Relue toutes les 15 s tant que la page est ouverte : demandes, statuts et serveurs des amis.
+        if (Friends.loaded() && Friends.stale(15_000)) Friends.refresh(() -> {});
+        int top = header(ui, x, y, w, "friends", Ui.LEAF_HI, "Amis", null, 0);
+        statusButton(ui, x + w - 8, y + 5);
         int bottom = footer(ui, x, y, w, h);
+        int refresh = ui.buttonWidth("Actualiser", "refresh");
         ui.button(x + 8, bottom, "Actualiser", "refresh", Friends.loading() ? null : act(() -> Friends.refresh(() -> {})));
+        boolean failed = notice != null && System.currentTimeMillis() - noticeAt < 6_000;
+        String hint = failed ? notice : "Clic droit sur un ami : plus d'actions";
+        int hintRoom = w - 16 - refresh - ui.buttonWidth("Retour", null) - 20;
+        if (hintRoom > 60) ui.c.text(ui.fit(hint, hintRoom), x + 18 + refresh, bottom + 4, failed ? Ui.BERRY : Ui.alpha(Ui.LICHEN, 0x99), false);
         int listBottom = bottom - 8, room = listBottom - top;
         if (!Friends.loaded()) {
             empty(ui, x, top, w, room, "friends", true, "Chargement de tes amis…", Ui.PAPER, null);
@@ -522,31 +611,56 @@ public final class CloverMenu {
             empty(ui, x, top, w, room, "x", false, "Amis indisponibles", Ui.BERRY, Friends.friendsError());
             return;
         }
-        if (list.isEmpty()) {
-            empty(ui, x, top, w, room, "friends", false, "Pas encore d'amis Clover", Ui.PAPER, "Ajoute-les depuis le launcher, ils apparaîtront ici.");
+        int add = ui.buttonWidth("Ajouter", "plus");
+        ui.field(x + 8, top - 2, w - 16 - add - 6, search, "Rechercher un ami…", "search");
+        ui.button(x + w - 8 - add, top - 1, "Ajouter", "plus", act(this::openAdd));
+        top += 22;
+        room = listBottom - top;
+        // Demandes reçues, puis les amis dans l'ordre du launcher (joignables, en ligne, hors ligne),
+        // puis les demandes envoyées.
+        String q = search.toLowerCase(Locale.ROOT);
+        List<Object> incoming = new ArrayList<>(), outgoing = new ArrayList<>(), joinable = new ArrayList<>(), online = new ArrayList<>(), offline = new ArrayList<>();
+        for (Friends.Request request : Friends.requests()) {
+            if (request.name.toLowerCase(Locale.ROOT).contains(q)) (request.incoming ? incoming : outgoing).add(request);
+        }
+        for (Friends.Friend friend : Friends.friends()) {
+            if (friend.name.toLowerCase(Locale.ROOT).contains(q)) (friend.joinable() ? joinable : friend.status != null ? online : offline).add(friend);
+        }
+        List<Object> items = new ArrayList<>();
+        section(items, "Demandes reçues", incoming);
+        section(items, "Joignables maintenant", joinable);
+        section(items, "En ligne", online);
+        section(items, "Hors ligne", offline);
+        section(items, "Demandes envoyées", outgoing);
+        if (items.isEmpty()) {
+            boolean none = q.isEmpty();
+            empty(ui, x, top, w, room, none ? "friends" : "search", false, none ? "Pas encore d'amis Clover" : "Personne ne correspond à « " + search + " »", Ui.PAPER, none ? "Ajoute un ami avec son pseudo." : null);
             return;
         }
-        // Sections dans l'ordre du launcher : joignables, en ligne, hors ligne.
-        List<Object> items = new ArrayList<>();
-        String last = null;
-        for (Friends.Friend friend : list) {
-            String group = friend.joinable() ? "Joignables maintenant" : friend.status != null ? "En ligne" : "Hors ligne";
-            if (!group.equals(last)) items.add(last = group);
-            items.add(friend);
-        }
-        scroll = list(ui, items, scroll, x + 6, top, w - 16, listBottom, ROW, joinable > 0, (friend, ry) -> row(ui, friend, x + 6, ry, w - 16));
+        boolean highlight = !incoming.isEmpty() || !joinable.isEmpty();
+        scroll = list(ui, items, scroll, x + 6, top, w - 16, listBottom, ROW, highlight, (item, ry) -> {
+            if (item instanceof Friends.Request) requestRow(ui, (Friends.Request) item, x + 6, ry, w - 16);
+            else row(ui, (Friends.Friend) item, x + 6, ry, w - 16);
+        });
         ui.scrollbar(x + w - 7, top, room, scroll, shown, items.size());
     }
 
+    /** Section « Titre · nombre » suivie de ses lignes, si elle en a. */
+    private static void section(List<Object> items, String title, List<Object> rows) {
+        if (rows.isEmpty()) return;
+        items.add(title + " · " + rows.size());
+        items.addAll(rows);
+    }
+
     private interface Row {
-        void draw(Friends.Friend friend, int y);
+        void draw(Object item, int y);
     }
 
     /** Éléments affichés par le dernier appel de `list`, pour la barre de défilement. */
     private int shown;
 
     /**
-     * Liste à sections (`String`) et amis, à partir de `first` (ramené dans les bornes, renvoyé),
+     * Liste à sections (`String`) et lignes, à partir de `first` (ramené dans les bornes, renvoyé),
      * jusqu'à `bottom` ; la première section en vert si `highlight`.
      */
     private int list(Ui ui, List<Object> items, int first, int x, int top, int w, int bottom, int rowHeight, boolean highlight, Row row) {
@@ -562,9 +676,10 @@ public final class CloverMenu {
         for (int i = first; i < items.size(); i++, shown++) {
             Object item = items.get(i);
             int ih = item instanceof String ? SECTION : rowHeight;
-            if (iy + ih > bottom) break;
+            // Un titre de section sans place pour sa première ligne attend le défilement.
+            if (iy + ih > bottom || item instanceof String && iy + ih + rowHeight > bottom) break;
             if (item instanceof String) ui.section((String) item, x + 4, iy + 2, w - 10, i == 0 && highlight ? Ui.LEAF_HI : Ui.LICHEN);
-            else row.draw((Friends.Friend) item, iy);
+            else row.draw(item, iy);
             iy += ih;
         }
         return first;
@@ -585,9 +700,10 @@ public final class CloverMenu {
         String unread = friend.unread > 99 ? "99+" : friend.unread > 0 ? String.valueOf(friend.unread) : null;
         int pill = unread == null ? 0 : ui.c.width(unread) + 6;
         if (unread != null) {
+            // Notifications coupées : pastille grise.
             int px = x + w - join - pill - 6;
-            ui.c.fill(px, y + 7, px + pill, y + 18, Ui.BERRY);
-            ui.c.text(unread, px + 3, y + 9, Ui.PAPER, false);
+            ui.c.fill(px, y + 7, px + pill, y + 18, friend.muted ? Ui.ROOT : Ui.BERRY);
+            ui.c.text(unread, px + 3, y + 9, friend.muted ? Ui.LICHEN : Ui.PAPER, false);
         }
         int tx = x + 32, room = w - 32 - join - (pill > 0 ? pill + 6 : 0) - 6;
         ui.c.text(ui.fit("§l" + friend.name, room), tx, y + 4, offline ? Ui.LICHEN : Ui.PAPER, false);
@@ -601,6 +717,215 @@ public final class CloverMenu {
         }
         // Après le bouton : un clic dessus le garde, ailleurs sur la ligne il ouvre le chat.
         ui.area(x, y, w, h, act(() -> openChat(friend)));
+        ui.context(x, y, w, h, () -> openFriendMenu(friend));
+    }
+
+    /** Demande reçue (Accepter, Refuser) ou envoyée (Annuler). */
+    private void requestRow(Ui ui, Friends.Request request, int x, int y, int w) {
+        int h = ROW - 2;
+        if (ui.over(x, y, w, h)) ui.c.fill(x, y, x + w, y + h, 0x0CF1ECE2);
+        ui.head(request.name, x + 8, y + 4, 2, 0);
+        boolean busy = pending.contains(request.uuid);
+        int right = x + w - 4, buttons;
+        if (request.incoming) {
+            int no = ui.buttonWidth("", "x"), yes = ui.buttonWidth("Accepter", "check");
+            if (ui.button(right - no, y + 4, "", "x", busy ? null : act(() -> answer(request, "decline")))) ui.tip("Refuser");
+            ui.button(right - no - 4 - yes, y + 4, "Accepter", "check", busy ? null : act(() -> answer(request, "accept")));
+            buttons = no + 4 + yes;
+        } else {
+            buttons = ui.buttonWidth("Annuler", null);
+            ui.button(right - buttons, y + 4, "Annuler", null, busy ? null : act(() -> answer(request, "cancel")));
+        }
+        int room = w - 32 - buttons - 10;
+        ui.c.text(ui.fit("§l" + request.name, room), x + 32, y + 4, Ui.PAPER, false);
+        ui.c.text(ui.fit(request.incoming ? "Veut devenir ton ami" : "Demande envoyée", room), x + 32, y + 14, Ui.alpha(Ui.LICHEN, 0xB0), false);
+    }
+
+    /** Accepter, refuser ou annuler une demande d'ami. */
+    private void answer(Friends.Request request, String action) {
+        JsonObject body = new JsonObject();
+        body.addProperty("action", action);
+        pending.add(request.uuid);
+        Friends.act("POST", "/api/launcher/friends/requests/" + request.uuid, body, error -> {
+            pending.remove(request.uuid);
+            failed(error);
+        });
+    }
+
+    /** Échec d'une action, affiché en bas de la page Amis ; rien si elle a réussi. */
+    private void failed(String error) {
+        if (error == null) return;
+        notice = error;
+        noticeAt = System.currentTimeMillis();
+    }
+
+    /** Bouton du statut choisi, à droite de l'en-tête (`right` : son bord droit) ; absent si le site ne le donne pas. */
+    private void statusButton(Ui ui, int right, int y) {
+        String status = Friends.status();
+        if (status == null) return;
+        String label = STATUS_LABELS[Math.max(0, Arrays.asList(STATUSES).indexOf(status))];
+        int bw = ui.c.width(label) + 22, bx = right - bw;
+        boolean hover = ui.area(bx, y, bw, 16, act(() -> {
+            statusPick = null;
+            popX = bx + bw;
+            popY = y + 18;
+            dialog = Dialog.STATUS;
+        }));
+        ui.block(bx, y, bw, 16, hover, true);
+        statusDot(ui, bx + 6, y + 5, status);
+        ui.label(label, bx + 16, y + 4, true);
+        long until = Friends.statusUntil();
+        if (hover) ui.tip(until > 0 ? label + " " + until(until) + " · changer de statut" : "Changer de statut");
+    }
+
+    private static void statusDot(Ui ui, int x, int y, String status) {
+        ui.c.fill(x, y, x + 6, y + 6, Ui.INK);
+        ui.c.fill(x + 1, y + 1, x + 5, y + 5, "invisible".equals(status) ? Ui.LICHEN : dot(status));
+    }
+
+    /** « jusqu'à 18:30 », ou « jusqu'au 14/12 à 18:30 » un autre jour. */
+    private static String until(long millis) {
+        Date at = new Date(millis);
+        String day = new SimpleDateFormat("dd/MM", Locale.FRANCE).format(at), hour = new SimpleDateFormat("HH:mm", Locale.FRANCE).format(at);
+        return day.equals(new SimpleDateFormat("dd/MM", Locale.FRANCE).format(new Date())) ? "jusqu'à " + hour : "jusqu'au " + day + " à " + hour;
+    }
+
+    /** Statuts, puis, pour Occupé, Absent ou Invisible, la durée. */
+    private List<Item> statusMenu() {
+        List<Item> items = new ArrayList<>();
+        String current = Friends.status();
+        if (statusPick == null) {
+            for (int i = 0; i < STATUSES.length; i++) {
+                String status = STATUSES[i];
+                Runnable pick = i == 0 ? () -> Friends.setStatus("online", 0, this::failed) : () -> {
+                    statusPick = status;
+                    dialog = Dialog.STATUS;
+                };
+                items.add(new Item(STATUS_LABELS[i], "invisible".equals(status) ? Ui.LICHEN : dot(status), false, status.equals(current), STATUS_HINTS[i], pick));
+            }
+            return items;
+        }
+        String label = STATUS_LABELS[Arrays.asList(STATUSES).indexOf(statusPick)];
+        items.add(new Item(label + " :", 0, false, false, null, null));
+        String chosen = statusPick;
+        for (int i = 0; i < DURATIONS.length; i++) {
+            long duration = DURATIONS[i];
+            items.add(new Item(DURATION_LABELS[i], 0, false, false, null, () -> Friends.setStatus(chosen, duration == 0 ? 0 : System.currentTimeMillis() + duration, this::failed)));
+        }
+        return items;
+    }
+
+    private void openFriendMenu(Friends.Friend friend) {
+        menuFor = friend;
+        popX = clickX;
+        popY = clickY;
+        dialog = Dialog.MENU;
+    }
+
+    /** Menu du clic droit sur un ami : écrire, rejoindre, notifications, retirer, bloquer. */
+    private List<Item> friendMenu() {
+        Friends.Friend friend = menuFor;
+        List<Item> items = new ArrayList<>();
+        items.add(new Item("Écrire", 0, false, false, null, () -> openChat(friend)));
+        if (friend.joinable()) {
+            boolean inGame = minecraft.level != null;
+            items.add(new Item("Rejoindre", 0, false, false, inGame ? "Quitte d'abord ta partie" : null, inGame ? null : () -> join(friend)));
+        }
+        JsonObject mute = new JsonObject();
+        mute.addProperty("muted", !friend.muted);
+        items.add(new Item(friend.muted ? "Rétablir les notifications" : "Couper les notifications", 0, false, false, null,
+                () -> Friends.act("POST", "/api/launcher/messages/" + friend.uuid + "/state", mute, this::failed)));
+        items.add(new Item("Retirer des amis", 0, true, false, null, () -> ask(new Confirm("Retirer " + friend.name + " de tes amis ?",
+                "Votre conversation reste lisible.", "Il faudra une nouvelle demande d'ami.", "Retirer",
+                () -> Friends.act("DELETE", "/api/launcher/friends/" + friend.uuid, null, this::failed), null))));
+        items.add(new Item("Bloquer", 0, true, false, null, () -> ask(new Confirm("Bloquer " + friend.name + " ?",
+                "Ni amitié, ni messages, ni demandes.", "Comme /ignore en jeu.", "Bloquer",
+                () -> Friends.act("POST", "/api/launcher/blocks/" + friend.uuid, null, this::failed), null))));
+        return items;
+    }
+
+    /**
+     * Menu surgissant près de `popX, popY` (son bord droit s'il déborde), dans l'écran ; un clic
+     * ailleurs le ferme. Les actions rouges sous un filet.
+     */
+    private void popover(Ui ui, int width, int height, List<Item> items) {
+        int w = 0, h = 6;
+        for (Item item : items) {
+            w = Math.max(w, Math.max(ui.c.width(item.label), item.hint == null ? 0 : ui.c.width(item.hint)));
+            h += rowHeight(item);
+        }
+        w += 34;
+        int x = popX + w > width - 4 ? popX - w : popX, y = popY + h > height - 4 ? popY - h : popY;
+        x = Math.max(4, Math.min(x, width - w - 4));
+        y = Math.max(4, Math.min(y, height - h - 4));
+        ui.panel(x, y, w, h, Ui.BARK);
+        boolean danger = false;
+        int iy = y + 3;
+        for (Item item : items) {
+            int ih = rowHeight(item);
+            if (item.danger && !danger) ui.hline(x + 4, x + w - 4, iy, Ui.ROOT);
+            danger = item.danger;
+            boolean hover = item.run != null && ui.area(x + 2, iy, w - 4, ih, act(() -> {
+                dialog = null;
+                item.run.run();
+            }));
+            if (hover) ui.c.fill(x + 2, iy, x + w - 2, iy + ih, 0x1CF1ECE2);
+            if (item.dot != 0) {
+                ui.c.fill(x + 8, iy + 5, x + 14, iy + 11, Ui.INK);
+                ui.c.fill(x + 9, iy + 6, x + 13, iy + 10, item.dot);
+            }
+            int color = item.run == null ? Ui.LICHEN : item.danger ? Ui.BERRY : Ui.PAPER;
+            ui.c.text(item.label, x + (item.dot != 0 ? 19 : 9), iy + 4, color, false);
+            if (item.hint != null) ui.c.text(item.hint, x + (item.dot != 0 ? 19 : 9), iy + 14, Ui.alpha(Ui.LICHEN, 0xB0), false);
+            if (item.checked) ui.icon("check", x + w - 15, iy + 4, Ui.LEAF_HI, 1);
+            iy += ih;
+        }
+        ui.area(0, 0, width, height, () -> dialog = null);
+    }
+
+    private static int rowHeight(Item item) {
+        return item.hint == null ? POP_ROW : POP_ROW + 9;
+    }
+
+    private void openAdd() {
+        addName = "";
+        addResult = null;
+        dialog = Dialog.ADD;
+    }
+
+    /** Fenêtre « Ajouter un ami » : un pseudo, puis la réponse du site sous le champ. */
+    private void addFriend(Ui ui, int width, int height) {
+        int w = Math.min(width - 20, 260), h = 104;
+        int[] at = window(ui, width, height, w, h, "plus", Ui.LEAF_HI, "Ajouter un ami");
+        int x = at[0], y = at[1];
+        ui.c.text(ui.fit("Pseudo d'un joueur venu sur Clover.", w - 24), x + 12, y + 28, Ui.LICHEN, false);
+        ui.field(x + 12, y + 40, w - 24, addName, "Pseudo Minecraft", null);
+        if (addResult != null) ui.c.text(ui.fit(addResult, w - 24), x + 12, y + 63, addError ? Ui.BERRY : Ui.LEAF_HI, false);
+        int send = ui.buttonWidth(adding ? "Envoi…" : "Envoyer", adding ? null : "plus");
+        boolean ready = !adding && addName.matches(PLAYER_NAME);
+        ui.button(x + w - 12 - send, y + h - 24, adding ? "Envoi…" : "Envoyer", adding ? null : "plus", ready ? act(this::sendRequest) : null);
+        ui.button(x + w - 12 - send - 8 - ui.buttonWidth("Fermer", null), y + h - 24, "Fermer", null, act(() -> dialog = null));
+    }
+
+    private void sendRequest() {
+        String name = addName.trim();
+        if (adding || !name.matches(PLAYER_NAME)) return;
+        adding = true;
+        JsonObject body = new JsonObject();
+        body.addProperty("name", name);
+        Friends.act("POST", "/api/launcher/friends/requests", body, error -> {
+            adding = false;
+            addError = error != null;
+            if (error != null) {
+                addResult = error;
+                return;
+            }
+            addName = "";
+            // Il m'avait déjà demandé : nous voilà amis.
+            boolean friends = false;
+            for (Friends.Friend friend : Friends.friends()) friends |= friend.name.equalsIgnoreCase(name);
+            addResult = friends ? "Vous êtes maintenant amis, " + name + " et toi." : "Demande envoyée à " + name + ".";
+        });
     }
 
     // Chat
@@ -1117,7 +1442,7 @@ public final class CloverMenu {
         }
         if (online.isEmpty() && offline.isEmpty()) {
             boolean none = Friends.friends().isEmpty();
-            empty(ui, x, top, w, bottom - top, none ? "friends" : "search", false, none ? "Pas encore d'amis Clover" : "Aucun ami ne correspond à « " + query + " »", Ui.PAPER, none ? "Ajoute-les depuis le launcher." : null);
+            empty(ui, x, top, w, bottom - top, none ? "friends" : "search", false, none ? "Pas encore d'amis Clover" : "Aucun ami ne correspond à « " + query + " »", Ui.PAPER, none ? "Ajoute-les depuis la page Amis." : null);
             return;
         }
         List<Object> items = new ArrayList<>();
@@ -1126,7 +1451,7 @@ public final class CloverMenu {
         if (!offline.isEmpty()) items.add("Hors ligne · " + offline.size());
         items.addAll(offline);
         boolean open = state == Friends.Host.OPEN;
-        inviteScroll = list(ui, items, inviteScroll, x + 8, top, w - 20, bottom - 2, INVITE_ROW, !online.isEmpty(), (friend, ry) -> inviteRow(ui, friend, x + 8, ry, w - 20, open));
+        inviteScroll = list(ui, items, inviteScroll, x + 8, top, w - 20, bottom - 2, INVITE_ROW, !online.isEmpty(), (friend, ry) -> inviteRow(ui, (Friends.Friend) friend, x + 8, ry, w - 20, open));
         ui.scrollbar(x + w - 9, top, bottom - 2 - top, inviteScroll, shown, items.size());
     }
 

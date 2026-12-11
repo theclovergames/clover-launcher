@@ -1,6 +1,5 @@
 package fr.clovergames.client.ui;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import fr.clovergames.client.Friends;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.Font;
@@ -35,7 +34,7 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        return event.button() == InputConstants.MOUSE_BUTTON_LEFT && menu.click(event.x(), event.y());
+        return menu.click(event.x(), event.y(), event.button());
     }
 
     @Override

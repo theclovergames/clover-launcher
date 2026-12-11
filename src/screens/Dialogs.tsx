@@ -1,5 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowRight, Check, Circle, Clock, Coins, Copy, Download, ExternalLink, Flag, FolderOpen, PenLine, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowRight, Ban, Check, Circle, Clock, Coins, Copy, Download, ExternalLink, Flag, FolderOpen, PenLine, RotateCcw, Trash2, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useEffect, useRef, useState } from "react";
 
@@ -329,7 +329,7 @@ export function NameDialog(props: {
  * `install` : rien n'est supprimé, le bouton est celui d'une installation.
  */
 /** `install` ou `pay` : action voulue (installer, payer en crédits ou en pièces), bouton de la couleur principale. */
-const confirmationIcons = { remove: Trash2, install: Download, pay: Coins, restore: RotateCcw };
+const confirmationIcons = { remove: Trash2, block: Ban, install: Download, pay: Coins, restore: RotateCcw };
 export type Confirmation = { title: string; description: string; detail?: string; confirm: string; onConfirm: () => void; action?: keyof typeof confirmationIcons };
 
 /**
@@ -424,7 +424,7 @@ export function ConfirmDialog({ ask, onClose }: { ask: Confirmation | null; onCl
               shown?.onConfirm();
               onClose();
             }}
-            className={cn(primaryButton, action === "remove" && "bg-destructive text-white")}
+            className={cn(primaryButton, (action === "remove" || action === "block") && "bg-destructive text-white")}
           >
             <Icon className="size-4" aria-hidden />
             {shown?.confirm}

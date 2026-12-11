@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
@@ -49,9 +50,11 @@ public final class Friends {
         public final String address;
         /** Messages non lus de cet ami. */
         public final int unread;
+        /** Notifications de sa conversation coupées. */
+        public final boolean muted;
 
         /** Ami d'une conversation du site (`/api/launcher/messages`), avec ses messages non lus. */
-        Friend(JsonObject json, int unread, String address) {
+        Friend(JsonObject json, int unread, boolean muted, String address) {
             uuid = json.get("uuid").getAsString();
             name = plain(json.get("name").getAsString());
             // Statut choisi dans son launcher, sinon simplement en ligne.
@@ -65,6 +68,7 @@ public final class Friends {
             minecraft = hosting == null ? null : hosting.get("minecraft").getAsString();
             world = hosting != null && hosting.has("world") && hosting.get("world").getAsBoolean();
             this.unread = unread;
+            this.muted = muted;
             this.address = address;
         }
 
@@ -74,6 +78,18 @@ public final class Friends {
 
         private static String string(JsonObject json, String key) {
             return json.has(key) && !json.get(key).isJsonNull() ? plain(json.get(key).getAsString()) : null;
+        }
+    }
+
+    /** Demande d'ami en attente : l'autre joueur, reçue de lui ou envoyée. */
+    public static final class Request {
+        public final String uuid, name;
+        public final boolean incoming;
+
+        Request(JsonObject json, boolean incoming) {
+            uuid = json.get("uuid").getAsString();
+            name = plain(json.get("name").getAsString());
+            this.incoming = incoming;
         }
     }
 
@@ -96,7 +112,12 @@ public final class Friends {
         return thread;
     });
     private static volatile List<Friend> friends = Collections.emptyList();
+    private static volatile List<Request> requests = Collections.emptyList();
+    /** Statut choisi, enregistré par le site (`null` : site qui ne le donne pas), et son échéance (0 : aucune). */
+    private static volatile String status;
+    private static volatile long statusUntil;
     private static volatile boolean loaded, loading;
+    private static volatile long loadedAt;
     private static volatile String friendsError;
     private static volatile Host host = Host.IDLE;
     private static volatile String code, hostError;
@@ -118,6 +139,26 @@ public final class Friends {
     /** Tous les amis, joignables d'abord (ordre du launcher). */
     public static List<Friend> friends() {
         return friends;
+    }
+
+    /** Demandes reçues puis envoyées, plus récentes d'abord. */
+    public static List<Request> requests() {
+        return requests;
+    }
+
+    /** Statut choisi (`online`, `busy`, `away`, `invisible`), `null` si le site ne le donne pas encore. */
+    public static String status() {
+        return status != null && statusUntil > 0 && statusUntil <= System.currentTimeMillis() ? "online" : status;
+    }
+
+    /** Échéance du statut en ms, 0 jusqu'à ce que le joueur le change. */
+    public static long statusUntil() {
+        return "online".equals(status()) ? 0 : statusUntil;
+    }
+
+    /** Liste relue il y a plus de `ms` ms. */
+    public static boolean stale(long ms) {
+        return !loading && System.currentTimeMillis() - loadedAt > ms;
     }
 
     public static int joinable() {
@@ -160,43 +201,94 @@ public final class Friends {
         loading = true;
         Minecraft minecraft = Minecraft.getInstance();
         LAUNCHER.execute(() -> {
-            List<Friend> found = new ArrayList<>();
-            try {
-                JsonObject inbox = Site.call(account(), "GET", "/api/launcher/messages", null).getAsJsonObject();
-                String version = FabricLoader.getInstance().getModContainer("minecraft").map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("");
-                for (JsonElement element : inbox.getAsJsonArray("conversations")) {
-                    JsonObject conversation = element.getAsJsonObject();
-                    // Anciens amis : leur historique reste dans le launcher.
-                    if (!conversation.has("isFriend") || !conversation.get("isFriend").getAsBoolean()) continue;
-                    JsonObject friend = conversation.getAsJsonObject("friend");
-                    JsonObject hosting = hosting(friend);
-                    String address = null;
-                    if (hosting != null && version.equals(hosting.get("minecraft").getAsString()) && Launcher.present()) {
-                        try {
-                            JsonObject join = new JsonObject();
-                            join.addProperty("code", hosting.get("code").getAsString());
-                            address = Launcher.call("join", join).getAsString();
-                        } catch (Exception e) {
-                            // Launcher fermé : l'ami reste dans la liste, sans Rejoindre.
-                        }
-                    }
-                    found.add(new Friend(friend, conversation.has("unread") ? conversation.get("unread").getAsInt() : 0, address));
-                }
-                // Joignables d'abord, puis en ligne, puis vus le plus récemment.
-                found.sort(Comparator.comparing((Friend friend) -> !friend.joinable())
-                        .thenComparing(friend -> friend.status == null)
-                        .thenComparing(friend -> -friend.lastSeen)
-                        .thenComparing(friend -> friend.name.toLowerCase(Locale.ROOT)));
-                friends = found;
-                friendsError = null;
-            } catch (Exception e) {
-                System.out.println("[cloverclient] amis non chargés : " + e);
-                friendsError = e.getMessage();
-            }
-            loaded = true;
-            loading = false;
+            load();
             minecraft.execute(done);
         });
+    }
+
+    /**
+     * Action sur le site (`/api/launcher/…`, `body` pour `POST`), puis la liste relue ; `done` sur le
+     * thread du jeu, avec l'erreur du site en français ou `null` si elle a réussi.
+     */
+    public static void act(String method, String path, JsonObject body, Consumer<String> done) {
+        Minecraft minecraft = Minecraft.getInstance();
+        loading = true;
+        LAUNCHER.execute(() -> {
+            String error = null;
+            try {
+                Site.call(account(), method, path, body);
+            } catch (Exception e) {
+                error = e.getMessage() != null ? e.getMessage() : "Le site ne répond pas.";
+            }
+            load();
+            String failure = error;
+            minecraft.execute(() -> done.accept(failure));
+        });
+    }
+
+    /** Statut choisi pour ses amis, `until` en ms (0 : jusqu'à ce qu'on le change) ; affiché tout de suite. */
+    public static void setStatus(String availability, long until, Consumer<String> done) {
+        JsonObject body = new JsonObject();
+        body.addProperty("availability", availability);
+        if (until > 0) body.addProperty("until", until);
+        status = availability;
+        statusUntil = until;
+        act("POST", "/api/launcher/availability", body, done);
+    }
+
+    /** Lit amis, demandes et statut sur le site ; sur le thread `LAUNCHER`. */
+    private static void load() {
+        List<Friend> found = new ArrayList<>();
+        try {
+            JsonObject inbox = Site.call(account(), "GET", "/api/launcher/messages", null).getAsJsonObject();
+            String version = FabricLoader.getInstance().getModContainer("minecraft").map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("");
+            for (JsonElement element : inbox.getAsJsonArray("conversations")) {
+                JsonObject conversation = element.getAsJsonObject();
+                // Anciens amis : leur historique reste dans le launcher.
+                if (!conversation.has("isFriend") || !conversation.get("isFriend").getAsBoolean()) continue;
+                JsonObject friend = conversation.getAsJsonObject("friend");
+                JsonObject hosting = hosting(friend);
+                String address = null;
+                if (hosting != null && version.equals(hosting.get("minecraft").getAsString()) && Launcher.present()) {
+                    try {
+                        JsonObject join = new JsonObject();
+                        join.addProperty("code", hosting.get("code").getAsString());
+                        address = Launcher.call("join", join).getAsString();
+                    } catch (Exception e) {
+                        // Launcher fermé : l'ami reste dans la liste, sans Rejoindre.
+                    }
+                }
+                boolean muted = conversation.has("muted") && conversation.get("muted").getAsBoolean();
+                found.add(new Friend(friend, conversation.has("unread") ? conversation.get("unread").getAsInt() : 0, muted, address));
+            }
+            List<Request> pending = new ArrayList<>();
+            JsonElement asked = inbox.get("requests");
+            if (asked != null && asked.isJsonObject()) {
+                for (String side : new String[] {"incoming", "outgoing"}) {
+                    JsonElement list = asked.getAsJsonObject().get(side);
+                    if (list != null && list.isJsonArray()) for (JsonElement request : list.getAsJsonArray()) pending.add(new Request(request.getAsJsonObject(), side.equals("incoming")));
+                }
+            }
+            requests = pending;
+            // Site qui n'enregistre pas encore le statut : pas de choix dans le menu.
+            JsonElement me = inbox.get("me");
+            JsonObject mine = me != null && me.isJsonObject() ? me.getAsJsonObject() : null;
+            status = mine != null && mine.has("availability") ? mine.get("availability").getAsString() : null;
+            statusUntil = mine != null && mine.has("until") && !mine.get("until").isJsonNull() ? mine.get("until").getAsLong() : 0;
+            // Joignables d'abord, puis en ligne, puis vus le plus récemment.
+            found.sort(Comparator.comparing((Friend friend) -> !friend.joinable())
+                    .thenComparing(friend -> friend.status == null)
+                    .thenComparing(friend -> -friend.lastSeen)
+                    .thenComparing(friend -> friend.name.toLowerCase(Locale.ROOT)));
+            friends = found;
+            friendsError = null;
+        } catch (Exception e) {
+            System.out.println("[cloverclient] amis non chargés : " + e);
+            friendsError = e.getMessage();
+        }
+        loaded = true;
+        loading = false;
+        loadedAt = System.currentTimeMillis();
     }
 
     public static Host host() {

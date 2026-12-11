@@ -31,7 +31,7 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
-        return button == 0 && menu.click(x, y);
+        return menu.click(x, y, button);
     }
 
     @Override

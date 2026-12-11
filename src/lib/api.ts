@@ -6,8 +6,9 @@ import { type Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { Instance, InstanceEntry, InstanceInput, InstanceKind, AvailableVersion, ContentEntry, ContentFolder, CreatorProject, CreatorRef, ModpackSelection, PlaySession } from "@/types";
 
 import type { Settings, SteamState } from "@/screens/SettingsScreen";
+import type { ChosenStatus } from "@/lib/availability";
 import type { ServerBackup, ServerEntry, ServerFile, ServerInput } from "@/lib/servers";
-import type { Availability, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
+import type { BlockedPlayer, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
 
 export type AccountRef = { uuid: string; name: string; skinUrl: string | null };
 
@@ -286,12 +287,17 @@ export const api = {
   answerFriendRequest: (player: string, action: "accept" | "decline" | "cancel") => invoke<void>("answer_friend_request", { player, action }),
   /** Retirer un ami, par son UUID ; la conversation reste, en lecture seule. */
   removeFriend: (friend: string) => invoke<void>("remove_friend", { friend }),
+  /** Joueurs bloqués (`/ignore` en jeu), par pseudo. */
+  blockedPlayers: () => invoke<BlockedPlayer[]>("blocked_players"),
+  /** Bloquer un joueur, par son UUID : le site retire l'amitié et les demandes en attente. */
+  blockPlayer: (player: string) => invoke<void>("block_player", { player }),
+  unblockPlayer: (player: string) => invoke<void>("unblock_player", { player }),
   /** Conversations avec les amis du compte actif (`messages.rs`), pour la page Messages et sa pastille. */
   messageConversations: () => invoke<Inbox>("message_conversations"),
   watchMessages: (watchId: number, onEvent: Channel<InboxEvent>) => invoke<void>("watch_messages", { watchId, onEvent }),
   stopWatchingMessages: (watchId: number) => invoke<void>("stop_watching_messages", { watchId }),
-  /** Statut choisi dans Messages, redit chaque minute (`set_availability`). */
-  setAvailability: (availability: Availability) => invoke<void>("set_availability", { availability }),
+  /** Statut choisi et son échéance ; `null` : simple signal de présence, redit chaque minute (`set_availability`). */
+  setAvailability: (status: ChosenStatus | null) => invoke<void>("set_availability", { availability: status?.availability ?? null, until: status?.until ?? null }),
   /** Page d'une conversation : les 50 derniers messages, ceux d'avant `before` ou d'après `after` ; `since` ajoute les modifiés. */
   messageThread: (friend: string, page: { before?: number; after?: number; since?: number } = {}) =>
     invoke<Thread>("message_thread", { friend, before: page.before ?? null, after: page.after ?? null, since: page.since ?? null, limit: null }),
