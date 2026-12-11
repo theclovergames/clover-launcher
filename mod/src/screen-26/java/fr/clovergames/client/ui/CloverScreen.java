@@ -47,7 +47,14 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        return menu.click(event.x(), event.y(), event.button());
+        return menu.click(event.x(), event.y(), mouse(event.button()));
+    }
+
+    /** Bouton lu par le menu, 0 gauche et 1 droit (GLFW) : 26.3 passe à SDL, où le gauche vaut 1. */
+    private static int mouse(int button) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) return 0;
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT) return 1;
+        return -1;
     }
 
     @Override

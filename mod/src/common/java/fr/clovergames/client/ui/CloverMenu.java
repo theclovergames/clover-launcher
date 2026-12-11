@@ -238,7 +238,8 @@ public final class CloverMenu {
             c.fill(x + w + 2 - bw, y - 2, x + w + 2, y + 9, Ui.BERRY);
             c.text(n, x + w + 5 - bw, y, Ui.PAPER, false);
         }
-        if (hover && w == h) tip(ui, page.label, x + w - ui.c.width(page.label) - 10, y + h + 4);
+        // Après le rendu de l'écran, sinon le logo de l'écran titre passe par-dessus.
+        if (hover && w == h) queuedTip = () -> c.above(() -> tip(ui, page.label, x + w - ui.c.width(page.label) - 10, y + h + 4));
     }
 
     /** Menu du bouton Compte (ouvert sous lui), compte dont le retrait attend confirmation. */
@@ -356,17 +357,18 @@ public final class CloverMenu {
         else if (removable && (hover || overRemove)) ui.icon("x", right - 7, y + 5, overRemove ? Ui.BERRY : Ui.LICHEN, 1);
     }
 
-    /** Menu des comptes à dessiner à la fin de l'écran en cours (posé par le bouton Compte). */
-    private static Runnable queued;
+    /** Menu des comptes et info-bulle de la barre, à dessiner à la fin de l'écran en cours. */
+    private static Runnable queued, queuedTip;
 
     public static void queueAccounts(Canvas canvas, int right, int y, int mouseX, int mouseY) {
         queued = () -> canvas.above(() -> accounts(canvas, right, y, mouseX, mouseY));
     }
 
-    /** Fin du rendu de l'écran du bouton Compte : le menu par-dessus tout le reste. */
+    /** Fin du rendu de l'écran : info-bulle de la barre et menu des comptes par-dessus tout le reste. */
     public static void drawQueued() {
-        Runnable draw = queued;
-        queued = null;
+        Runnable tip = queuedTip, draw = queued;
+        queuedTip = queued = null;
+        if (tip != null) tip.run();
         if (draw != null) draw.run();
     }
 
