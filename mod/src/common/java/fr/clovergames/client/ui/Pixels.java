@@ -1,29 +1,25 @@
 package fr.clovergames.client.ui;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.lang.reflect.Constructor;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Supplier;
 import javax.imageio.ImageIO;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 
 /**
  * Image décodée hors du thread du jeu et gardée en cache : skin vu de face, dessiné en rectangles
  * comme le reste de l'interface, ou capture d'écran à la définition de l'écran, envoyée une fois au
  * GPU en texture (`Blit`, propre à chaque version).
  */
-final class Pixels {
+final class Pixels extends PictureTexture {
     private static final ExecutorService DECODE = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "Clover images");
         thread.setDaemon(true);
@@ -39,9 +35,6 @@ final class Pixels {
 
     final int width, height;
     private volatile int[] argb;
-    /** Capture décodée, en attente de son envoi au GPU. */
-    private volatile NativeImage image;
-    private volatile boolean failed;
     /** Texture de la version (identifiant), créée au premier dessin sur le thread du rendu. */
     Object texture;
     /** Libère la texture quand l'image sort du cache. */
@@ -53,7 +46,7 @@ final class Pixels {
     }
 
     boolean ready() {
-        return argb != null || image != null || texture != null;
+        return argb != null || prepared() || texture != null;
     }
 
     boolean failed() {
@@ -66,29 +59,6 @@ final class Pixels {
      */
     static Pixels picture(File file, int width, int height) {
         return load(PICTURES, file.getPath() + "|" + file.lastModified() + "|" + width + "x" + height, width, height, () -> smooth(ImageIO.read(file), width, height));
-    }
-
-    /**
-     * Texture de la capture décodée, une fois, sur le thread du rendu ; `null` si la version la
-     * refuse (l'image passe alors en échec). Le constructeur est cherché par types : il prend un nom
-     * en plus de l'image depuis 1.21.5.
-     */
-    DynamicTexture upload() {
-        NativeImage decoded = image;
-        image = null;
-        try {
-            for (Constructor<?> constructor : DynamicTexture.class.getConstructors()) {
-                Class<?>[] types = constructor.getParameterTypes();
-                if (types.length == 1 && types[0] == NativeImage.class) return (DynamicTexture) constructor.newInstance(decoded);
-                if (types.length == 2 && types[1] == NativeImage.class && types[0] == Supplier.class) return (DynamicTexture) constructor.newInstance((Supplier<String>) () -> "Clover picture", decoded);
-                if (types.length == 2 && types[1] == NativeImage.class && types[0] == String.class) return (DynamicTexture) constructor.newInstance("Clover picture", decoded);
-            }
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            System.out.println("[cloverclient] texture refusée : " + e);
-        }
-        decoded.close();
-        failed = true;
-        return null;
     }
 
     /** Skin (`data:image/png;base64,…`) vu de face, calques compris : 16 × 32. */
@@ -159,9 +129,7 @@ final class Pixels {
                 if (size() <= size) return false;
                 Pixels old = eldest.getValue();
                 if (old.release != null) old.release.run();
-                NativeImage unsent = old.image;
-                old.image = null;
-                if (unsent != null) unsent.close();
+                old.discard();
                 return true;
             }
         };
@@ -176,8 +144,8 @@ final class Pixels {
             DECODE.execute(() -> {
                 try {
                     int[] argb = decode.run();
-                    // Capture : décodée ici en image native, le thread du rendu n'a plus qu'à l'envoyer.
-                    if (cache == PICTURES) pixels.image = NativeImage.read(new ByteArrayInputStream(png(argb, width, height)));
+                    // Préparation hors du thread du rendu.
+                    if (cache == PICTURES) pixels.prepare(png(argb, width, height));
                     else pixels.argb = argb;
                 } catch (Exception | LinkageError e) {
                     System.out.println("[cloverclient] image illisible : " + e);

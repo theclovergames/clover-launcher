@@ -46,6 +46,7 @@ export type Catalogue = {
     category: ModCategory | null;
     default: boolean;
     hidden: boolean;
+    always?: boolean;
     available: boolean;
     version: string | null;
     icon: string | null;

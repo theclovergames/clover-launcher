@@ -99,7 +99,7 @@ export type ModInfo = {
   id: string;
   name: string;
   description: string;
-  category: ModCategory;
+  category: ModCategory | "client";
   version: string | null;
   /** Logo du mod, ou `null` (case vide). */
   icon: string | null;

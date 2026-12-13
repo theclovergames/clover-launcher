@@ -3,6 +3,12 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.10.2 (13 décembre 2026)
+
+- Le launcher prend en charge Minecraft Java 26.4 et installe Clover Client 1.5.1 pour cette version.
+- La liste des mods de Clover Games affiche la version du client intégré. Il reste actif quels que soient les mods optionnels choisis.
+- Le launcher conserve le dernier catalogue valide si le nouveau ne contient pas le mod Clover obligatoire.
+
 ## 0.10.1 (11 décembre 2026)
 
 ### Corrections

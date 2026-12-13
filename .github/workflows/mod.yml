@@ -1,6 +1,4 @@
-# Construit le mod Clover (mod/) et publie le jar avec sa sha512 en artefact. Le dépôt de la
-# publication sur le CDN et l'écriture de la sha512 dans manifest/<canal>.lock.json restent des
-# gestes relus à la main (manifest.mjs pin).
+# Le workflow Manifeste vérifie le JAR figé par pin et le publie sur le CDN avant signature.
 name: Mod Clover
 
 on:

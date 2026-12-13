@@ -286,6 +286,13 @@ fn verify_with(key: &VerifyingKey, bytes: &[u8], signature: &str) -> Result<Mani
     if manifest.schema != SUPPORTED_SCHEMA {
         return Err(GameError::LauncherOutdated);
     }
+    // Refuser le canal incomplet avant de remplacer le cache ou de nettoyer les anciens JAR.
+    let mut clients = manifest.mods.iter().filter(|item| item.id == "cloverclient");
+    if !matches!(clients.next(), Some(item) if item.always && item.available && item.file.is_some())
+        || clients.next().is_some()
+    {
+        return Err(GameError::InvalidVersion("Le manifeste ne fournit pas le mod Clover obligatoire.".into()));
+    }
     Ok(manifest)
 }
 
@@ -374,6 +381,66 @@ mod tests {
         assert_eq!(manifest.minecraft.version, "26.2");
         assert_eq!(manifest.mods[0].body.as_deref(), Some("Des **shaders**."));
         assert!(manifest.mods[1].body.is_none());
+    }
+
+    #[test]
+    fn rejects_missing_or_optional_clover_client_even_when_signed() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        for invalid in [
+            MANIFEST.replace("cloverclient", "autre"),
+            MANIFEST.replace(r#""always": true"#, r#""always": false"#),
+            MANIFEST.replace(r#""available": true"#, r#""available": false"#),
+        ] {
+            let bytes = invalid.as_bytes();
+            assert!(matches!(verify_with(&key.verifying_key(), bytes, &signed(&key, bytes)), Err(GameError::InvalidVersion(_))));
+        }
+    }
+
+    /// Validation hors production avec un manifeste de test signé et une racine de jeu neuve.
+    #[tokio::test]
+    #[ignore = "réseau : nécessite CLOVER_TEST_CATALOGUE et CLOVER_TEST_ROOT"]
+    async fn staged_clover_installation() {
+        use crate::game::{download, install, launch, mods, personal, LaunchOptions, Paths};
+        let staged = std::path::PathBuf::from(std::env::var_os("CLOVER_TEST_CATALOGUE").unwrap());
+        let public = std::fs::read_to_string(staged.join("test-public.txt")).unwrap();
+        let key = VerifyingKey::from_bytes(&STANDARD.decode(public.trim()).unwrap().try_into().unwrap()).unwrap();
+        let read = |channel: &str| {
+            let path = staged.join("dist").join(channel);
+            let bytes = std::fs::read(path.join("manifest.json")).unwrap();
+            let signature = std::fs::read_to_string(path.join("manifest.json.sig")).unwrap();
+            let manifest = verify_with(&key, &bytes, &signature).unwrap();
+            check_channel(&manifest, channel).unwrap();
+            manifest
+        };
+        let manifest = read(PROD);
+        let beta = read(BETA);
+        let paths = Paths::from_root(std::env::var_os("CLOVER_TEST_ROOT").unwrap().into());
+        std::fs::create_dir(&paths.root).unwrap();
+        let http = download::client();
+        let installation = install::install(&http, &paths, &manifest, &|_| {}).await.unwrap();
+        assert_eq!(installation.vanilla.id, manifest.minecraft.version);
+        for (channel, enabled) in [(&beta, HashSet::new()), (&manifest, manifest.default_mods())] {
+            let jars = mods::sync(&http, &paths.mods, &paths.clover_mods, channel, &enabled, &[], &|_, _| {}).await.unwrap();
+            let clients: Vec<_> = jars.iter().filter(|path| personal::fabric_id(path).as_deref() == Some("cloverclient")).collect();
+            assert_eq!(clients.len(), 1);
+            let client = clients[0].clone();
+            let bytes = std::fs::read(&client).unwrap();
+            assert!(personal::fabric_accepts(&bytes, &installation.vanilla.id));
+            assert!(crate::game::client_mod::JARS.iter().any(|(_, jar)| *jar == bytes));
+            let session = crate::auth::Session {
+                profile: crate::auth::Profile { uuid: "00000000000000000000000000000001".into(), name: "Joueur".into(), skin: None, capes: vec![] },
+                minecraft_token: "synthetic-test-token".into(), expires_at: u64::MAX,
+            };
+            let options = LaunchOptions {
+                memory_mb: Some(3072), java_args: vec!["-Dcloverclient.selftest=true".into()],
+                fullscreen: false, resolution: None, graphics_backend: None, enabled_mods: Some(enabled),
+                disabled_personal_mods: vec![], clover_mods: jars,
+            };
+            let args = launch::build_arguments(&paths, &installation, &session, None, &options).unwrap();
+            assert!(args.iter().any(|arg| arg.starts_with("-Dfabric.addMods=") && arg.contains(client.to_str().unwrap())));
+            println!("E2E-JAVA {}", installation.java.display());
+            println!("E2E-ARGS {}", serde_json::to_string(&args).unwrap());
+        }
     }
 
     #[test]

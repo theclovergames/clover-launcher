@@ -1,5 +1,27 @@
+import type { Catalogue } from "./api";
 import type { ModInfo, PersonalMod } from "../types";
 import { fold } from "./utils.ts";
+
+/** Les dépendances restent masquées. Le client géré est identifiable, même sans mods facultatifs. */
+export function catalogueMods(mods: Catalogue["mods"], enabledIds: string[]): ModInfo[] {
+  const result: ModInfo[] = [];
+  for (const mod of mods) {
+    const client = mod.id === "cloverclient" && mod.always;
+    const category = client ? "client" : mod.category;
+    if (!category || (mod.hidden && !client)) continue;
+    result.push({
+      id: mod.id,
+      name: client ? "Clover Client" : mod.name,
+      description: mod.description ?? "",
+      category,
+      version: mod.version,
+      icon: mod.icon,
+      available: mod.available,
+      enabled: client ? mod.available : enabledIds.includes(mod.id),
+    });
+  }
+  return result;
+}
 
 type Mod = ModInfo | PersonalMod;
 export const MOD_FILTERS = {
