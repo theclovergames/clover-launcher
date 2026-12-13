@@ -225,6 +225,13 @@ function Catalogue({ catalogue, visible, minecraftVersion, onToggle, onOpen, onR
           </button>
         )}
       </div>
+      {visible.filter((mod) => mod.category === "client").map((mod) => (
+        <div key={mod.id} className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-4 py-3">
+          <strong className="text-sm">{mod.name}</strong>
+          <span className="text-xs text-muted-foreground">{mod.version}</span>
+          <span className="ml-auto text-xs text-primary">Inclus à chaque lancement</span>
+        </div>
+      ))}
       {CATEGORIES.map((category) => {
         const items = visible.filter((mod) => mod.category === category.id);
         if (items.length === 0) return null;
@@ -449,7 +456,7 @@ export function ModDetail({
   const [restoring, setRestoring] = useState(false);
   if (open.list === "catalogue") {
     const mod = catalogue?.find((other) => other.id === open.id);
-    if (!mod) return null;
+    if (!mod || mod.category === "client") return null;
     return (
       <ModPage
         project={mod.id}

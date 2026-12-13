@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Construit et signe le manifeste distant du Clover Launcher.
 //
-//   node manifest/manifest.mjs pin <canal>     résout la dernière version de chaque mod sur Modrinth et la
+//   node manifest/manifest.mjs pin <canal> [jar] résout la dernière version de chaque mod sur Modrinth et la
 //                                              fige (versionId + sha512) dans manifest/<canal>.lock.json ; le
 //                                              changement se relit dans le diff avant d'être commité
 //   node manifest/manifest.mjs build <canal>   reprend exactement les versions figées, vérifie leur
@@ -15,7 +15,7 @@
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
@@ -72,7 +72,7 @@ async function description(slug) {
 /**
  * Mod de Clover Games publié sur son CDN (`url`) plutôt que sur Modrinth : le mod caché du launcher
  * (`mod/`), installé à chaque lancement (`always`). `minecraft` liste les versions pour lesquelles ce
- * jar est construit ; pour une autre, le mod est indisponible et le launcher lance le jeu sans lui.
+ * jar est construit. Un canal sans client compatible ne doit jamais pouvoir être signé.
  */
 async function cloverMod(entry, minecraft, pins, found) {
   const mod = {
@@ -90,12 +90,21 @@ async function cloverMod(entry, minecraft, pins, found) {
     requires: [],
   };
   if (!entry.minecraft.includes(minecraft)) {
-    console.warn(`  ${mod.id} : construit pour ${entry.minecraft.join(", ")}, pas pour ${minecraft}`);
-    return mod;
+    throw new Error(`${mod.id} : construit pour ${entry.minecraft.join(", ")}, pas pour ${minecraft}`);
   }
-  const response = await fetch(entry.url, { headers: { "User-Agent": USER_AGENT } });
-  if (!response.ok) throw new Error(`${entry.url} → HTTP ${response.status}`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  // Avant publication, pin peut figer le JAR issu de Gradle. La signature vérifie toujours le CDN.
+  const localJar = !pins && process.argv[4];
+  let bytes;
+  if (localJar) {
+    if (basename(localJar) !== basename(new URL(entry.url).pathname)) {
+      throw new Error("Le nom du JAR Clover doit correspondre à celui du canal.");
+    }
+    bytes = await readFile(localJar);
+  } else {
+    const response = await fetch(entry.url, { headers: { "User-Agent": USER_AGENT } });
+    if (!response.ok) throw new Error(`${entry.url} → HTTP ${response.status}`);
+    bytes = Buffer.from(await response.arrayBuffer());
+  }
   const sha512 = createHash("sha512").update(bytes).digest("hex");
   // L'empreinte attendue est figée dans le canal (relue au `pin`), pas prise du CDN qui sert le jar.
   if (!pins) found[entry.slug] = { sha512 };
@@ -108,7 +117,7 @@ async function cloverMod(entry, minecraft, pins, found) {
     sha512,
     size: bytes.length,
   };
-  console.log(`  ${mod.id} ${mod.version} (CDN Clover Games)`);
+  console.log(`  ${mod.id} ${mod.version} (${localJar ? "JAR local" : "CDN Clover Games"})`);
   return mod;
 }
 
@@ -119,6 +128,10 @@ async function cloverMod(entry, minecraft, pins, found) {
  * récente et la consigne dans `found`.
  */
 async function resolveMods(catalogue, minecraft, pins, found = {}) {
+  const clients = catalogue.filter((entry) => entry.slug === "cloverclient");
+  if (clients.length !== 1 || !clients[0].url || !clients[0].minecraft?.includes(minecraft)) {
+    throw new Error(`Le catalogue doit contenir exactement un mod Clover pour Minecraft ${minecraft}.`);
+  }
   const resolved = new Map();
   const queue = catalogue.map((entry) => ({ ...entry, hidden: false }));
 
@@ -138,6 +151,9 @@ async function resolveMods(catalogue, minecraft, pins, found = {}) {
         : pins
           ? await pinnedVersion(entry.slug, pins[entry.slug])
           : await compatibleVersion(project.id, minecraft);
+    if (version && (!version.game_versions.includes(minecraft) || !version.loaders.includes("fabric"))) {
+      throw new Error(`${entry.slug} : version incompatible avec Fabric ${minecraft}. Relancer pin.`);
+    }
     if (!pins) found[entry.slug] = version ? { versionId: version.id, sha512: primaryFile(version).hashes.sha512 } : null;
     const mod = {
       id: project.slug,

@@ -1,3 +1,4 @@
+import { catalogueMods } from "@/lib/mod-list";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -979,18 +980,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     instanceId === "clover" ? settings?.enabledMods : instances.find((entry) => entry.id === instanceId)?.enabledMods;
   const modInfosOf = (instanceId: string): ModInfo[] => {
     const enabledIds = catalogueChoice(instanceId) ?? defaultMods;
-    return (catalogue?.mods ?? [])
-      .filter((mod) => !mod.hidden && mod.category)
-      .map((mod) => ({
-        id: mod.id,
-        name: mod.name,
-        description: mod.description ?? "",
-        category: mod.category!,
-        version: mod.version,
-        icon: mod.icon,
-        available: mod.available,
-        enabled: enabledIds.includes(mod.id),
-      }));
+    return catalogueMods(catalogue?.mods ?? [], enabledIds);
   };
 
   const setCatalogueChoice = (instanceId: string, next: string[] | null) => {

@@ -80,8 +80,8 @@ public final class Compat {
     /** Curseur par rapport aux yeux du modèle, en px d'interface. */
     private static double[] look(Minecraft minecraft, AbstractWidget widget) {
         if (widget == null) return new double[2];
-        double scale = (double) minecraft.getWindow().getGuiScaledWidth() / Math.max(1, minecraft.getWindow().getScreenWidth());
-        double x = minecraft.mouseHandler.xpos() * scale, y = minecraft.mouseHandler.ypos() * scale;
+        double x = minecraft.mouseHandler.getScaledXPos(minecraft.getWindow());
+        double y = minecraft.mouseHandler.getScaledYPos(minecraft.getWindow());
         return new double[] {x - (widget.getX() + widget.getWidth() / 2.0), y - (widget.getY() + widget.getHeight() / 8.0)};
     }
 }

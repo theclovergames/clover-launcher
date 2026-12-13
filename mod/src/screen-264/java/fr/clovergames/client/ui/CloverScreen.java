@@ -1,0 +1,116 @@
+package fr.clovergames.client.ui;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import fr.clovergames.client.Friends;
+import java.util.function.Consumer;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.CharacterEvent;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.Component;
+
+/** Écran du menu Clover, Minecraft 26.4 : rendu par `extractRenderState`. */
+public final class CloverScreen extends Screen {
+    private final CloverMenu menu;
+    /** Saisie de texte demandée au jeu : avec SDL (26.4), sans elle aucun caractère n'arrive. */
+    private boolean typing;
+
+    public CloverScreen(Screen parent, Friends.Publish publish, Consumer<Screen> show) {
+        super(Component.literal("Clover"));
+        menu = new CloverMenu(parent, publish, show);
+    }
+
+    @Override
+    public void onClose() {
+        menu.close();
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor graphics) {
+        // Le rendu du jeu, même sans widget : d'autres mods s'y accrochent pour suivre l'écran
+        // ouvert, et prennent sinon les clics.
+        super.extractRenderState(graphics);
+        menu.render(canvas(graphics, font), width, height, graphics.mouseX(), graphics.mouseY());
+        if (menu.typing() != typing) {
+            typing = !typing;
+            minecraft.onTextInputFocusChange(this, typing);
+        }
+    }
+
+    @Override
+    public void removed() {
+        if (typing) minecraft.onTextInputFocusChange(this, typing = false);
+        super.removed();
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        return menu.click(event.x(), event.y(), mouse(event.button()));
+    }
+
+    /** Bouton lu par le menu, 0 gauche et 1 droit (GLFW) : 26.3 passe à SDL, où le gauche vaut 1. */
+    private static int mouse(int button) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) return 0;
+        if (button == InputConstants.MOUSE_BUTTON_RIGHT) return 1;
+        return -1;
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        return menu.type(new String(Character.toChars(event.codepoint())));
+    }
+
+    @Override
+    public boolean keyPressed(KeyEvent event) {
+        return menu.key(glfw(event.key())) || super.keyPressed(event);
+    }
+
+    /** Touches lues par le menu, en codes GLFW : 26.3 passe à SDL, aux codes différents. */
+    private static int glfw(int key) {
+        if (key == InputConstants.KEY_RETURN) return 257;
+        if (key == InputConstants.KEY_NUMPADENTER) return 335;
+        if (key == InputConstants.KEY_BACKSPACE) return 259;
+        if (key == InputConstants.KEY_RIGHT) return 262;
+        if (key == InputConstants.KEY_LEFT) return 263;
+        return key;
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        return menu.scroll(scrollY);
+    }
+
+    /** Toile de dessin sur l'API de rendu de cette version. */
+    static Canvas canvas(GuiGraphicsExtractor graphics, Font font) {
+        return new Canvas() {
+            @Override
+            public void fill(int x0, int y0, int x1, int y1, int argb) {
+                graphics.fill(x0, y0, x1, y1, argb);
+            }
+
+            @Override
+            public void text(String text, int x, int y, int argb, boolean shadow) {
+                graphics.text(font, text, x, y, argb, shadow);
+            }
+
+            @Override
+            public int width(String text) {
+                return font.width(text);
+            }
+
+            /** Couche au-dessus de tout ce qui précède, texte compris (rendu différé depuis 1.21.6). */
+            @Override
+            public void above(Runnable draw) {
+                graphics.nextStratum();
+                draw.run();
+            }
+
+            @Override
+            public void image(Pixels pixels, int x, int y, int w, int h) {
+                Blit.draw(graphics, pixels, x, y, w, h);
+            }
+        };
+    }
+}

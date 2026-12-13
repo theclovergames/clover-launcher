@@ -35,6 +35,39 @@ jobs:
         with:
           node-version: 24
 
+      - name: Vérifier et publier le client du canal avant signature
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_file="manifest/$CHANNEL.json"
+          minecraft=$(jq -er '.minecraft' "$source_file")
+          url=$(jq -er '[.mods[] | select(.slug=="cloverclient")] | select(length==1) | .[0].url' "$source_file")
+          expected=$(jq -er '.cloverclient.sha512' "manifest/$CHANNEL.lock.json")
+          [[ "$url" =~ ^https://cdn\.clovergames\.fr/launcher/mods/cloverclient-[a-zA-Z0-9.+_-]+\.jar$ ]]
+          [[ "$minecraft" =~ ^[0-9.]+$ && "$expected" =~ ^[a-f0-9]{128}$ ]]
+          status=$(curl -sS -o "$RUNNER_TEMP/client.jar" -w '%{http_code}' "$url")
+          case "$status" in
+            200) jar="$RUNNER_TEMP/client.jar" ;;
+            404) jar="src-tauri/client-mods/cloverclient-$minecraft.jar" ;;
+            *) echo "Réponse inattendue du CDN ($status)"; exit 1 ;;
+          esac
+          printf '%s  %s\n' "$expected" "$jar" | sha512sum -c -
+          if [[ "$status" == 404 ]]; then
+            aws s3api put-object --bucket clover-launcher --key "launcher/mods/${url##*/}" \
+              --body "$jar" --if-none-match '*' --content-type application/java-archive \
+              --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+            # Un cache négatif peut persister après la première publication.
+            curl -fsS --retry 8 --retry-all-errors --retry-delay 15 "$url" -o "$RUNNER_TEMP/client.jar"
+            printf '%s  %s\n' "$expected" "$RUNNER_TEMP/client.jar" | sha512sum -c -
+          fi
+
       - name: Résolution sur Modrinth et signature
         env:
           MANIFEST_KEY: ${{ secrets.CLOVER_MANIFEST_KEY }}

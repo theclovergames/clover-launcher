@@ -17,6 +17,9 @@ subprojects {
 
     sourceSets.main {
         java.srcDirs = [rootProject.file('src/net/java')] + sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
+        if (!sources.split(',').collect { it.trim() }.contains('screen-264')) {
+            java.srcDir rootProject.file('src/pre-264/java')
+        }
         resources.srcDirs = [rootProject.file('src/main/resources')]
     }
 
@@ -63,7 +66,7 @@ tasks.register('launcherJars', Copy) {
     subprojects.each { version ->
         dependsOn "${version.path}:build"
         from(version.layout.buildDirectory.dir('libs')) {
-            include 'cloverclient-*.jar'
+            include "cloverclient-${version.version}.jar"
             rename { "cloverclient-${version.name}.jar" }
         }
     }

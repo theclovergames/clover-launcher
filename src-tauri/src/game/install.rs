@@ -511,7 +511,7 @@ mod instance_tests {
         for version in ["1.7.10", "1.8.9", "1.12.2", "1.13.2"] {
             assert_eq!(fabric_meta_url(version), LEGACY_FABRIC_META_URL, "{version}");
         }
-        for version in ["1.14.4", "1.20.1", "1.21.11", "26.1", "26.3"] {
+        for version in ["1.14.4", "1.20.1", "1.21.11", "26.1", "26.3", "26.4"] {
             assert_eq!(fabric_meta_url(version), FABRIC_META_URL, "{version}");
         }
     }

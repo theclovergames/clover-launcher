@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterMods, formatModList } from "../src/lib/mod-list.ts";
+import { catalogueMods, filterMods, formatModList } from "../src/lib/mod-list.ts";
 import type { ModInfo, PersonalMod } from "../src/types.ts";
 
 const sodium: ModInfo = { name: "Sodium", id: "sodium", category: "performance", available: true, enabled: true, version: "1.0", description: "", icon: null };
@@ -37,4 +37,13 @@ test("la copie reprend les versions et états affichés pour le support", () => 
     "- Carte ancienne (2.0) — indisponible, mise à jour disponible",
   ].join("\n"));
   assert.equal(formatModList("Fabric", [], [{ ...map, newer: null, version: null }]), "Fabric\n\nMods personnels\n- Carte éclairée — désactivé");
+});
+
+test("Clover Client reste visible et actif sans aucune option, les dépendances restent masquées", () => {
+  const client = { ...sodium, category: null, id: "cloverclient", version: "1.5.1+26.4", default: false, hidden: true, always: true };
+  const mods = catalogueMods([client, { ...client, id: "fabric-api", always: false }], []);
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].category, "client");
+  assert.deepEqual(filterMods(mods, "Clover Client", "enabled"), mods);
+  assert.match(formatModList("Minecraft 26.4", mods, []), /Clover Client .*26\.4.*activé/);
 });

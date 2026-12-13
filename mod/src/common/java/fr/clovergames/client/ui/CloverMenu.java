@@ -24,9 +24,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameType;
 
@@ -386,7 +384,7 @@ public final class CloverMenu {
 
     private static Runnable click(Runnable action) {
         return () -> {
-            Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+            Minecraft.getInstance().getSoundManager().play(UiSound.click());
             action.run();
         };
     }
@@ -520,7 +518,7 @@ public final class CloverMenu {
     }
 
     private void sound() {
-        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        minecraft.getSoundManager().play(UiSound.click());
     }
 
     /** Action d'un bouton, avec le son des boutons du jeu. */
