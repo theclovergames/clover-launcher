@@ -74,11 +74,17 @@ public final class Chat {
         start("/api/launcher/groups/" + id, true);
     }
 
+    public static boolean inGroup(long id) {
+        return group && loaded && error == null && ("/api/launcher/groups/" + id).equals(route)
+                && !Accounts.changing() && Terms.chatAccepted() && Boolean.TRUE.equals(Terms.accepted());
+    }
+
     private static void start(String path, boolean isGroup) {
         route = path;
         group = isGroup;
         messages = Collections.emptyList();
         loaded = false;
+        canWrite = false;
         error = null;
         polledAt = 0;
         if (route != null) poll();
@@ -154,9 +160,15 @@ public final class Chat {
     public static void send(String text, java.util.function.Consumer<Boolean> done) {
         String uuid = route;
         boolean isGroup = group;
-        if (uuid == null || sending || text.trim().isEmpty()) return;
+        if (uuid == null || sending || !canWrite || text.trim().isEmpty()) return;
+        String account = Friends.myId();
         sending = true;
         Friends.LAUNCHER.execute(() -> {
+            if (!account.equals(Friends.myId()) || !Terms.chatAccepted()) {
+                sending = false;
+                done.accept(false);
+                return;
+            }
             boolean sent = false;
             try {
                 JsonObject request = new JsonObject();

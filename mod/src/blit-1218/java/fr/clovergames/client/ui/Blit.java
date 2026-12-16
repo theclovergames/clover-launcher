@@ -13,6 +13,14 @@ final class Blit {
     private Blit() {}
 
     /** Pixels de l'écran par unité d'interface : la capture est envoyée à cette définition. */
+    static void push(GuiGraphics graphics, float scale) {
+        graphics.pose().pushMatrix().scale(scale);
+    }
+
+    static void pop(GuiGraphics graphics) {
+        graphics.pose().popMatrix();
+    }
+
     static int scale() {
         return Math.max(1, (int) Math.round(Minecraft.getInstance().getWindow().getGuiScale()));
     }

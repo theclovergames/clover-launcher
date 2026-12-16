@@ -11,10 +11,23 @@ subprojects {
     group = 'fr.clovergames'
     base { archivesName = 'cloverclient' }
 
+    def classic = sources.startsWith('classic')
+    def applet = classic && minecraft_version != '1.6.4'
     sourceSets.main {
-        java.srcDirs = [rootProject.file('../src/net/java')] + sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
+        java.srcDirs = sources.split(',').collect { rootProject.file("src/${it.trim()}/java") }
+        java.srcDir rootProject.file('src/legacy-hud/java')
+        if (!classic) java.srcDir rootProject.file('../src/net/java')
+        if (!applet) java.srcDir rootProject.file('src/legacy-client/java')
+        java.srcDirs rootProject.file('../src/shared/java'), rootProject.file('../src/portable/java')
+        if (minecraft_version != '1.13.2') {
+            java.srcDir rootProject.file('src/legacy-lwjgl/java')
+            if (!applet) {
+                java.srcDir rootProject.file('src/legacy-mouse/java')
+                java.srcDir rootProject.file(minecraft_version in ['1.6.4', '1.7.10', '1.8.9'] ? 'src/mouse-tick/java' : 'src/mouse-split/java')
+            }
+        }
         // `-PdevTest` : capture de la tablist en développement (`runClient`), hors du JAR publié.
-        if (rootProject.hasProperty('devTest')) java.srcDir rootProject.file('src/devtest/java')
+        if (!classic && rootProject.hasProperty('devTest')) java.srcDir rootProject.file('src/devtest/java')
         resources.srcDirs = [rootProject.file('src/main/resources')]
     }
 
@@ -22,6 +35,11 @@ subprojects {
         minecraft "com.mojang:minecraft:${minecraft_version}"
         mappings legacy.yarn(minecraft_version, yarn_build)
         modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+        // Avant la 1.6, le jeu ne fournit pas Gson pour le fichier de préférences.
+        if (applet) {
+            implementation 'com.google.code.gson:gson:2.10.1'
+            include 'com.google.code.gson:gson:2.10.1'
+        }
     }
 
     // En développement, tous les joueurs ont le trèfle ; `-PstrictMixins` : une injection sans cible fait échouer le lancement.
@@ -38,6 +56,11 @@ subprojects {
 
     processResources {
         def values = [version: project.version, minecraft: minecraft_range, require: rootProject.hasProperty('strictMixins') ? 1 : 0]
+        def mixins = ['HudMixin', 'CameraMixin', 'MouseMixin']
+        if (!applet) mixins.add('TickMixin')
+        if (minecraft_version == '1.13.2') mixins.add('KeyboardMixin')
+        if (!classic) mixins.addAll(['NameTagMixin', 'PlayerListMixin', 'TextRendererMixin'])
+        values.mixins = groovy.json.JsonOutput.toJson(mixins)
         inputs.properties values
         filesMatching(['fabric.mod.json', 'cloverclient.mixins.json']) { expand values }
         // Même trèfle que les versions récentes.
@@ -56,7 +79,7 @@ tasks.register('launcherJars', Copy) {
     subprojects.each { version ->
         dependsOn "${version.path}:build"
         from(version.layout.buildDirectory.dir('libs')) {
-            include 'cloverclient-*.jar'
+            include "cloverclient-${version.version}.jar"
             rename { "cloverclient-${version.name}.jar" }
         }
     }

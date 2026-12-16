@@ -23,13 +23,14 @@ jobs:
           java-version: 25
       # Toutes les versions de Minecraft, copiées dans src-tauri/client-mods/ (embarquées par le launcher).
       - run: ./gradlew launcherJars --no-daemon
-      # 1.7.10 à 1.13.2, sur Legacy Fabric : build séparé (legacy-looming exige sa propre version de Loom).
+      # Les versions de la 1.3.1 à la 1.13.2 utilisent une autre version de Loom pour Legacy Fabric.
       - run: ./gradlew -p legacy launcherJars --no-daemon
+      - run: ./gradlew -p compat launcherJar --no-daemon
       - name: Empreinte des jar
         run: |
           cd ../src-tauri/client-mods
-          for jar in *.jar; do sha512sum "$jar" | tee "$jar.sha512"; done
+          for jar in *.jar fml/*.jar compat/*.jar; do sha512sum "$jar" | tee "$jar.sha512"; done
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: cloverclient
-          path: src-tauri/client-mods/*
+          path: src-tauri/client-mods/

@@ -2,6 +2,9 @@ package fr.clovergames.client.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import fr.clovergames.client.Friends;
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -14,12 +17,32 @@ import net.minecraft.network.chat.Component;
 /** Écran du menu Clover, Minecraft 26.4 : rendu par `extractRenderState`. */
 public final class CloverScreen extends Screen {
     private final CloverMenu menu;
+    private FittingRoom fitting;
+
+    public static AbstractWidget avatar(Minecraft game, int width, int height) {
+        return new Avatar(game, width, height);
+    }
+
+    public static List<CloverMenu.Tab> navigation(boolean solo, boolean wardrobe) {
+        return CloverMenu.nav(solo, wardrobe);
+    }
     /** Saisie de texte demandée au jeu : avec SDL (26.4), sans elle aucun caractère n'arrive. */
     private boolean typing;
 
     public CloverScreen(Screen parent, Friends.Publish publish, Consumer<Screen> show) {
         super(Component.literal("Clover"));
         menu = new CloverMenu(parent, publish, show);
+        menu.location = () -> {
+            Minecraft game = Minecraft.getInstance();
+            if (game.level == null || game.player == null || GameControls.settings().privateHud() || game.showOnlyReducedInfo()) return null;
+            var pos = game.player.blockPosition();
+            return new Meeting(HudData.dimension(game), pos.getX(), pos.getY(), pos.getZ(), System.currentTimeMillis());
+        };
+        menu.follow = point -> {
+            GameControls.settings().widget(Indicator.MEETING).enabled = true;
+            GameControls.DATA.meeting = point;
+        };
+        menu.copyPicture = PhotoClipboard::copy;
     }
 
     @Override
@@ -32,9 +55,16 @@ public final class CloverScreen extends Screen {
         // Le rendu du jeu, même sans widget : d'autres mods s'y accrochent pour suivre l'écran
         // ouvert, et prennent sinon les clics.
         super.extractRenderState(graphics);
-        menu.render(canvas(graphics, font), width, height, graphics.mouseX(), graphics.mouseY());
-        if (menu.typing() != typing) {
-            typing = !typing;
+        if (menu.fittingRoom()) {
+            if (fitting == null) fitting = new FittingRoom(this::onClose);
+            fitting.render(graphics, width, height);
+        } else {
+            fitting = null;
+            menu.render(canvas(graphics, font), width, height, graphics.mouseX(), graphics.mouseY());
+        }
+        boolean input = fitting != null ? fitting.searching : menu.typing();
+        if (input != typing) {
+            typing = input;
             minecraft.onTextInputFocusChange(this, typing);
         }
     }
@@ -47,7 +77,18 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (fitting != null) return fitting.click(event, doubleClick);
         return menu.click(event.x(), event.y(), mouse(event.button()));
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        return fitting != null && fitting.drag(event, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        return fitting != null && fitting.release(event);
     }
 
     /** Bouton lu par le menu, 0 gauche et 1 droit (GLFW) : 26.3 passe à SDL, où le gauche vaut 1. */
@@ -59,11 +100,13 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
+        if (fitting != null) return fitting.type(event.codepoint());
         return menu.type(new String(Character.toChars(event.codepoint())));
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (fitting != null) return fitting.key(event.key()) || super.keyPressed(event);
         return menu.key(glfw(event.key())) || super.keyPressed(event);
     }
 
@@ -79,6 +122,7 @@ public final class CloverScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (fitting != null) return fitting.scroll(scrollY);
         return menu.scroll(scrollY);
     }
 

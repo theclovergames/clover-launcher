@@ -39,15 +39,27 @@ public final class Wardrobe {
     private static volatile List<Cape> capes = Collections.emptyList();
     /** Cape portée (identifiant, "" sans cape), cape en cours d'envoi, échec du chargement ou du dernier envoi. */
     private static volatile String cape = "", capeWearing, capeError, capeWearError;
-    private static volatile boolean capeChanged;
     private static volatile boolean loaded, loading;
     private static volatile String error;
     /** Skin porté depuis le jeu, skin en cours d'envoi, et l'échec du dernier envoi. */
     private static volatile String worn, wearing, wearError;
     /** Skin porté par le compte, pour montrer les capes sur le personnage ; `null` : inconnu ou par défaut. */
     private static volatile Skin look;
+    private static volatile boolean lookRequested;
 
     private Wardrobe() {}
+
+    static void accountChanged() {
+        lookRequested = false;
+        skins = Collections.emptyList();
+        look = null;
+        worn = wearing = wearError = null;
+        capes = Collections.emptyList();
+        cape = "";
+        capeWearing = capeError = capeWearError = null;
+        loaded = false;
+        refresh();
+    }
 
     public static List<Skin> skins() {
         return skins;
@@ -81,6 +93,22 @@ public final class Wardrobe {
         return look;
     }
 
+    /** Au menu, demander seulement le skin courant. Les capes sont chargées à l'ouverture de la garde-robe. */
+    public static void requestLook() {
+        if (lookRequested || loading || !Launcher.present()) return;
+        lookRequested = true;
+        Friends.LAUNCHER.execute(Wardrobe::readLook);
+    }
+
+    private static void readLook() {
+        try {
+            JsonElement found = Launcher.call("look", null);
+            look = found == null || found.isJsonNull() ? null : new Skin(withName(found.getAsJsonObject()));
+        } catch (Exception e) {
+            System.out.println("[cloverclient] skin du compte non chargé");
+        }
+    }
+
     public static List<Cape> capes() {
         return capes;
     }
@@ -103,15 +131,12 @@ public final class Wardrobe {
         return capeWearError;
     }
 
-    /** Une cape a été changée depuis le jeu. */
-    public static boolean capeChanged() {
-        return capeChanged;
-    }
-
     public static void refresh() {
-        if (loading) return;
+        if (loading || applying()) return;
         loading = true;
+        lookRequested = true;
         Friends.LAUNCHER.execute(() -> {
+            readLook();
             try {
                 List<Skin> found = new ArrayList<>();
                 for (JsonElement skin : Launcher.call("skins", null).getAsJsonArray()) found.add(new Skin(skin.getAsJsonObject()));
@@ -136,13 +161,6 @@ public final class Wardrobe {
                 System.out.println("[cloverclient] capes non chargées : " + e);
                 capeError = e.getMessage();
             }
-            try {
-                JsonElement found = Launcher.call("look", null);
-                look = found == null || found.isJsonNull() ? null : new Skin(withName(found.getAsJsonObject()));
-            } catch (Exception e) {
-                System.out.println("[cloverclient] skin du compte non chargé : " + e);
-                look = null;
-            }
             loaded = true;
             loading = false;
         });
@@ -154,41 +172,46 @@ public final class Wardrobe {
         return json;
     }
 
-    /** Porte `skin` (cape inchangée) ; un seul envoi à la fois. */
-    public static void wear(Skin skin) {
-        if (wearing != null) return;
-        wearing = skin.id;
-        wearError = null;
-        Friends.LAUNCHER.execute(() -> {
-            try {
-                JsonObject request = new JsonObject();
-                request.addProperty("id", skin.id);
-                Launcher.call("skin", request);
-                worn = skin.id;
-                look = skin;
-            } catch (Exception e) {
-                wearError = e.getMessage();
-            }
-            wearing = null;
-        });
+    public static boolean applying() {
+        return wearing != null || capeWearing != null;
     }
 
-    /** Porte la cape `id` du compte, ou l'enlève (`null`), skin inchangé ; un seul envoi à la fois. */
-    public static void wearCape(String id) {
-        if (capeWearing != null) return;
-        capeWearing = id == null ? "" : id;
-        capeWearError = null;
+    /** Un seul passage dans la file de la session. null conserve la cape, "" la retire. */
+    public static void apply(Skin selected, String selectedCape) {
+        if (loading || applying() || Accounts.changing()) return;
+        Skin skin = selected != null && !selected.id.equals(worn) ? selected : null;
+        String capeId = cape.equals(selectedCape) ? null : selectedCape;
+        if (skin == null && capeId == null) return;
+        wearing = skin == null ? null : skin.id;
+        capeWearing = capeId;
+        wearError = capeWearError = null;
         Friends.LAUNCHER.execute(() -> {
+            boolean changed = false;
             try {
-                JsonObject request = new JsonObject();
-                request.addProperty("id", id);
-                Launcher.call("cape", request);
-                cape = id == null ? "" : id;
-                capeChanged = true;
+                if (skin != null) {
+                    JsonObject request = new JsonObject();
+                    request.addProperty("id", skin.id);
+                    Launcher.call("skin", request);
+                    look = skin;
+                    worn = skin.id;
+                    changed = true;
+                }
+                if (capeId != null) {
+                    JsonObject request = new JsonObject();
+                    request.addProperty("id", capeId.isEmpty() ? null : capeId);
+                    Launcher.call("cape", request);
+                    cape = capeId;
+                    changed = true;
+                }
             } catch (Exception e) {
-                capeWearError = e.getMessage();
+                String reason = e.getMessage() == null ? "Envoi impossible." : e.getMessage();
+                if (skin != null && !changed) wearError = reason;
+                else capeWearError = (changed ? "Skin appliqué. Cape indisponible. " : "") + reason;
+            } finally {
+                wearing = null;
+                capeWearing = null;
             }
-            capeWearing = null;
+            if (changed) Session.refreshProfile();
         });
     }
 }

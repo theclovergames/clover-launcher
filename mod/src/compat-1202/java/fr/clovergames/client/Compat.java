@@ -40,6 +40,12 @@ public final class Compat {
         return minecraft.getUser().getProfileId();
     }
 
+    static Object fetchProfile(Minecraft minecraft, UUID uuid) {
+        var result = minecraft.getMinecraftSessionService().fetchProfile(uuid, true);
+        if (result == null || !uuid.equals(profileId(result.profile()))) throw new IllegalStateException("Impossible de charger le profil Minecraft de ce compte.");
+        return result;
+    }
+
     static void joinServer(Minecraft minecraft, String serverId) throws AuthenticationException {
         minecraft.getMinecraftSessionService().joinServer(minecraft.getUser().getProfileId(), minecraft.getUser().getAccessToken(), serverId);
     }

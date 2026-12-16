@@ -12,7 +12,10 @@ public final class MenuButton extends Button {
     private final CloverMenu.Tab page;
 
     public MenuButton(int x, int y, int width, CloverMenu.Tab page, Runnable press) {
-        super(x, y, width, CloverMenu.ENTRY_SIZE, Component.literal(page.label), button -> press.run(), DEFAULT_NARRATION);
+        super(x, y, width, CloverMenu.ENTRY_SIZE, Component.literal(page.label), button -> {
+            if (page == CloverMenu.Tab.INTERFACE) GameControls.open();
+            else press.run();
+        }, DEFAULT_NARRATION);
         this.page = page;
         if (page == CloverMenu.Tab.ACCOUNT) CloverMenu.closeAccounts();
         Friends.refresh(() -> {});

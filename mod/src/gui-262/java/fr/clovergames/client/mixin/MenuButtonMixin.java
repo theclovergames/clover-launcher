@@ -1,6 +1,5 @@
 package fr.clovergames.client.mixin;
 
-import fr.clovergames.client.Compat;
 import fr.clovergames.client.Friends;
 import fr.clovergames.client.ui.CloverMenu;
 import fr.clovergames.client.ui.CloverScreen;
@@ -36,20 +35,23 @@ abstract class MenuButtonMixin extends Screen {
         // Sous la barre, au-dessus de la garde-robe et du copyright (36 px) ; plus petit sur une fenêtre basse.
         int top = CloverMenu.ENTRY_SIZE + 12, margin = width / 2 - 100;
         int ah = Math.min(Math.max(40, Math.min(80, margin - 16)) * 5 / 3, height - top - 36), aw = ah * 3 / 5;
-        AbstractWidget avatar = (Object) this instanceof TitleScreen && ah >= 50 ? Compat.avatar(minecraft, aw, ah) : null;
+        AbstractWidget avatar = (Object) this instanceof TitleScreen && margin >= 64 && ah >= 50 ? CloverScreen.avatar(minecraft, aw, ah) : null;
         if (avatar != null) {
             int ax = width - margin / 2 - aw / 2, ay = Math.max(top, Math.min(height / 4 + 24, height - ah - 36));
             avatar.setX(ax);
             avatar.setY(ay);
             addRenderableWidget(avatar);
             // Centré sous le joueur, sans passer sous le bouton d'accessibilité du jeu (à droite des menus).
-            int bx = Math.max(ax + (aw - 84) / 2, width / 2 + 128), bw = Math.min(84, width - 4 - bx);
+            int bw = margin >= 116 ? 84 : CloverMenu.ENTRY_SIZE;
+            int bx = Math.clamp(ax + (aw - bw) / 2, width / 2 + 128, width - 4 - bw);
             addRenderableWidget(new MenuButton(bx, ay + ah + 4, bw, CloverMenu.Tab.WARDROBE, () -> cloverclient$open(CloverMenu.Tab.WARDROBE)));
         }
-        CloverMenu.relayout(() -> minecraft.gui.setScreen(this));
+        CloverMenu.relayout(() -> {
+            if (minecraft.gui.screen() == this) minecraft.gui.setScreen(this);
+        });
         // Barre en haut à droite : un bouton par page du menu, de droite à gauche.
         int x = width - CloverMenu.ENTRY_GAP;
-        for (CloverMenu.Tab page : CloverMenu.nav(minecraft.getSingleplayerServer() != null, avatar == null)) {
+        for (CloverMenu.Tab page : CloverScreen.navigation(minecraft.getSingleplayerServer() != null, avatar == null)) {
             int w = CloverMenu.entryWidth(page);
             x -= w;
             MenuButton button = new MenuButton(x, CloverMenu.ENTRY_GAP, w, page, page == CloverMenu.Tab.ACCOUNT ? CloverMenu::toggleAccounts : () -> cloverclient$open(page));

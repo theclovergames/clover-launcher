@@ -3,6 +3,27 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.11.0 (16 décembre 2026)
+
+### Nouveautés
+
+- Clover Client 1.8.0 ajoute un HUD personnalisable et un zoom progressif. En partie,
+  **Maj droite** ouvre les réglages. Maintiens **C** et tourne la molette pour ajuster le zoom.
+- Dans la garde-robe, tu peux essayer un skin ou une cape avant de cliquer sur **Appliquer**.
+- Les instances Clover incluent le mod. Sur les instances personnelles Vanilla, Fabric, Forge
+  et NeoForge, active **Mod Clover** à la création ou dans les réglages de chaque instance.
+  Cette option est désactivée par défaut, y compris sur les instances existantes.
+- Seules les versions stables de Minecraft sont éligibles. De la 1.0 à la 1.2.5 et sur les anciens
+  Forge et NeoForge sans mod natif, un module Java local propose les FPS et le zoom sous OpenGL.
+
+### Corrections
+
+- Un changement de compte dans Minecraft reste limité à la partie. Le launcher garde le compte
+  de départ et verrouille son changement tant que le jeu tourne.
+- Le personnage des menus et la garde-robe suivent le skin et la cape du compte utilisé en jeu.
+- Sous Windows, les anciens clients Java 8 concernés privilégient DirectSound pour éviter un
+  plantage d'OpenAL à la fermeture du jeu.
+
 ## 0.10.2 (13 décembre 2026)
 
 - Le launcher prend en charge Minecraft Java 26.4 et installe Clover Client 1.5.1 pour cette version.

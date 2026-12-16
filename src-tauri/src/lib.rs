@@ -61,6 +61,12 @@ struct CurrentSession(Mutex<Option<auth::Session>>, Mutex<Option<std::time::Inst
 const RENEW_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
 
 impl CurrentSession {
+    async fn update_profile(&self, profile: &auth::Profile) {
+        if let Some(session) = self.0.lock().await.as_mut().filter(|s| s.profile.uuid == profile.uuid) {
+            session.profile = profile.clone();
+        }
+    }
+
     /// Session du compte actif, jeton Minecraft renouvelé s'il arrive à expiration : un launcher
     /// resté ouvert plus d'un jour ne lance pas le jeu avec un jeton périmé. Si le renouvellement
     /// échoue (hors ligne), la session en mémoire sert telle quelle.
@@ -95,6 +101,17 @@ impl CurrentSession {
 
 #[derive(Default)]
 struct LaunchGate(Mutex<()>);
+
+impl LaunchGate {
+    fn account_change(&self, games: &game::games::Games, root: &std::path::Path) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
+        const LOCKED: &str = "Pour changer de compte, utilise le menu Compte de Minecraft ou ferme le jeu.";
+        let guard = self.0.try_lock().map_err(|_| LOCKED)?;
+        if games.any_running() || !instances::open_game_dirs(root).is_empty() {
+            return Err(LOCKED.into());
+        }
+        Ok(guard)
+    }
+}
 
 /// Un changement de compte à la fois : sans lui, deux bascules simultanées peuvent laisser le
 /// compte actif enregistré différent de la session en mémoire.
@@ -265,8 +282,10 @@ async fn login(app: AppHandle, state: State<'_, AppState>, current: State<'_, Cu
 }
 
 #[tauri::command]
-async fn use_account(uuid: String, state: State<'_, AppState>, current: State<'_, CurrentSession>, presence: State<'_, Presence>, switch: State<'_, AccountSwitch>) -> Result<auth::Profile, String> {
+async fn use_account(uuid: String, app: AppHandle, state: State<'_, AppState>, current: State<'_, CurrentSession>, presence: State<'_, Presence>, switch: State<'_, AccountSwitch>) -> Result<auth::Profile, String> {
     let _switch = switch.0.lock().await;
+    let gate = app.state::<LaunchGate>();
+    let _launch = gate.account_change(&app.state::<game::games::Games>(), &state.root)?;
     let session = auth::restore(&uuid).await.map_err(|e| e.to_string())?.ok_or("Ce compte doit se reconnecter.")?;
     state.update(|stored| stored.active_account = Some(uuid))?;
     let profile = session.profile.clone();
@@ -276,13 +295,11 @@ async fn use_account(uuid: String, state: State<'_, AppState>, current: State<'_
 
 /// Retire un compte ; renvoie le profil du compte actif qui le remplace, s'il y en a un.
 #[tauri::command]
-async fn remove_account(uuid: String, state: State<'_, AppState>, current: State<'_, CurrentSession>, presence: State<'_, Presence>, switch: State<'_, AccountSwitch>) -> Result<Option<auth::Profile>, String> {
+async fn remove_account(uuid: String, app: AppHandle, state: State<'_, AppState>, current: State<'_, CurrentSession>, presence: State<'_, Presence>, switch: State<'_, AccountSwitch>) -> Result<Option<auth::Profile>, String> {
     let _switch = switch.0.lock().await;
-    auth::logout(&uuid).map_err(|e| e.to_string())?;
-    let active = state.update(|stored| {
-        stored.remove_account(&uuid);
-        stored.active_account.clone()
-    })?;
+    let gate = app.state::<LaunchGate>();
+    let _launch = gate.account_change(&app.state::<game::games::Games>(), &state.root)?;
+    let active = forget_account(&state, &uuid)?;
     let session = match active {
         Some(active) => auth::restore(&active).await.map_err(|e| e.to_string())?,
         None => None,
@@ -290,6 +307,14 @@ async fn remove_account(uuid: String, state: State<'_, AppState>, current: State
     let profile = session.as_ref().map(|s| s.profile.clone());
     activate(&current, &presence, session).await;
     Ok(profile)
+}
+
+fn forget_account(state: &AppState, uuid: &str) -> Result<Option<String>, String> {
+    auth::logout(uuid).map_err(|e| e.to_string())?;
+    state.update(|stored| {
+        stored.remove_account(uuid);
+        stored.active_account.clone()
+    })
 }
 
 /// Enregistre les réglages et applique ceux qui agissent hors de l'interface.
@@ -506,6 +531,13 @@ fn clear_game_console(instance: String, games: State<'_, game::games::Games>) {
 #[tauri::command]
 fn running_games(games: State<'_, game::games::Games>) -> Vec<String> {
     games.running()
+}
+
+/// Une partie d'un précédent launcher n'émettra pas « game-exited » ici.
+#[tauri::command]
+async fn minecraft_open(state: State<'_, AppState>) -> Result<bool, String> {
+    let root = state.root.clone();
+    tauri::async_runtime::spawn_blocking(move || !instances::open_game_dirs(&root).is_empty()).await.map_err(|e| e.to_string())
 }
 
 /// « Fermer le jeu » : demandé comme par la croix de la fenêtre (le monde ouvert est sauvegardé) ;
@@ -929,23 +961,24 @@ async fn apply_skin(
     texture: String,
     model: String,
     cape: Option<String>,
-    state: State<'_, AppState>,
+    app: AppHandle,
     current: State<'_, CurrentSession>,
 ) -> Result<auth::Profile, String> {
     // Pas de verrou pendant l'envoi : un réseau lent ne bloque pas « Jouer » ni le site.
     let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
     let updated = skins::apply(&session, &texture, &model, cape.as_deref()).await.map_err(|e| e.to_string())?;
-    remember_profile(updated, &state, &current).await
+    remember_profile(&app, updated.profile).await
 }
 
-/// Garde la session au profil à jour (skin, cape), si son compte est toujours l'actif.
-pub(crate) async fn remember_profile(updated: auth::Session, state: &AppState, current: &CurrentSession) -> Result<auth::Profile, String> {
-    let profile = updated.profile.clone();
-    state.update(|stored| stored.upsert_account(account_ref(&profile)))?;
-    let mut guard = current.0.lock().await;
-    if guard.as_ref().is_some_and(|s| s.profile.uuid == profile.uuid) {
-        *guard = Some(updated);
-    }
+/// Seule l'apparence est partagée entre les sessions du même compte, jamais leur jeton.
+async fn remember_profile(app: &AppHandle, profile: auth::Profile) -> Result<auth::Profile, String> {
+    app.state::<AppState>().update(|stored| {
+        if let Some(account) = stored.accounts.iter_mut().find(|a| a.uuid == profile.uuid) {
+            *account = account_ref(&profile);
+        }
+    })?;
+    app.state::<CurrentSession>().update_profile(&profile).await;
+    app.state::<servers::bridge::Bridge>().update_profile(&profile).await;
     Ok(profile)
 }
 
@@ -1449,6 +1482,7 @@ pub fn run() {
             share_log,
             clear_game_console,
             running_games,
+            minecraft_open,
             stop_game,
             list_skins,
             add_skin,
@@ -1567,6 +1601,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_changes_wait_until_the_last_game_closes() {
+        let gate = LaunchGate::default();
+        let games = game::games::Games::default();
+        let root = std::env::temp_dir().join("clover-no-game");
+        let launching = gate.0.try_lock().unwrap();
+        assert!(gate.account_change(&games, &root).is_err());
+        games.get("a").start(None, root.join("a"));
+        games.get("b").start(None, root.join("b"));
+        drop(launching);
+        games.get("a").finish(None);
+        assert!(gate.account_change(&games, &root).is_err());
+        games.get("b").finish(None);
+        let switching = gate.account_change(&games, &root).unwrap();
+        assert!(gate.0.try_lock().is_err());
+        drop(switching);
+        assert!(gate.0.try_lock().is_ok());
+    }
 
     #[test]
     fn gnome_needs_the_appindicator_extension() {

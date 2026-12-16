@@ -214,6 +214,26 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   const [launching, setLaunching] = useState<{ instance: string; progress?: Progress } | null>(null);
   const [launchError, setLaunchError] = useState<{ instance: string; message: string } | null>(null);
   const [running, setRunning] = useState<string[]>([]);
+  const [previousGame, setPreviousGame] = useState(false);
+  const accountLock = launching || running.length > 0
+    ? "Dans Minecraft, ouvre le menu Compte pour changer de compte pour cette partie seulement."
+    : previousGame ? "Ferme Minecraft pour changer de compte dans le launcher." : undefined;
+  useEffect(() => {
+    if (running.length || launching) return;
+    let stopped = false;
+    let timer: number | undefined;
+    const check = async () => {
+      const open = await api.minecraftOpen().catch(() => false);
+      if (stopped) return;
+      setPreviousGame(open);
+      if (open) timer = window.setTimeout(check, 5000);
+    };
+    void check();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [running.length, launching]);
   /** Parties de toutes les instances, pour l'activité de la page Profil. */
   const [sessions, setSessions] = useState<PlaySession[] | null>(null);
   const [closing, setClosing] = useState<Record<string, "asked" | "slow">>({});
@@ -911,18 +931,18 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     return () => void unlisten.then((stop) => stop());
   }, [launchReady, startGame, selectInstance]);
 
-  // Skin ou cape changés depuis le jeu (menu Clover) : même profil que s'ils l'étaient ici.
+  // Le mod peut modifier le skin d'un autre compte que celui du launcher.
   useEffect(() => {
-    const unlisten = listen<Profile>("profile-changed", ({ payload }) => setProfile(payload));
-    return () => void unlisten.then((stop) => stop());
-  }, []);
-
-  // Compte ajouté, changé ou retiré depuis le jeu (menu Clover) : liste et profil actif relus.
-  useEffect(() => {
-    const unlisten = listen<Profile | null>("accounts-changed", ({ payload }) => {
-      setProfile(payload);
+    const unlisten = listen<Profile>("profile-changed", ({ payload }) => {
+      setProfile((current) => current?.uuid === payload.uuid ? payload : current);
       void refreshStored();
     });
+    return () => void unlisten.then((stop) => stop());
+  }, [refreshStored]);
+
+  // Le mod peut ajouter ou retirer un compte sans changer le compte actif.
+  useEffect(() => {
+    const unlisten = listen("accounts-changed", () => void refreshStored());
     return () => void unlisten.then((stop) => stop());
   }, [refreshStored]);
 
@@ -1285,8 +1305,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   /** Version et type d'une instance personnelle ; Clover Games suit le manifeste. */
   const editInstance = (entry: InstanceEntry) => {
     if (entry.id === "clover") return;
-    const { name, kind, minecraft, loader, separate, memoryMb } = entry;
-    setInstanceDraft({ id: entry.id, input: { name, kind, minecraft, loader, separate, memoryMb } });
+    const { name, kind, minecraft, loader, separate, memoryMb, cloverMod } = entry;
+    setInstanceDraft({ id: entry.id, input: { name, kind, minecraft, loader, separate, memoryMb, cloverMod } });
   };
 
   const saveInstance = async (id: string | null, input: InstanceInput) => {
@@ -1571,6 +1591,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
           />
         ) : (
           <OnboardingAccounts
+            accountLock={accountLock}
             standalone={!onboarding}
             accounts={accounts}
             login={login}
@@ -1607,6 +1628,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         account={
           profile && (
             <AccountMenu
+              accountLock={accountLock}
               profile={profile}
               credits={shopAccount?.credits ?? null}
               pieces={shopAccount?.pieces ?? null}
@@ -1781,6 +1803,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               }}
               renderSettings={(entry) => (
                 <InstanceSettings
+                  key={entry.id + String(entry.cloverMod)}
                   entry={entry}
                   locked={gameActive(playFor(entry.id))}
                   launcherMemoryGb={settings.memoryAuto ? (system?.autoMemoryGb ?? 4) : settings.memoryGb}
@@ -1962,6 +1985,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
 
           {current.tab === "settings" && (
             <SettingsScreen
+              accountLock={accountLock}
               hidden={system?.store ? STORE_HIDDEN : []}
               tab={settingsTab}
               onTab={setSettingsTab}

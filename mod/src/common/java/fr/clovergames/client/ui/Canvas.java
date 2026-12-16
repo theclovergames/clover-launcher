@@ -1,7 +1,7 @@
 package fr.clovergames.client.ui;
 
 /** Ce que l'interface Clover dessine, quelle que soit l'API de rendu de la version (`CloverScreen`). */
-public interface Canvas {
+public interface Canvas extends HudCanvas {
     /** Rectangle de (x0, y0) inclus à (x1, y1) exclu, couleur ARGB. */
     void fill(int x0, int y0, int x1, int y1, int argb);
 

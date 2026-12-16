@@ -27,7 +27,9 @@ abstract class MenuButtonMixin extends Screen {
     @Inject(method = "init", at = @At("TAIL"))
     private void cloverclient$menu(CallbackInfo ci) {
         if (!Friends.menu(this)) return;
-        CloverMenu.relayout(() -> minecraft.setScreen(this));
+        CloverMenu.relayout(() -> {
+            if (minecraft.screen == this) minecraft.setScreen(this);
+        });
         // Barre en haut à droite : un bouton par page du menu, de droite à gauche.
         int x = width - CloverMenu.ENTRY_GAP;
         for (CloverMenu.Tab page : CloverMenu.nav(minecraft.getSingleplayerServer() != null, true)) {

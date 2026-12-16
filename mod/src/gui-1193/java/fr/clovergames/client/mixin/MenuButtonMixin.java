@@ -44,7 +44,9 @@ abstract class MenuButtonMixin extends Screen {
             int bx = Math.max(ax + (aw - 84) / 2, width / 2 + 128), bw = Math.min(84, width - 4 - bx);
             addRenderableWidget(new MenuButton(bx, ay + ah + 4, bw, CloverMenu.Tab.WARDROBE, () -> cloverclient$open(CloverMenu.Tab.WARDROBE)));
         }
-        CloverMenu.relayout(() -> minecraft.setScreen(this));
+        CloverMenu.relayout(() -> {
+            if (minecraft.screen == this) minecraft.setScreen(this);
+        });
         // Barre en haut à droite : un bouton par page du menu, de droite à gauche.
         int x = width - CloverMenu.ENTRY_GAP;
         for (CloverMenu.Tab page : CloverMenu.nav(minecraft.getSingleplayerServer() != null, avatar == null)) {

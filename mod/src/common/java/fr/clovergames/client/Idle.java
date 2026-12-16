@@ -15,7 +15,7 @@ public final class Idle {
     /** Distance (px d'interface) à laquelle le curseur fait tourner la tête de 45°. */
     private static final double REACH = 40;
     private static final float YAW_MAX = 1.1F, PITCH_MAX = 0.7F;
-    private static Field rotation;
+    private static Field tilt, rotation;
     private static boolean rotationMissing;
 
     private Idle() {}
@@ -32,26 +32,34 @@ public final class Idle {
         rightArm.xRot = swing;
         leftArm.xRot = -swing;
         // Curseur à droite : la tête tourne en négatif ; la rotation du corps s'ajoute pour la compenser.
-        float yaw = bodyYaw(widget) - (float) Math.atan(dx / REACH);
+        float body = bodyYaw(widget);
+        // De dos, la tête revient dans l'axe au lieu de sauter d'une épaule à l'autre.
+        float yaw = (body - (float) Math.atan(dx / REACH)) * Math.max(0, Math.min(1, (float) Math.PI - Math.abs(body)));
         float pitch = (float) Math.atan(dy / REACH);
         head.yRot = Math.max(-YAW_MAX, Math.min(YAW_MAX, yaw));
         head.xRot = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, pitch)) + (float) Math.sin(t * 0.019F) * 0.03F;
     }
 
-    /** Rotation du corps, en radians : second `float` du widget (`rotationY`, en degrés) ; 0 sinon. */
+    /** Le widget incline tout le corps jusqu'à 50° au glisser, ce qui projette les pieds devant le torse. */
     private static float bodyYaw(Object widget) {
         if (rotation == null && !rotationMissing) {
-            int floats = 0;
             for (Field field : widget.getClass().getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || field.getType() != float.class || ++floats < 2) continue;
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != float.class) continue;
                 field.setAccessible(true);
+                if (tilt == null) {
+                    tilt = field;
+                    continue;
+                }
                 rotation = field;
                 break;
             }
             rotationMissing = rotation == null;
         }
         try {
-            return rotation == null ? 0 : (float) Math.toRadians(rotation.getFloat(widget));
+            if (rotation == null) return 0;
+            float pitch = tilt.getFloat(widget);
+            if (Math.abs(pitch) > 10) tilt.setFloat(widget, Math.copySign(10F, pitch));
+            return (float) Math.toRadians(Math.IEEEremainder(rotation.getFloat(widget), 360));
         } catch (IllegalAccessException e) {
             return 0;
         }

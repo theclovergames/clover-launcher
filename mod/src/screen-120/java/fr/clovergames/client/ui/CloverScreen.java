@@ -9,11 +9,11 @@ import net.minecraft.network.chat.Component;
 
 /** Écran du menu Clover, Minecraft 1.20 à 1.21.8 : `GuiGraphics`. */
 public final class CloverScreen extends Screen {
-    private final CloverMenu menu;
+    private final PortableMenu menu;
 
     public CloverScreen(Screen parent, Friends.Publish publish, Consumer<Screen> show) {
         super(Component.literal("Clover"));
-        menu = new CloverMenu(parent, publish, show);
+        menu = new PortableMenu(parent, publish, show);
     }
 
     @Override
@@ -32,6 +32,11 @@ public final class CloverScreen extends Screen {
     @Override
     public boolean mouseClicked(double x, double y, int button) {
         return menu.click(x, y, button);
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        return menu.release() || super.mouseReleased(x, y, button);
     }
 
     @Override
@@ -55,8 +60,15 @@ public final class CloverScreen extends Screen {
     }
 
     /** Toile de dessin sur l'API de rendu de cette version. */
-    static Canvas canvas(GuiGraphics graphics, Font font) {
+    public static Canvas canvas(GuiGraphics graphics, Font font) {
         return new Canvas() {
+            @Override
+            public void scaled(String label, int x, int y, int color, float scale) {
+                Blit.push(graphics, scale);
+                text(label, Math.round(x / scale), Math.round(y / scale), color, true);
+                Blit.pop(graphics);
+            }
+
             @Override
             public void fill(int x0, int y0, int x1, int y1, int argb) {
                 graphics.fill(x0, y0, x1, y1, argb);

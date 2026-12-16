@@ -1,0 +1,18 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="cloverclient"
+version="${version}"
+displayName="Clover"
+description="Interface, zoom et services du Clover Launcher."
+
+[[mixins]]
+config="cloverclient.mixins.json"
+
+[[dependencies.cloverclient]]
+modId="minecraft"
+type="required"
+versionRange="${range}"
+side="CLIENT"

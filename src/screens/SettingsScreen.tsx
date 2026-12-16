@@ -91,6 +91,7 @@ type Props = {
   /** Mémoire totale du poste et valeur automatique, en Go. */
   system: { totalMemoryGb: number; autoMemoryGb: number; java: string | null; tray: boolean };
   accounts: Account[];
+  accountLock?: string;
   onUseAccount: (uuid: string) => void;
   onRemoveAccount: (uuid: string) => void;
   onAddAccount: () => void;
@@ -270,23 +271,23 @@ export function SettingsScreen(props: Props) {
   );
 }
 
-function General({ settings, onChange, system, accounts, onUseAccount, onRemoveAccount, onAddAccount, isStaff, hidden = [], about, launcherUpdate }: Props) {
+function General({ settings, onChange, system, accounts, accountLock, onUseAccount, onRemoveAccount, onAddAccount, isStaff, hidden = [], about, launcherUpdate }: Props) {
   return (
     <>
-      <Row title="Comptes" hint="Chaque compte Microsoft doit posséder Minecraft: Java Edition.">
+      <Row title="Comptes" hint={accountLock ?? "Chaque compte Microsoft doit posséder Minecraft: Java Edition."}>
         <ul className="flex flex-col gap-2">
           {accounts.map(({ profile, skin, active }) => (
             <li key={profile.uuid} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5">
               <PlayerHead skin={skin} size={28} />
-              <span className="flex-1 text-sm font-semibold">{profile.name}</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{profile.name}</span>
               {active ? (
                 <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-bold text-primary">Compte actif</span>
-              ) : (
+              ) : !accountLock && (
                 <button type="button" onClick={() => onUseAccount(profile.uuid)} className="text-xs font-semibold text-foreground hover:underline">
                   Utiliser ce compte
                 </button>
               )}
-              <RemoveAccountButton name={profile.name} onClick={() => onRemoveAccount(profile.uuid)} />
+              {!accountLock && <RemoveAccountButton name={profile.name} onClick={() => onRemoveAccount(profile.uuid)} />}
             </li>
           ))}
         </ul>

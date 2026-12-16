@@ -2,6 +2,7 @@ import { Check, FolderOpen, Lock, RotateCcw, SlidersHorizontal, Trash2 } from "l
 import { useEffect, useState } from "react";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ClientModSwitch } from "@/components/ClientModSwitch";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { instanceSummary } from "@/lib/instances";
@@ -63,9 +64,10 @@ export function InstanceSettings({
   const [memory, setMemory] = useState(entry.memoryMb ? String(entry.memoryMb / 1024) : LAUNCHER);
   const [optimized, setOptimized] = useState(optimizedValue(entry.optimizedJava));
   const [javaArgs, setJavaArgs] = useState(entry.javaArgs ?? "");
+  const [cloverMod, setCloverMod] = useState(!!entry.cloverMod);
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
-  const changed = (!clover && name.trim() !== entry.name) || memory !== (entry.memoryMb ? String(entry.memoryMb / 1024) : LAUNCHER) || optimized !== optimizedValue(entry.optimizedJava) || javaArgs.trim() !== (entry.javaArgs ?? "");
+  const changed = (!clover && (name.trim() !== entry.name || cloverMod !== !!entry.cloverMod)) || memory !== (entry.memoryMb ? String(entry.memoryMb / 1024) : LAUNCHER) || optimized !== optimizedValue(entry.optimizedJava) || javaArgs.trim() !== (entry.javaArgs ?? "");
   const memoryChoices = [...new Set([...MEMORY, ...(entry.memoryMb ? [entry.memoryMb / 1024] : [])])].sort((a, b) => a - b);
   // Journaux de Minecraft et rapports de plantage, relus après une suppression ou la fin d'une partie.
   const [logs, setLogs] = useState<GameLogFile[] | null>(null);
@@ -89,7 +91,7 @@ export function InstanceSettings({
     setState("saving");
     setError(null);
     try {
-      await services.updateInstance(entry.id, clover ? entry.name : name, memory === LAUNCHER ? null : Number(memory) * 1024, optimized === LAUNCHER ? null : optimized === "on", javaArgs);
+      await services.updateInstance(entry.id, clover ? entry.name : name, memory === LAUNCHER ? null : Number(memory) * 1024, optimized === LAUNCHER ? null : optimized === "on", javaArgs, cloverMod);
       setState("saved");
       onSaved();
       window.setTimeout(() => setState("idle"), 1500);
@@ -126,6 +128,12 @@ export function InstanceSettings({
           )}
         </div>
       </Row>
+
+      {!clover && entry.cloverModAvailable && (
+        <Row title="En jeu" hint="Le changement s’applique au prochain lancement de cette instance.">
+          <ClientModSwitch kind={entry.kind} checked={cloverMod} onChange={setCloverMod} disabled={locked || state === "saving"} />
+        </Row>
+      )}
 
       <Row title="Mémoire" hint="Mémoire donnée à Minecraft pour cette instance.">
         <Select value={memory} onValueChange={setMemory} disabled={locked}>

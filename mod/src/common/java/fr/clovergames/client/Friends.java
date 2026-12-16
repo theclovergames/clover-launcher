@@ -2,7 +2,6 @@ package fr.clovergames.client;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import fr.clovergames.client.mixin.PauseAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -13,7 +12,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -158,9 +156,24 @@ public final class Friends {
 
     private Friends() {}
 
+    static void accountChanged() {
+        stopHosting();
+        Chat.open(null);
+        friends = Collections.emptyList();
+        requests = Collections.emptyList();
+        groups = Collections.emptyList();
+        hostError = null;
+        status = null;
+        statusUntil = 0;
+        loaded = false;
+        friendsError = null;
+        refresh(() -> {});
+    }
+
     /** Bouton du menu Clover : partout sauf dans le menu pause réduit (F3 + Échap). */
     public static boolean menu(Screen screen) {
-        boolean shown = !(screen instanceof PauseScreen) || ((PauseAccessor) screen).cloverclient$showPauseMenu();
+        // Appelé après init. La pause réduite est vide et la 1.14 n'a pas le champ showPauseMenu.
+        boolean shown = !(screen instanceof PauseScreen) || !screen.children().isEmpty();
         // Réponse prête avant l'ouverture du menu : pas de fenêtre des conditions qui clignote.
         if (shown) Terms.check();
         return shown;
@@ -281,7 +294,7 @@ public final class Friends {
         List<Friend> found = new ArrayList<>();
         try {
             JsonObject inbox = Site.call(account(), "GET", "/api/launcher/messages", null).getAsJsonObject();
-            String version = FabricLoader.getInstance().getModContainer("minecraft").map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("");
+            String version = CloverClient.version();
             for (JsonElement element : inbox.getAsJsonArray("conversations")) {
                 JsonObject conversation = element.getAsJsonObject();
                 // Anciens amis : leur historique reste dans le launcher.

@@ -1,0 +1,51 @@
+// Forge et NeoForge utilisent les noms Mojang depuis la 1.20.5. Les classes Fabric
+// remappées en Intermediary ne sont jamais chargées par FML.
+repositories {
+    maven {
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroup 'net.neoforged.fancymodloader'; includeGroup 'net.neoforged' }
+    }
+    maven {
+        url = 'https://maven.minecraftforge.net'
+        content { includeGroup 'net.minecraftforge' }
+    }
+}
+
+configurations { fmlAnnotations { transitive = false } }
+dependencies {
+    fmlAnnotations 'net.neoforged.fancymodloader:loader:11.0.16@jar'
+    fmlAnnotations 'net.neoforged:mergetool:2.0.7:api@jar'
+    fmlAnnotations 'net.minecraftforge:javafmllanguage:26.2-65.1.0@jar'
+}
+
+def entry = tasks.register('compileFml', JavaCompile) {
+    source rootProject.file('src/fml/java')
+    classpath = sourceSets.main.output + sourceSets.main.compileClasspath + configurations.fmlAnnotations
+    destinationDirectory = layout.buildDirectory.dir('classes/fml')
+    options.compilerArgs.add('-proc:none')
+}
+
+// Même plage que le JAR Fabric. Les versions 26.x utilisent ~26.n.
+def range = minecraft_range
+if (range.startsWith('~')) {
+    def (major, minor) = range.substring(1).tokenize('.')
+    range = "[${major}.${minor},${major}.${minor.toInteger() + 1})"
+} else if (range.startsWith('>=')) {
+    range = '[' + range.substring(2).replace(' <', ',') + ')'
+} else {
+    range = "[${range}]"
+}
+
+tasks.register('fmlJar', Jar) {
+    archiveClassifier = 'fml'
+    from(sourceSets.main.output) {
+        exclude 'fabric.mod.json', 'fr/clovergames/client/CloverClient.class'
+        // Mixin 0.8.7 de Forge ne connaît pas la constante JAVA_25. Le jeu reste lancé en Java 25.
+        filesMatching('cloverclient.mixins.json') { filter { it.replace('JAVA_25', 'JAVA_21') } }
+    }
+    from entry
+    from(rootProject.file('src/fml/resources')) {
+        expand version: project.version, range: range
+    }
+    manifest.attributes('MixinConfigs': 'cloverclient.mixins.json')
+}

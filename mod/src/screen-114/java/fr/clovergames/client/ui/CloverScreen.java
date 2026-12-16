@@ -9,11 +9,11 @@ import net.minecraft.network.chat.TextComponent;
 
 /** Écran du menu Clover, Minecraft 1.14 et 1.15 : `render(int, int, float)`, dessin statique. */
 public final class CloverScreen extends Screen {
-    private final CloverMenu menu;
+    private final PortableMenu menu;
 
     public CloverScreen(Screen parent, Friends.Publish publish, Consumer<Screen> show) {
         super(new TextComponent("Clover"));
-        menu = new CloverMenu(parent, publish, show);
+        menu = new PortableMenu(parent, publish, show);
     }
 
     @Override
@@ -35,6 +35,11 @@ public final class CloverScreen extends Screen {
     }
 
     @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        return menu.release() || super.mouseReleased(x, y, button);
+    }
+
+    @Override
     public boolean charTyped(char c, int modifiers) {
         return menu.type(String.valueOf(c));
     }
@@ -50,8 +55,16 @@ public final class CloverScreen extends Screen {
     }
 
     /** Toile de dessin sur l'API de rendu de cette version. */
-    static Canvas canvas(Font font) {
+    public static Canvas canvas(Font font) {
         return new Canvas() {
+            @Override
+            public void scaled(String label, int x, int y, int color, float scale) {
+                org.lwjgl.opengl.GL11.glPushMatrix();
+                org.lwjgl.opengl.GL11.glScalef(scale, scale, 1);
+                text(label, Math.round(x / scale), Math.round(y / scale), color, true);
+                org.lwjgl.opengl.GL11.glPopMatrix();
+            }
+
             @Override
             public void fill(int x0, int y0, int x1, int y1, int argb) {
                 GuiComponent.fill(x0, y0, x1, y1, argb);

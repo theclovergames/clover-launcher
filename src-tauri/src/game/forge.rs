@@ -518,6 +518,7 @@ mod tests {
     /// `CLOVER_TEST_BOOT=1`, lance le jeu (compte factice) jusqu'au démarrage du son, signe que le
     /// loader a chargé et que le menu s'ouvre. `CLOVER_TEST_ROOT` : dossier réutilisé d'une fois sur
     /// l'autre ; `CLOVER_TEST_LOADERS` : sélection, par exemple `forge-1.20.1,neoforge-1.21.1`.
+    /// `CLOVER_TEST_COMPAT=1` exige aussi un premier rendu du module de compatibilité.
     #[tokio::test]
     #[ignore]
     async fn installs_and_boots_real_loaders() {
@@ -554,7 +555,13 @@ mod tests {
                 expires_at: 0,
             };
             let options = crate::game::LaunchOptions { memory_mb: Some(3072), java_args: vec![], fullscreen: false, resolution: None, graphics_backend: None, enabled_mods: None, disabled_personal_mods: vec![], clover_mods: vec![] };
-            let arguments = crate::game::launch::build_arguments(&paths, &installation, &session, None, &options).unwrap();
+            let mut arguments = crate::game::launch::build_arguments(&paths, &installation, &session, None, &options).unwrap();
+            let compatibility = std::env::var("CLOVER_TEST_COMPAT").as_deref() == Ok("1")
+                && installation.vanilla.kind.as_deref() == Some("release")
+                && super::super::client_mod::fml_jar(minecraft).is_none();
+            if compatibility {
+                arguments.insert(0, super::super::client_mod::compatibility_argument(&root).unwrap());
+            }
             let version_id = installation.loader.as_ref().map_or(installation.vanilla.id.as_str(), |loader| &loader.id);
             std::fs::create_dir_all(paths.natives.join(version_id)).unwrap();
             std::fs::create_dir_all(&paths.game).unwrap();
@@ -570,6 +577,8 @@ mod tests {
             let mut stdout = BufReader::new(child.stdout.take().unwrap()).lines();
             let mut stderr = BufReader::new(child.stderr.take().unwrap()).lines();
             let mut tail = std::collections::VecDeque::new();
+            let mut active = false;
+            let mut sound = false;
             let outcome = tokio::time::timeout(std::time::Duration::from_secs(300), async {
                 loop {
                     let line = tokio::select! {
@@ -577,8 +586,14 @@ mod tests {
                         line = stderr.next_line() => line,
                     };
                     let Ok(Some(line)) = line else { return false };
-                    if line.contains("Sound engine started") {
+                    active |= line.contains("[Clover] Module local actif");
+                    sound |= line.contains("Sound engine started") || line.contains("SoundSystem started");
+                    if sound && (!compatibility || active) {
                         return true;
+                    }
+                    if line.contains("[Clover]") && (line.contains("indisponible") || line.contains("désactivé")) {
+                        tail.push_back(line);
+                        return false;
                     }
                     tail.push_back(line);
                     if tail.len() > 40 {

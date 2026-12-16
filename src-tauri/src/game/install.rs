@@ -508,7 +508,7 @@ mod instance_tests {
 
     #[test]
     fn old_versions_take_legacy_fabric() {
-        for version in ["1.7.10", "1.8.9", "1.12.2", "1.13.2"] {
+        for version in ["1.3.2", "1.4.7", "1.5.2", "1.6.4", "1.7.10", "1.8.9", "1.12.2", "1.13.2"] {
             assert_eq!(fabric_meta_url(version), LEGACY_FABRIC_META_URL, "{version}");
         }
         for version in ["1.14.4", "1.20.1", "1.21.11", "26.1", "26.3", "26.4"] {

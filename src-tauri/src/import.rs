@@ -1047,7 +1047,7 @@ pub async fn import_as_instance(id: String, choices: Choices, app: AppHandle, st
         None => None,
     };
     let name: String = found.name.trim().chars().take(64).collect();
-    let mut input = instances::InstanceInput { name: if name.is_empty() { "Instance importée".into() } else { name }, kind, minecraft: Some(minecraft.clone()), loader, separate: true, memory_mb: None };
+    let mut input = instances::InstanceInput { name: if name.is_empty() { "Instance importée".into() } else { name }, kind, minecraft: Some(minecraft.clone()), loader, separate: true, memory_mb: None, clover_mod: false };
     instances::validate_input(&state.root, &mut input).await.map_err(|e| format!("{} : {e}", found.name))?;
     let instance = instances::Instance {
         id: format!("instance-{:032x}", rand::random::<u128>()),
