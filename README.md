@@ -30,6 +30,65 @@ Linux et Microsoft Store).
 
 L'historique des versions est dans [CHANGELOG.md](CHANGELOG.md).
 
+## Compatibilité du mod Clover
+
+Les instances Clover incluent le mod du serveur. Pour une instance Vanilla, Fabric, Forge ou
+NeoForge, **Mod Clover** est désactivé par défaut. Tu peux l'activer à la création ou dans
+les réglages de l'instance, puis relancer le jeu. Le choix reste propre à cette instance,
+y compris si plusieurs instances partagent le même dossier.
+
+Seules les versions **stables** de Minecraft Java sont éligibles. Les snapshots, préversions,
+RC, alpha et bêta restent jouables sans le mod intégré. Quilt est exclu.
+
+| Instance | Versions ciblées | Fonctions |
+| --- | --- | --- |
+| Vanilla | 1.0 à 1.2.5 | FPS et zoom local sous OpenGL |
+| Vanilla ou Fabric | 1.3.1 à 1.6.4 | HUD, profils locaux et zoom |
+| Vanilla ou Fabric | 1.7.2 à 1.13.2 | Les mêmes fonctions, plus la présence et le trèfle |
+| Vanilla ou Fabric | 1.14 à 1.21.11 et 26.1 à 26.4 | Interface, HUD, zoom, comptes, amis et garde-robe |
+| Forge ou NeoForge | Avant la 1.20.5, selon la disponibilité du chargeur | FPS et zoom local sous OpenGL |
+| Forge ou NeoForge | 1.20.5 à 1.21.11 et 26.1 à 26.4 | Mêmes fonctions que la variante Fabric correspondante |
+
+En Vanilla, l'activation du mod natif utilise Fabric en arrière-plan. Sans variante native,
+le launcher charge un module Java local au démarrage du jeu. Il affiche les FPS et agrandit
+le centre de l'image avec **C** et la molette, viseur compris. **F1** masque le compteur.
+Ce mode demande OpenGL 3 et ne communique pas avec les comptes du launcher. Vérifie que le
+serveur l'autorise. Les mods que tu as installés manuellement restent sous ton contrôle.
+
+Avec le mod natif, **Maj droite** ouvre les réglages en partie. **C** active le zoom et la molette règle son
+intensité. Sur les anciennes versions, seuls les indicateurs disponibles apparaissent.
+Jusqu'à la 26.3, les préférences sont dans `config/clover-interface-classique.json`.
+La 26.4 conserve `config/clover-interface.json` et ses raccourcis personnalisés.
+Dans la garde-robe, un clic essaie une apparence et **Appliquer** l'envoie au compte de la partie.
+
+## Interface complète sur Minecraft 26.4
+
+Dans une instance personnelle avec le mod Clover, **Maj droite** ouvre les réglages. Clique
+sur le nom d'un indicateur pour régler sa taille, sa couleur et son fond. Dans **Modifier le HUD**,
+déplace-le à la souris ou avec les flèches. La molette règle sa taille et Tab masque les commandes.
+**F1** masque le HUD. Les restrictions de débogage du serveur restent prioritaires.
+
+| Raccourci par défaut | Action |
+| --- | --- |
+| Ctrl + Maj droite, puis 1, 2, 3 ou 4 | Choisir Survie, Compétition, Entre amis ou Capture |
+| Ctrl + Maj droite, puis 0 | Retrouver la disposition personnelle |
+| C + molette | Zoomer ou dézoomer sans changer de case dans la barre d'objets |
+| F2 en mode Capture | Prendre une photo et restaurer le profil précédent |
+
+Dans **Profils**, l'association à un serveur est facultative. L'import et l'export par
+presse-papiers concernent seulement la disposition et le viseur. La confidentialité masque
+la position et les informations sociales du HUD Clover. Vérifie les éléments des autres mods
+dans **Captures** avant de copier une image. Clover ne l'envoie à personne.
+
+Dans **Amis**, ouvre une conversation de groupe en partie. **Repère** propose d'envoyer un
+point fixe avec sa dimension. Les destinataires qui jouent dans le même monde peuvent cliquer
+sur **Suivre**. Le guidage s'arrête à l'arrivée, à la déconnexion ou après dix minutes.
+Les coordonnées restent dans l'historique du groupe.
+
+Dans **Garde-robe**, essaie un skin et une cape, puis garde l'ensemble sous un nom dans
+**Tenues**. Les tenues sont locales et séparées par compte. Seul **Appliquer** modifie
+l'apparence du compte Minecraft indiqué.
+
 ## Développer
 
 Il faut :

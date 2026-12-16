@@ -1,0 +1,14 @@
+sourceSets {
+    checks {
+        compileClasspath += sourceSets.main.runtimeClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+tasks.register('clientChecks', JavaExec) {
+    dependsOn checksClasses
+    classpath = sourceSets.checks.runtimeClasspath
+    mainClass = 'fr.clovergames.client.ui.ClientChecks'
+    enableAssertions = true
+}
+check.dependsOn clientChecks

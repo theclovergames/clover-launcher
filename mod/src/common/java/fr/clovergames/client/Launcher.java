@@ -49,6 +49,7 @@ final class Launcher {
         if (!present()) throw new IOException("Lance le jeu depuis le Clover Launcher pour ça.");
         JsonObject request = args == null ? new JsonObject() : args;
         request.addProperty("token", TOKEN);
+        request.addProperty("player", Friends.myId());
         request.addProperty("cmd", cmd);
         try (Socket socket = new Socket()) {
             try {

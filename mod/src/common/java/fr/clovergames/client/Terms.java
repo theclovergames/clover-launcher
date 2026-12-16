@@ -8,7 +8,6 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import net.fabricmc.loader.api.FabricLoader;
 
 /**
  * Conditions du menu Clover : CGU et politique de confidentialité du site, acceptées une fois par
@@ -156,7 +155,7 @@ public final class Terms {
     }
 
     private static Path file() {
-        return FabricLoader.getInstance().getConfigDir().resolve("cloverclient-terms.properties");
+        return CloverClient.configDir().resolve("cloverclient-terms.properties");
     }
 
     private static String account() {

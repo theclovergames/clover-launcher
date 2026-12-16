@@ -1,5 +1,6 @@
 package fr.clovergames.client.ui;
 
+import fr.clovergames.client.Wardrobe;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.imageio.ImageIO;
+import net.minecraft.client.Minecraft;
 
 /**
  * Image décodée hors du thread du jeu et gardée en cache : skin vu de face, dessiné en rectangles
@@ -57,8 +59,16 @@ final class Pixels extends PictureTexture {
      * Capture `file` recadrée au centre et réduite en douceur à `width` × `height` pixels réels,
      * couleurs intactes : pour une texture.
      */
-    static Pixels picture(File file, int width, int height) {
-        return load(PICTURES, file.getPath() + "|" + file.lastModified() + "|" + width + "x" + height, width, height, () -> smooth(ImageIO.read(file), width, height));
+    static Pixels picture(File file, int width, int height, boolean full) {
+        return load(PICTURES, file.getPath() + "|" + file.lastModified() + "|" + width + "x" + height + full, width, height, () -> {
+            BufferedImage image = ImageIO.read(file);
+            if (!full) return smooth(image, width, height);
+            // Montrer tout ce qui sera copié, y compris les informations dans les coins.
+            double scale = Math.min((double) width / image.getWidth(), (double) height / image.getHeight());
+            int w = Math.max(1, (int) (image.getWidth() * scale)), h = Math.max(1, (int) (image.getHeight() * scale));
+            int[] canvas = new int[width * height];
+            return scale(image, w, h).getRGB(0, 0, w, h, canvas, (height - h) / 2 * width + (width - w) / 2, width);
+        });
     }
 
     /** Skin (`data:image/png;base64,…`) vu de face, calques compris : 16 × 32. */
@@ -69,8 +79,17 @@ final class Pixels extends PictureTexture {
         });
     }
 
-    /** Tête d'un joueur (visage et chapeau) par minotar, comme au launcher : 8 × 8. */
+    /** Pour son propre visage, la texture portée prime sur le cache externe par pseudo. */
     static Pixels head(String name) {
+        Wardrobe.Skin look = Wardrobe.look();
+        if (look != null && name.equalsIgnoreCase(Minecraft.getInstance().getUser().getName())) {
+            return load(CACHE, "face|" + look.texture.hashCode(), 8, 8, () -> {
+                int[] skin = front(decode(look.texture), look.slim);
+                int[] face = new int[64];
+                for (int y = 0; y < 8; y++) System.arraycopy(skin, y * 16 + 4, face, y * 8, 8);
+                return face;
+            });
+        }
         return load(CACHE, "head|" + name.toLowerCase(java.util.Locale.ROOT), 8, 8, () -> {
             java.net.URLConnection connection = new java.net.URL("https://minotar.net/helm/" + java.net.URLEncoder.encode(name, "UTF-8") + "/8.png").openConnection();
             connection.setConnectTimeout(5000);

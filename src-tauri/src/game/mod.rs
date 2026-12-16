@@ -287,7 +287,7 @@ pub async fn play(
         progress(Progress { phase: "mods", done, total })
     })
     .await?;
-    launch::spawn(app, &instance.id, &paths, installation, session, quick_play.as_ref(), &options, on_join).await
+    launch::spawn(app, &instance.id, &paths, installation, session, quick_play.as_ref(), &options, client_mod::ClientMode::Native, on_join).await
 }
 
 #[cfg(test)]

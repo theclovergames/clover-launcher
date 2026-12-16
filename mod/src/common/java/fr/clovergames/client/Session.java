@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
 
@@ -27,7 +26,7 @@ final class Session {
     private Session() {}
 
     /** Sur le thread du jeu. `token` : jeton Minecraft du compte, tenu par le launcher. */
-    static void use(Minecraft minecraft, String name, UUID uuid, String token) throws Exception {
+    static void use(Minecraft minecraft, String name, UUID uuid, String token, Object profile) throws Exception {
         List<Runnable> writes = new ArrayList<>();
         Object user = user(minecraft.getUser(), name, uuid, token);
         Field userField = field(Minecraft.class, User.class);
@@ -45,7 +44,7 @@ final class Session {
                 // Clés du chat signé (1.19.3+ : `create`, 1.19.2 : constructeur).
                 Method create = staticReturning(type, apiType, User.class, Path.class);
                 Constructor<?> keys = constructor(type, apiType, UUID.class, Path.class);
-                Path dir = FabricLoader.getInstance().getGameDir();
+                Path dir = CloverClient.gameDir();
                 if (create != null) writes.add(set(field, minecraft, create.invoke(null, api, user, dir)));
                 else if (keys != null) writes.add(set(field, minecraft, keys.newInstance(api, uuid, dir)));
                 // Signalements : même environnement, service du nouveau compte.
@@ -63,20 +62,33 @@ final class Session {
                 if (future(field, "UserApiService$UserProperties")) writes.add(set(field, minecraft, CompletableFuture.supplyAsync(() -> properties(apiType, api))));
             }
         }
-        // Profil du compte (skin, capes), demandé au service de session comme au lancement (1.20.2+).
-        for (Field field : Minecraft.class.getDeclaredFields()) {
-            if (!future(field, "ProfileResult")) continue;
-            Object sessions = sessionService(minecraft);
-            Method fetch = sessions == null ? null : sessions.getClass().getMethod("fetchProfile", UUID.class, boolean.class);
-            writes.add(set(field, minecraft, CompletableFuture.supplyAsync(() -> {
-                try {
-                    return fetch == null ? null : fetch.invoke(sessions, uuid, true);
-                } catch (ReflectiveOperationException e) {
-                    return null;
-                }
-            })));
-        }
+        if (profile != null) writes.add(profileWrite(minecraft, profile));
         for (Runnable write : writes) write.run();
+    }
+
+    private static Runnable profileWrite(Minecraft minecraft, Object profile) {
+        for (Field field : Minecraft.class.getDeclaredFields()) {
+            if (future(field, "ProfileResult")) return set(field, minecraft, CompletableFuture.completedFuture(profile));
+        }
+        throw new IllegalStateException("Profil Minecraft introuvable.");
+    }
+
+    /** Après un envoi de la garde-robe, le widget doit relire les textures du profil signé. */
+    static void refreshProfile() {
+        Minecraft minecraft = Minecraft.getInstance();
+        UUID uuid = Compat.userId(minecraft);
+        try {
+            Object profile = Compat.fetchProfile(minecraft, uuid);
+            if (profile == null) return;
+            Runnable write = profileWrite(minecraft, profile);
+            minecraft.execute(() -> {
+                if (!uuid.equals(Compat.userId(minecraft))) return;
+                write.run();
+                fr.clovergames.client.ui.CloverMenu.refreshAvatar();
+            });
+        } catch (RuntimeException e) {
+            System.out.println("[cloverclient] aperçu du profil indisponible");
+        }
     }
 
     /** Utilisateur de la version : constructeur le plus long, rempli selon les types de ses paramètres. */
@@ -112,7 +124,13 @@ final class Session {
         Class<?> discovery = optional("com.mojang.authlib.services.MinecraftServicesDiscoveryService");
         Object service;
         if (discovery != null) {
-            service = discovery.getMethod("create", Proxy.class, boolean.class).invoke(null, proxy, false);
+            try {
+                // Depuis la 26.4, la découverte exige aussi la version du jeu.
+                String version = CloverClient.version();
+                service = discovery.getMethod("create", Proxy.class, boolean.class, String.class).invoke(null, proxy, false, version);
+            } catch (NoSuchMethodException previous) {
+                service = discovery.getMethod("create", Proxy.class, boolean.class).invoke(null, proxy, false);
+            }
         } else {
             Class<?> yggdrasil = Class.forName("com.mojang.authlib.yggdrasil.YggdrasilAuthenticationService");
             Field existing = field(Minecraft.class, yggdrasil);
@@ -132,22 +150,6 @@ final class Session {
                 return null;
             }
         }
-    }
-
-    /** Service de session du jeu : champ du jeu (jusqu'à 1.21.5) ou de ses services (1.21.9+). */
-    private static Object sessionService(Minecraft minecraft) throws IllegalAccessException {
-        Class<?> type = optional("com.mojang.authlib.minecraft.MinecraftSessionService");
-        if (type == null) return null;
-        for (Field field : Minecraft.class.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
-            field.setAccessible(true);
-            Object value = field.get(minecraft);
-            if (type.isInstance(value)) return value;
-            if (value == null || !value.getClass().getName().startsWith("net.minecraft")) continue;
-            Field inner = field(value.getClass(), type);
-            if (inner != null && inner.get(value) != null) return inner.get(value);
-        }
-        return null;
     }
 
     private static boolean future(Field field, String result) {

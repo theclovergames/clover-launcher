@@ -51,6 +51,11 @@ public final class Accounts {
         return busy;
     }
 
+    public static boolean changing() {
+        String action = busy;
+        return action != null && !ADD.equals(action);
+    }
+
     public static String note() {
         return note;
     }
@@ -69,22 +74,32 @@ public final class Accounts {
     }
 
     /**
-     * Passe la partie sur `account` sans relancer le jeu : le launcher en devient aussi le compte
-     * actif. Vaut pour les prochaines connexions ; un serveur déjà rejoint garde l'ancien compte.
+     * Seule cette partie change de compte. Un serveur déjà rejoint garde l'ancienne identité.
      */
     public static void use(Account account) {
         run(account.uuid, () -> {
             JsonObject request = new JsonObject();
             request.addProperty("uuid", account.uuid);
-            JsonObject session = Launcher.call("switch", request).getAsJsonObject();
+            // Un ancien launcher activerait le compte pour toutes les parties avec « switch ».
+            JsonObject session;
+            try {
+                session = Launcher.call("prepare", request).getAsJsonObject();
+            } catch (java.io.IOException e) {
+                if ("Requête invalide.".equals(e.getMessage())) throw new IllegalStateException("Mets à jour le launcher pour changer de compte en jeu.");
+                throw e;
+            }
             String name = session.get("name").getAsString();
             UUID uuid = UUID.fromString(plain(session.get("uuid").getAsString()).replaceFirst("(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
             String token = session.get("token").getAsString();
             Minecraft minecraft = Minecraft.getInstance();
+            if (!plain(account.uuid).equals(plain(uuid.toString()))) throw new IllegalStateException("Le compte reçu ne correspond pas au compte choisi.");
+            Object profile = Compat.fetchProfile(minecraft, uuid);
             java.util.concurrent.CompletableFuture<Void> applied = new java.util.concurrent.CompletableFuture<>();
             minecraft.execute(() -> {
                 try {
-                    Session.use(minecraft, name, uuid, token);
+                    Session.use(minecraft, name, uuid, token, profile);
+                    Wardrobe.accountChanged();
+                    Friends.accountChanged();
                     applied.complete(null);
                 } catch (Throwable e) {
                     applied.completeExceptionally(e);
@@ -93,11 +108,9 @@ public final class Accounts {
             try {
                 applied.join();
             } catch (java.util.concurrent.CompletionException e) {
-                System.out.println("[cloverclient] changement de compte refusé : " + e.getCause());
+                System.out.println("[cloverclient] changement de compte refusé : " + e.getCause().getClass().getSimpleName());
                 throw new IllegalStateException("Le jeu n'a pas pu changer de compte.");
             }
-            Wardrobe.refresh();
-            Friends.refresh(() -> {});
             // Barre du menu (bouton Compte, sa tête et son pseudo) refaite pour le nouveau compte.
             minecraft.execute(fr.clovergames.client.ui.CloverMenu::accountChanged);
             return minecraft.level != null ? "Tu joues maintenant en " + name + " (dès ta prochaine connexion à un serveur)." : "Tu joues maintenant en " + name + ".";
@@ -129,7 +142,7 @@ public final class Accounts {
 
     /** Retire `account` du launcher (pas celui de la partie). */
     public static void remove(Account account) {
-        if (inGame(account)) return;
+        if (account.active || inGame(account)) return;
         run(account.uuid, () -> {
             JsonObject request = new JsonObject();
             request.addProperty("uuid", account.uuid);
@@ -147,20 +160,26 @@ public final class Accounts {
      * bloquer les autres appels au launcher. La liste est relue après.
      */
     private static void run(String what, Action action) {
-        if (busy != null) return;
+        if (busy != null || Wardrobe.applying()) return;
         busy = what;
         note = null;
-        Thread thread = new Thread(() -> {
+        Runnable task = () -> {
             try {
                 note = action.run();
                 noteError = false;
             } catch (Exception e) {
-                note = e.getMessage();
+                note = e.getMessage() == null ? "Impossible de modifier ce compte." : e.getMessage();
                 noteError = true;
             }
             busy = null;
             refresh();
-        }, "cloverclient-compte");
+        };
+        // Les actions d'un compte doivent finir avant de changer l'identité de la file.
+        if (!ADD.equals(what)) {
+            Friends.LAUNCHER.execute(task);
+            return;
+        }
+        Thread thread = new Thread(task, "cloverclient-compte");
         thread.setDaemon(true);
         thread.start();
     }

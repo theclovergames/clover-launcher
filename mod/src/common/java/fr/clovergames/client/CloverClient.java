@@ -16,6 +16,12 @@ public final class CloverClient implements ClientModInitializer {
     public static final boolean RESOURCES = FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v0")
             || FabricLoader.getInstance().isModLoaded("fabric-resource-loader-v1");
 
+    public static java.nio.file.Path configDir() { return FabricLoader.getInstance().getConfigDir(); }
+    static java.nio.file.Path gameDir() { return FabricLoader.getInstance().getGameDir(); }
+    static String version() {
+        return FabricLoader.getInstance().getModContainer("minecraft").get().getMetadata().getVersion().getFriendlyString();
+    }
+
     @Override
     public void onInitializeClient() {
         Presence.start(new ModernGame());

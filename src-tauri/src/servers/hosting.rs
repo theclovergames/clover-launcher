@@ -2,7 +2,7 @@
 //! et le rejoignent en pair à pair sans taper le code. Redit avec le statut, chaque minute ; le
 //! site l'oublie après 3 minutes sans nouvelle (launcher fermé).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
 
@@ -13,23 +13,38 @@ use crate::CurrentSession;
 
 const UNAVAILABLE: &str = "Partage aux amis pas encore disponible.";
 
-/// Un serveur a été annoncé depuis le dernier retrait : sans lui, rien à retirer.
-static ANNOUNCED: AtomicBool = AtomicBool::new(false);
+pub(super) enum Publisher {
+    Launcher,
+    World(Arc<CurrentSession>),
+}
+
+impl Publisher {
+    fn session<'a>(&'a self, launcher: &'a CurrentSession) -> &'a CurrentSession {
+        match self {
+            Self::Launcher => launcher,
+            Self::World(owner) => owner,
+        }
+    }
+}
 
 /// Annonce le serveur ouvert aux amis, ou retire l'annonce quand il n'y en a plus.
 pub async fn publish<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let (current, tokens) = (app.state::<CurrentSession>(), app.state::<SiteTokens>());
-    match app.state::<Servers>().shared() {
-        Some((code, info, world)) => {
-            let payload = announce(&code, &info, world);
-            site_request(&current, &tokens, UNAVAILABLE, |http, base| http.post(format!("{base}/api/launcher/hosting")).json(&payload)).await?;
-            ANNOUNCED.store(true, Ordering::Relaxed);
+    let servers = app.state::<Servers>();
+    let mut announced = servers.announced.lock().await;
+    let shared = servers.shared();
+    // Retirer l'annonce avec le même compte, même après la fermeture du jeu.
+    if let Some(previous) = announced.as_ref() {
+        let same = shared.as_ref().is_some_and(|(_, _, next)| std::ptr::eq(previous.session(&current), next.session(&current)));
+        if !same {
+            let previous = announced.take().expect("annonce");
+            site_request(previous.session(&current), &tokens, UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/hosting"))).await?;
         }
-        None if ANNOUNCED.load(Ordering::Relaxed) => {
-            site_request(&current, &tokens, UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/hosting"))).await?;
-            ANNOUNCED.store(false, Ordering::Relaxed);
-        }
-        None => {}
+    }
+    if let Some((code, info, owner)) = shared {
+        let payload = announce(&code, &info, matches!(owner, Publisher::World(_)));
+        site_request(owner.session(&current), &tokens, UNAVAILABLE, |http, base| http.post(format!("{base}/api/launcher/hosting")).json(&payload)).await?;
+        *announced = Some(owner);
     }
     Ok(())
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::console;
+use super::client_mod::ClientMode;
 use super::games::{Exited, Games};
 use super::install::Installation;
 use super::quick_play;
@@ -215,6 +216,14 @@ pub(crate) fn build_arguments(paths: &Paths, installation: &Installation, sessio
 
 }
 
+/// Sous Java 8, certaines versions d'OpenAL Soft plantent à la fermeture de WASAPI.
+/// La virgule conserve les pilotes de secours si DirectSound est indisponible.
+fn openal_driver(game: &super::version::VersionJson, windows: bool, configured: bool) -> Option<(&'static str, &'static str)> {
+    let legacy = game.java_version.as_ref().is_none_or(|java| java.component == super::install::LEGACY_JAVA);
+    (windows && !configured && legacy && game.libraries.iter().any(|lib| lib.name.starts_with("org.lwjgl:lwjgl-openal:3.")))
+        .then_some(("ALSOFT_DRIVERS", "dsound,"))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn spawn(
     app: &AppHandle,
@@ -224,9 +233,13 @@ pub async fn spawn(
     session: &Session,
     quick_play: Option<&QuickPlay>,
     options: &LaunchOptions,
+    client: ClientMode,
     on_join: impl Fn(RecentServer) + Send + 'static,
 ) -> Result<()> {
-    let arguments = build_arguments(paths, &installation, session, quick_play, options)?;
+    let mut arguments = build_arguments(paths, &installation, session, quick_play, options)?;
+    if client == ClientMode::Compatibility {
+        arguments.insert(0, super::client_mod::compatibility_argument(&paths.root)?);
+    }
     let Installation { java, vanilla, loader, .. } = installation;
     let version_id = loader.as_ref().map_or(vanilla.id.as_str(), |loader| &loader.id);
     tokio::fs::create_dir_all(paths.natives.join(version_id)).await?;
@@ -235,15 +248,26 @@ pub async fn spawn(
     // Écrit ligne par ligne : le fichier reste à jour pendant la partie.
     let output = LineWriter::new(std::fs::File::create(&paths.game_output)?);
     let started = std::time::SystemTime::now();
+    let audio_configured = std::env::var_os("ALSOFT_DRIVERS").is_some() || std::env::var_os("ALSOFT_CONF").is_some();
+    let bridge = if client == ClientMode::Native {
+        app.state::<crate::servers::bridge::Bridge>().env(instance, &vanilla.id, session)
+    } else {
+        None
+    };
     let mut child = tokio::process::Command::new(&java)
         .args(&arguments)
         .current_dir(&paths.game)
-        .envs(app.state::<crate::servers::bridge::Bridge>().env(instance, &vanilla.id).map(|value| ("CLOVER_LAUNCHER", value)))
+        .envs(openal_driver(&vanilla, cfg!(windows), audio_configured))
+        .env_remove("CLOVER_LAUNCHER")
+        .envs(bridge.map(|value| ("CLOVER_LAUNCHER", value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(GameError::Spawn)?;
+        .map_err(|error| {
+            crate::servers::bridge::game_closed(app, instance);
+            GameError::Spawn(error)
+        })?;
     let pid = child.id();
     if let Some(pid) = pid {
         super::window_title::start(pid, &vanilla.id);
@@ -267,12 +291,12 @@ pub async fn spawn(
     let app = app.clone();
     let log = paths.quick_play_log.clone();
     let root = paths.root.clone();
-    let token = session.minecraft_token.clone();
     let instance = instance.to_owned();
     let game = app.state::<Games>().get(&instance);
     game.start(pid, paths.game.clone());
+    game.console.protect(&session.minecraft_token);
     tauri::async_runtime::spawn(async move {
-        let capture = console::capture(&game.console, stdout, stderr, output, &token);
+        let capture = console::capture(&game.console, stdout, stderr, output);
         tokio::pin!(capture);
         let mut captured = false;
         let mut poll = tokio::time::interval(QUICK_PLAY_POLL);
@@ -305,9 +329,9 @@ pub async fn spawn(
             on_join(server);
         }
         eprintln!("[game] Minecraft fermé ({instance}, code {code:?})");
+        crate::servers::bridge::game_closed(&app, &instance);
         game.finish(code);
         app.state::<crate::history::History>().finish(&root, &instance, code);
-        crate::servers::bridge::game_closed(&app, &instance);
         let _ = app.emit("game-exited", Exited { instance, code });
     });
     Ok(())
@@ -340,6 +364,21 @@ fn substitute(argument: &str, variables: &[(&str, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn openal_preserves_explicit_choices_and_other_runtimes() {
+        let mut game: super::super::version::VersionJson = serde_json::from_value(serde_json::json!({
+            "id": "1.14", "libraries": [{"name": "org.lwjgl:lwjgl-openal:3.2.1"}]
+        })).unwrap();
+        assert_eq!(openal_driver(&game, true, false), Some(("ALSOFT_DRIVERS", "dsound,")));
+        assert_eq!(openal_driver(&game, true, true), None);
+        assert_eq!(openal_driver(&game, false, false), None);
+        game.java_version = Some(super::super::version::JavaVersion { component: "java-runtime-gamma".into() });
+        assert_eq!(openal_driver(&game, true, false), None);
+        game.java_version = None;
+        game.libraries[0].name = "org.lwjgl.lwjgl:lwjgl:2.9.4".into();
+        assert_eq!(openal_driver(&game, true, false), None);
+    }
 
     #[test]
     fn refuses_dangerous_java_arguments() {

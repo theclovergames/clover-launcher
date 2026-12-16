@@ -35,6 +35,10 @@ public final class Compat {
         return minecraft.getUser().getGameProfile().getId();
     }
 
+    static Object fetchProfile(Minecraft minecraft, UUID uuid) {
+        return null; // Pas de profil séparé de l'utilisateur avant la 1.20.2.
+    }
+
     static void joinServer(Minecraft minecraft, String serverId) throws AuthenticationException {
         minecraft.getMinecraftSessionService().joinServer(minecraft.getUser().getGameProfile(), minecraft.getUser().getAccessToken(), serverId);
     }

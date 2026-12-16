@@ -347,6 +347,7 @@ final class Ui {
             case "folder": return FOLDER;
             case "back": return BACK;
             case "link": return LINK;
+            case "controls": return CONTROLS;
             case "clover": return CLOVER;
             case "heart": return HEART;
             case "laugh": return LAUGH;
@@ -377,6 +378,8 @@ final class Ui {
         else if (key.equals("\uD83D\uDC4D")) icon("thumb", x, y, 0xFFF2C27A, 1);
         else c.text(emoji, x, y, PAPER, false);
     }
+
+    private static final String[] CONTROLS = {"..##....", "########", "..##....", ".....##.", "########", ".....##.", ".##.....", "########"};
 
     void icon(String name, int x, int y, int color, int scale) {
         String[] rows = bitmap(name);

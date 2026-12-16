@@ -163,8 +163,8 @@ export const api = {
   /** Nom d'un serveur rejoint ; vide pour reprendre celui du jeu. */
   renameServer: (address: string, name: string) => invoke<void>("rename_server", { address, name }),
   /** Paramètres de la page d'une instance ; le nom de Clover Games ne change pas. */
-  updateInstance: (id: string, name: string, memoryMb: number | null, optimizedJava: boolean | null, javaArgs: string) =>
-    invoke<void>("update_instance", { id, name, memoryMb, optimizedJava, javaArgs }),
+  updateInstance: (id: string, name: string, memoryMb: number | null, optimizedJava: boolean | null, javaArgs: string, cloverMod: boolean) =>
+    invoke<void>("update_instance", { id, name, memoryMb, optimizedJava, javaArgs, cloverMod }),
   playInstance: (id: string) => invoke<void>("play", { mode: null, server: null, instanceId: id }),
   /** Ouvre directement un monde solo de l'instance (Minecraft 1.20 et suivantes). */
   playWorld: (id: string, world: string) => invoke<void>("play", { mode: null, server: null, world, instanceId: id }),
@@ -231,6 +231,7 @@ export const api = {
   gameConsole: (instance: string, after: number) => invoke<ConsoleSnapshot>("game_console", { instance, after }),
   /** Instances dont le jeu, lancé par ce launcher, est ouvert. */
   runningGames: () => invoke<string[]>("running_games"),
+  minecraftOpen: () => invoke<boolean>("minecraft_open"),
   /** Ferme le jeu de l'instance (comme la croix de sa fenêtre), ou le tue avec `force`. `false` :
    * pas encore de fenêtre à fermer. */
   stopGame: (instance: string, force: boolean) => invoke<boolean>("stop_game", { instance, force }),

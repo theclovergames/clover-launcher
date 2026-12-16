@@ -1,0 +1,39 @@
+plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '9.3.2'
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://libraries.minecraft.net/' }
+}
+
+dependencies {
+    implementation 'org.ow2.asm:asm:9.9'
+    compileOnly 'org.lwjgl.lwjgl:lwjgl:2.9.3'
+    compileOnly 'org.lwjgl:lwjgl-opengl:3.3.2'
+    compileOnly 'org.lwjgl:lwjgl-glfw:3.3.2'
+}
+
+sourceSets.main.java {
+    srcDir '../src/shared/java'
+    include 'fr/clovergames/client/ui/Zoom.java', 'fr/clovergames/client/ui/Agent.java', 'fr/clovergames/client/ui/Overlay.java'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 8
+    options.encoding = 'UTF-8'
+}
+
+shadowJar {
+    archiveFileName = 'clover-compat.jar'
+    relocate 'org.objectweb.asm', 'fr.clovergames.compat.asm'
+    // Le rendu doit voir le même LWJGL que le jeu, y compris avec le chargeur isolé de Forge.
+    filesMatching(['**/Overlay.class', '**/Zoom.class']) { path = 'render/' + path }
+    manifest.attributes 'Premain-Class': 'fr.clovergames.client.ui.Agent', 'Boot-Class-Path': 'clover-compat.jar'
+}
+
+tasks.register('launcherJar', Copy) {
+    from shadowJar
+    into '../../src-tauri/client-mods/compat'
+}

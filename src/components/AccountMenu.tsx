@@ -25,6 +25,7 @@ type Props = {
   status: ChosenStatus;
   onStatus: (next: ChosenStatus) => void;
   accounts: Account[];
+  accountLock?: string;
   onUse: (uuid: string) => void;
   onRemove: (uuid: string) => void;
   onAdd: () => void;
@@ -67,7 +68,7 @@ export function RemoveAccountButton({ name, onClick }: { name: string; onClick: 
 }
 
 /** Statut et bascule entre comptes depuis la barre de titre ; mène aussi au vote, au Discord et au site. */
-export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, accounts, onUse, onRemove, onAdd, onRename, onOpenLink, defaultOpen }: Props) {
+export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, accounts, accountLock, onUse, onRemove, onAdd, onRename, onOpenLink, defaultOpen }: Props) {
   const [open, setOpen] = useState(defaultOpen ?? false);
   const others = accounts.filter((account) => !account.active);
   const run = (action: () => void) => () => {
@@ -115,7 +116,9 @@ export function AccountMenu({ profile, credits, pieces, skin, status, onStatus, 
           <StatusMenu name={profile.name} status={status} onChange={onStatus} />
         </div>
         {/* Le compte actif est déjà l'en-tête : la liste ne propose que les autres (son retrait est dans Réglages). */}
-        {others.length > 0 && (
+        {accountLock ? (
+          <p role="status" className="px-4 py-3 text-xs leading-relaxed text-muted-foreground">{accountLock}</p>
+        ) : others.length > 0 && (
           <ul className="flex flex-col p-1.5">
             {others.map((account) => (
               <li key={account.profile.uuid} className="flex items-center gap-1">

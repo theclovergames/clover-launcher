@@ -7,6 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{game, AppState};
+use game::client_mod::ClientMode;
 use game::personal::ModLoader;
 use game::{GameError, Paths};
 
@@ -54,6 +55,8 @@ pub struct Instance {
     pub loader: Option<String>,
     #[serde(default)]
     pub separate: bool,
+    #[serde(default)]
+    pub clover_mod: bool,
     pub memory_mb: Option<u64>,
     /// Arguments Java ajoutés à ceux des paramètres du launcher.
     #[serde(default)]
@@ -75,6 +78,17 @@ pub struct Instance {
 }
 
 impl Instance {
+    fn client_mode(&self, minecraft: &str, root: &std::path::Path) -> ClientMode {
+        if !self.clover_mod || !releases(root).contains(minecraft) {
+            return ClientMode::Off;
+        }
+        let native = match self.kind {
+            Kind::Forge | Kind::NeoForge => game::client_mod::fml_jar(minecraft).is_some(),
+            _ => game::client_mod::covers(minecraft),
+        };
+        if native { ClientMode::Native } else { ClientMode::Compatibility }
+    }
+
     pub fn builtin() -> Self {
         Self {
             id: BUILTIN.into(),
@@ -83,6 +97,7 @@ impl Instance {
             minecraft: None,
             loader: None,
             separate: false,
+            clover_mod: false,
             memory_mb: None,
             java_args: None,
             optimized_java: None,
@@ -120,6 +135,8 @@ pub struct InstanceInput {
     pub minecraft: Option<String>,
     pub loader: Option<String>,
     pub separate: bool,
+    #[serde(default)]
+    pub clover_mod: bool,
     pub memory_mb: Option<u64>,
 }
 
@@ -128,6 +145,7 @@ pub struct InstanceInput {
 pub struct Entry {
     #[serde(flatten)]
     pub instance: Instance,
+    pub clover_mod_available: bool,
     pub game_dir: String,
     pub installed: bool,
     /// Logo du modpack dont l'instance vient, en adresse `data:`.
@@ -200,6 +218,8 @@ pub(crate) async fn modrinth_icon(http: &reqwest::Client, project: &str) -> Opti
 pub struct GameVersion {
     pub id: String,
     pub snapshot: bool,
+    #[serde(default)]
+    pub release: Option<bool>,
     pub released: String,
 }
 
@@ -264,11 +284,10 @@ pub fn paths(mut paths: Paths, instance: &Instance) -> game::Result<Paths> {
     Ok(paths)
 }
 
-/// Dossiers « Mes mods » de Clover et de chaque instance : leurs copies dans un `mods/` partagé
-/// ont été posées par le launcher (`game::mods::adopt_unknown`).
+/// Dossiers dont le launcher copie les JAR dans le dossier mods partagé.
 pub(crate) fn personal_mods_dirs(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let instances = std::fs::read_dir(root.join("instances")).into_iter().flatten().flatten().map(|entry| entry.path().join("personal-mods"));
-    std::iter::once(root.join("personal-mods")).chain(instances).collect()
+    [root.join("personal-mods"), root.join("client-mods/fml")].into_iter().chain(instances).collect()
 }
 
 /// Lignes de commande (vides sans `cmd`) des Java des runtimes du launcher : les Minecraft
@@ -307,6 +326,23 @@ fn game_dir_argument(cmd: &[std::ffi::OsString]) -> Option<std::path::PathBuf> {
     cmd.windows(2).find(|pair| pair[0] == "--gameDir").map(|pair| std::path::PathBuf::from(&pair[1]))
 }
 
+fn cached_versions(root: &std::path::Path) -> Option<Vec<GameVersion>> {
+    let mut list: Vec<GameVersion> = serde_json::from_slice(&std::fs::read(root.join("instance-versions.json")).ok()?).ok()?;
+    // L'ancien cache séparait les snapshots mais regroupait les alpha et bêta avec les sorties.
+    for version in &mut list {
+        version.release.get_or_insert_with(|| !version.snapshot && version.id.split('.').all(|part| part.parse::<u32>().is_ok()));
+    }
+    Some(list)
+}
+
+// Certaines préversions ont un numéro de sortie classique, notamment « 1.7 ».
+fn releases(root: &std::path::Path) -> HashSet<String> {
+    cached_versions(root).unwrap_or_default().into_iter()
+        .filter(|version| version.release == Some(true))
+        .map(|version| version.id)
+        .collect()
+}
+
 pub async fn versions(root: &std::path::Path) -> game::Result<Vec<GameVersion>> {
     let cache = root.join("instance-versions.json");
     match game::install::version_manifest(&game::download::client()).await {
@@ -320,17 +356,15 @@ pub async fn versions(root: &std::path::Path) -> game::Result<Vec<GameVersion>> 
                 .map(|entry| GameVersion {
                     id: entry.id,
                     snapshot: entry.kind == "snapshot",
+                    release: Some(entry.kind == "release"),
                     released: entry.release_time,
                 })
                 .collect();
             std::fs::create_dir_all(root)?;
-            std::fs::write(cache, serde_json::to_vec(&versions)?)?;
+            crate::storage::write_atomically(&cache, &serde_json::to_vec(&versions)?)?;
             Ok(versions)
         }
-        Err(error) => std::fs::read(cache)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .ok_or(error),
+        Err(error) => cached_versions(root).ok_or(error),
     }
 }
 
@@ -419,15 +453,9 @@ pub(crate) async fn validate_input(root: &std::path::Path, input: &mut InstanceI
         .as_deref()
         .ok_or_else(|| GameError::InvalidVersion("choisis une version Minecraft".into()))?;
     validate_version_id(minecraft)?;
-    if !versions(root)
-        .await?
-        .iter()
-        .any(|entry| entry.id == minecraft)
-    {
-        return Err(GameError::InvalidVersion(
-            "version non prise en charge".into(),
-        ));
-    }
+    let version = versions(root).await?.into_iter().find(|entry| entry.id == minecraft)
+        .ok_or_else(|| GameError::InvalidVersion("version non prise en charge".into()))?;
+    input.clover_mod &= version.release == Some(true);
     if let Some(label) = input.kind.loader_label() {
         let loader = input
             .loader
@@ -455,6 +483,7 @@ pub async fn list_instances(
 ) -> game::Result<Vec<Entry>> {
     let stored = state.snapshot();
     let manifest = game::catalogue(&app).await.ok();
+    let releases = releases(&state.root);
     std::iter::once(Instance::builtin_from(&stored))
         .chain(stored.instances)
         .map(|mut instance| {
@@ -468,6 +497,7 @@ pub async fn list_instances(
                 .as_ref()
                 .is_some_and(|id| paths.versions.join(id).join(format!("{id}.jar")).is_file());
             Ok(Entry {
+                clover_mod_available: instance.minecraft.as_ref().is_some_and(|id| releases.contains(id)),
                 icon: icon(&state.root, &instance.id),
                 instance,
                 installed,
@@ -521,6 +551,7 @@ pub async fn save_instance(
     instance.minecraft = input.minecraft;
     instance.loader = input.loader;
     instance.separate = input.separate;
+    instance.clover_mod = input.kind != Kind::Clover && input.clover_mod;
     instance.memory_mb = input.memory_mb;
     let id = instance.id.clone();
     state.update(|stored| {
@@ -541,7 +572,7 @@ pub async fn save_instance(
 /// Paramètres de la page d'une instance : nom (sauf Clover Games), mémoire et arguments optimisés
 /// (`None` : réglage du launcher), arguments Java en plus de ceux du launcher.
 #[tauri::command]
-pub fn update_instance(id: String, name: String, memory_mb: Option<u64>, optimized_java: Option<bool>, java_args: String, state: State<'_, AppState>) -> Result<(), String> {
+pub fn update_instance(id: String, name: String, memory_mb: Option<u64>, optimized_java: Option<bool>, java_args: String, clover_mod: bool, state: State<'_, AppState>) -> Result<(), String> {
     validate_instance_id(&id).map_err(|e| e.to_string())?;
     if memory_mb.is_some_and(|memory| !MEMORY_RANGE.contains(&memory)) {
         return Err("Mémoire invalide : entre 1 et 64 Go.".into());
@@ -549,11 +580,11 @@ pub fn update_instance(id: String, name: String, memory_mb: Option<u64>, optimiz
     let java_args = java_args.trim();
     crate::game::launch::validate_java_args(java_args)?;
     let java_args = (!java_args.is_empty()).then(|| java_args.to_owned());
-    state.update(|stored| apply_settings(stored, &id, name.trim(), memory_mb, optimized_java, java_args))?
+    state.update(|stored| apply_settings(stored, &id, name.trim(), memory_mb, optimized_java, java_args, clover_mod))?
 }
 
 /// Clover Games garde son nom ; les autres instances le prennent du joueur.
-fn apply_settings(stored: &mut crate::store::Stored, id: &str, name: &str, memory_mb: Option<u64>, optimized_java: Option<bool>, java_args: Option<String>) -> Result<(), String> {
+fn apply_settings(stored: &mut crate::store::Stored, id: &str, name: &str, memory_mb: Option<u64>, optimized_java: Option<bool>, java_args: Option<String>, clover_mod: bool) -> Result<(), String> {
     if id == BUILTIN {
         stored.clover_memory_mb = memory_mb;
         stored.clover_optimized_java = optimized_java;
@@ -567,6 +598,7 @@ fn apply_settings(stored: &mut crate::store::Stored, id: &str, name: &str, memor
     entry.name = name.to_owned();
     entry.memory_mb = memory_mb;
     entry.optimized_java = optimized_java;
+    entry.clover_mod = entry.kind != Kind::Clover && clover_mod;
     entry.java_args = java_args;
     Ok(())
 }
@@ -1296,7 +1328,7 @@ where
         ModLoader::Forge => Kind::Forge,
         ModLoader::NeoForge => Kind::NeoForge,
     };
-    let mut input = InstanceInput { name: name.chars().take(64).collect(), kind, minecraft: Some(minecraft), loader: Some(loader), separate: true, memory_mb: None };
+    let mut input = InstanceInput { name: name.chars().take(64).collect(), kind, minecraft: Some(minecraft), loader: Some(loader), separate: true, memory_mb: None, clover_mod: false };
     validate_input(&state.root, &mut input).await?;
     let instance = Instance {
         id: format!("instance-{:032x}", rand::random::<u128>()),
@@ -1447,10 +1479,10 @@ pub async fn play_personal(
         Kind::NeoForge => Some(Loader::NeoForge(version()?)),
         Kind::Clover | Kind::Vanilla => None,
     };
-    // Vanilla lancé sur un Fabric caché, comme Lunar ou Feather, pour le mod Clover ; vanilla pur
-    // pour une version qu'il ne couvre pas ou si Fabric ne s'installe pas.
+    // Vanilla ne recherche Fabric qu'après activation explicite de Clover.
+    let mut client = instance.client_mode(minecraft, &paths.root);
     let hidden_fabric = match instance.kind {
-        Kind::Vanilla if game::client_mod::covers(minecraft) => loaders(&paths.root, minecraft).await.ok().and_then(|found| found.into_iter().next()),
+        Kind::Vanilla if client == ClientMode::Native => loaders(&paths.root, minecraft).await.ok().and_then(|found| found.into_iter().next()),
         _ => None,
     };
     let progress = |progress| {
@@ -1469,30 +1501,43 @@ pub async fn play_personal(
     };
     // Sans loader, `mods/` n'est pas lu : on n'y touche pas.
     let mut personal = Vec::new();
+    let mut options = options;
+    if installation.vanilla.kind.as_deref() != Some("release")
+        || (instance.kind == Kind::Vanilla && client == ClientMode::Native && !hidden_fabric)
+    {
+        client = ClientMode::Off;
+    }
     if let Some(loader) = instance.kind.mod_loader() {
         for name in game::mods::adopt_unknown(&paths.mods, &paths.personal_mods, &personal_mods_dirs(&paths.root), None).await? {
             eprintln!("[mods] {name} déposé dans mods/ : transféré dans « Mes mods » de {}", instance.name);
         }
         personal = game::personal::loadable(&paths.personal_mods, &options.disabled_personal_mods, minecraft, loader);
+        if client != ClientMode::Off && personal.iter().any(|jar| game::client_mod::provides_clover(jar)) {
+            // Une copie ajoutée par le joueur garde la priorité.
+            client = ClientMode::Off;
+        } else if client == ClientMode::Native && loader != ModLoader::Fabric {
+            let jar = game::client_mod::install_fml(&paths.root, minecraft, loader, &personal)
+                .ok_or_else(|| GameError::Refused("Impossible d'installer le mod Clover dans cette instance.".into()))?;
+            personal.push(jar);
+            options.java_args.push(format!("-Dcloverclient.minecraft={minecraft}"));
+        }
         game::mods::sync_personal(&paths.mods, &personal).await?;
     }
-    let mut options = options;
-    // Le mod Clover, hors de `mods/` comme dans Clover Games, avec la Fabric API qui charge son
-    // icône ; aucun pour Forge et NeoForge.
+    // Fabric charge le mod à part, avec la Fabric API qui fournit son icône.
     if hidden_fabric {
         // Fabric lirait le `mods/` du jeu, partagé avec les instances Fabric : dossier vide à la place.
         let empty = paths.root.join("client-mods").join("vanilla-mods");
         std::fs::create_dir_all(&empty)?;
         options.java_args.push(format!("-Dfabric.modsFolder={}", empty.display()));
     }
-    if hidden_fabric || instance.kind == Kind::Fabric {
+    if client == ClientMode::Native && (hidden_fabric || instance.kind == Kind::Fabric) {
         let client_mods = paths.root.join("client-mods");
-        options.clover_mods = game::client_mod::install(&client_mods, minecraft).into_iter().collect();
-        if !options.clover_mods.is_empty() {
-            options.clover_mods.extend(game::client_mod::fabric_api(&http, &client_mods, minecraft, &personal).await);
-        }
+        let jar = game::client_mod::install(&client_mods, minecraft)
+            .ok_or_else(|| GameError::Refused("Impossible d'installer le mod Clover dans cette instance.".into()))?;
+        options.clover_mods.push(jar);
+        options.clover_mods.extend(game::client_mod::fabric_api(&http, &client_mods, minecraft, &personal).await);
     }
-    game::launch::spawn(app, &instance.id, &paths, installation, session, quick_play.as_ref(), &options, on_join).await
+    game::launch::spawn(app, &instance.id, &paths, installation, session, quick_play.as_ref(), &options, client, on_join).await
 }
 
 #[tauri::command]
@@ -1587,20 +1632,57 @@ mod tests {
     }
 
     #[test]
+    fn personal_mod_requires_an_explicit_choice_even_for_old_instances() {
+        let root = std::env::temp_dir().join(format!("clover-releases-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut versions = Vec::new();
+        for id in ["1.0", "1.1", "1.2.5", "1.20.1", "1.21.1", "a1.2.6", "b1.7.3"] {
+            versions.push(serde_json::json!({"id": id, "snapshot": false, "released": ""}));
+        }
+        for id in ["1.5", "1.7", "25w10a", "1.21.5-pre1", "1.21.5-rc1", "26.4-snapshot-1"] {
+            versions.push(serde_json::json!({"id": id, "snapshot": true, "released": ""}));
+        }
+        versions.push(serde_json::json!({"id":"1.6", "snapshot":false, "release":false, "released":""}));
+        std::fs::write(root.join("instance-versions.json"), serde_json::to_vec(&versions).unwrap()).unwrap();
+        for kind in [Kind::Vanilla, Kind::Fabric, Kind::Forge, Kind::NeoForge] {
+            let instance = Instance { kind, ..Instance::builtin() };
+            let mut json = serde_json::to_value(instance).unwrap();
+            json.as_object_mut().unwrap().remove("cloverMod");
+            let old: Instance = serde_json::from_value(json).unwrap();
+            assert!(!old.clover_mod);
+            assert_eq!(old.client_mode("1.21.1", &root), ClientMode::Off);
+            assert_eq!(old.client_mode("1.2.5", &root), ClientMode::Off);
+            let enabled = Instance { clover_mod: true, ..old };
+            assert_eq!(enabled.client_mode("1.21.1", &root), ClientMode::Native);
+            for version in ["a1.2.6", "b1.7.3", "1.5", "1.6", "1.7", "25w10a", "1.21.5-pre1", "1.21.5-rc1", "26.4-snapshot-1"] {
+                assert_eq!(enabled.client_mode(version, &root), ClientMode::Off);
+            }
+            for version in ["1.0", "1.1", "1.2.5"] {
+                assert_eq!(enabled.client_mode(version, &root), ClientMode::Compatibility);
+            }
+            assert_eq!(enabled.client_mode("1.20.1", &root), if matches!(kind, Kind::Vanilla | Kind::Fabric) { ClientMode::Native } else { ClientMode::Compatibility });
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn instance_settings_rename_personal_instances_but_never_clover() {
         let mut stored = crate::store::Stored::default();
         let id = format!("instance-{}", "a".repeat(32));
         stored.instances.push(Instance { id: id.clone(), name: "Fabric".into(), kind: Kind::Fabric, ..Instance::builtin() });
 
-        apply_settings(&mut stored, BUILTIN, "Autre nom", Some(6144), Some(false), Some("-XX:+UseG1GC".into())).unwrap();
+        apply_settings(&mut stored, BUILTIN, "Autre nom", Some(6144), Some(false), Some("-XX:+UseG1GC".into()), false).unwrap();
         let clover = Instance::builtin_from(&stored);
         assert_eq!((clover.name.as_str(), clover.memory_mb, clover.optimized_java, clover.java_args.as_deref()), (BUILTIN_NAME, Some(6144), Some(false), Some("-XX:+UseG1GC")));
 
-        apply_settings(&mut stored, &id, "PvP 1.21", None, None, None).unwrap();
+        apply_settings(&mut stored, &id, "PvP 1.21", None, None, None, true).unwrap();
+        assert!(stored.instances[0].clover_mod);
+        apply_settings(&mut stored, &id, "PvP 1.21", None, None, None, false).unwrap();
+        assert!(!stored.instances[0].clover_mod);
         assert_eq!(stored.instances[0].name, "PvP 1.21");
-        assert!(apply_settings(&mut stored, &id, "", None, None, None).is_err());
-        assert!(apply_settings(&mut stored, &id, &"x".repeat(65), None, None, None).is_err());
-        assert!(apply_settings(&mut stored, &format!("instance-{}", "b".repeat(32)), "x", None, None, None).is_err());
+        assert!(apply_settings(&mut stored, &id, "", None, None, None, false).is_err());
+        assert!(apply_settings(&mut stored, &id, &"x".repeat(65), None, None, None, false).is_err());
+        assert!(apply_settings(&mut stored, &format!("instance-{}", "b".repeat(32)), "x", None, None, None, false).is_err());
     }
 
     #[test]
@@ -1658,7 +1740,7 @@ mod tests {
         let compatible = loaders(&root, "1.20.1").await.unwrap();
         assert!(!compatible.is_empty());
         assert!(compatible.iter().all(|id| validate_version_id(id).is_ok()));
-        let mut input = InstanceInput { name: "Fabric réseau".into(), kind: Kind::Fabric, minecraft: Some("1.20.1".into()), loader: Some(compatible[0].clone()), separate: false, memory_mb: None };
+        let mut input = InstanceInput { name: "Fabric réseau".into(), kind: Kind::Fabric, minecraft: Some("1.20.1".into()), loader: Some(compatible[0].clone()), separate: false, memory_mb: None, clover_mod: false };
         validate_input(&root, &mut input).await.unwrap();
         input.loader = Some("0.0.0-invalid".into());
         assert!(validate_input(&root, &mut input).await.is_err());
@@ -1726,6 +1808,7 @@ mod tests {
             minecraft: Some("../bad".into()),
             loader: Some("bad".into()),
             separate: true,
+            clover_mod: false,
             memory_mb: Some(4096),
         };
         validate_input(&std::env::temp_dir(), &mut input)

@@ -2,6 +2,7 @@ import { Check, ChevronRight, PackageSearch, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { InstanceArt } from "@/components/InstanceArt";
+import { ClientModSwitch } from "@/components/ClientModSwitch";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
@@ -26,7 +27,7 @@ const KIND_ORDER = Object.keys(KINDS) as InstanceKind[];
 
 export const newInstance = (minecraft: string | null = null): InstanceDraft => ({
   id: null,
-  input: { name: "", kind: "vanilla", minecraft, loader: null, separate: false, memoryMb: null },
+  input: { name: "", kind: "vanilla", minecraft, loader: null, separate: false, memoryMb: null, cloverMod: false },
 });
 
 /** Instances déjà là pour la version du brouillon : en choisir une ferme le panneau. */
@@ -183,17 +184,18 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
   const shown = personal ? input.minecraft : (serverVersion ?? input.minecraft);
   // Clover ne se propose que sur la version du serveur ; ailleurs, on revient à Vanilla.
   // Une préversion de la même famille ne suffit pas : les mods Clover visent la version sortie.
-  const cloverAllowed = Boolean(serverVersion && input.minecraft && versionFamily(input.minecraft) === versionFamily(serverVersion) && !versions.find((entry) => entry.id === input.minecraft)?.snapshot);
+  const release = versions.find((entry) => entry.id === input.minecraft)?.release === true;
+  const cloverAllowed = Boolean(release && serverVersion && input.minecraft && versionFamily(input.minecraft) === versionFamily(serverVersion));
   const kinds = KIND_ORDER.filter((kind) => kind !== "clover" || cloverAllowed);
   useEffect(() => {
-    if (input.minecraft && !cloverAllowed && input.kind === "clover") setInput((current) => ({ ...current, kind: "vanilla" }));
-  }, [input.minecraft, input.kind, cloverAllowed]);
+    if (versions.length && input.minecraft && !cloverAllowed && input.kind === "clover") setInput((current) => ({ ...current, kind: "vanilla" }));
+  }, [input.minecraft, input.kind, cloverAllowed, versions.length]);
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      await onSave(draft.id, { ...input, name: input.name.trim() || fallbackName });
+      await onSave(draft.id, { ...input, cloverMod: personal && release && !!input.cloverMod, name: input.name.trim() || fallbackName });
     } catch (reason) {
       setError(String(reason));
       setBusy(false);
@@ -297,7 +299,7 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
                 role="radio"
                 aria-checked={active}
                 title={hint}
-                onClick={() => patch({ kind })}
+                onClick={() => patch({ kind, cloverMod: kind !== "clover" && input.cloverMod })}
                 className={cn(
                   "relative flex flex-col items-center gap-1 rounded-md px-1 py-2 text-[11px] font-semibold transition-colors",
                   active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -381,6 +383,8 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
           className="h-10 rounded-md border border-border bg-sunken px-3 text-sm font-normal text-foreground outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent"
         />
       </label>
+
+      {personal && release && <ClientModSwitch kind={input.kind} checked={!!input.cloverMod} disabled={busy} onChange={(cloverMod) => patch({ cloverMod })} />}
 
       <div className="flex items-start justify-between gap-6 border-t border-border pt-4">
         <label htmlFor="instance-separate" className="flex flex-col gap-0.5 text-sm">

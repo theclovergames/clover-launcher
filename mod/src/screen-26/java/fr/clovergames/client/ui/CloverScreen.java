@@ -2,6 +2,10 @@ package fr.clovergames.client.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import fr.clovergames.client.Friends;
+import fr.clovergames.client.Compat;
+import java.util.List;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -13,13 +17,21 @@ import net.minecraft.network.chat.Component;
 
 /** Écran du menu Clover, Minecraft 26.x : rendu par `extractRenderState`. */
 public final class CloverScreen extends Screen {
-    private final CloverMenu menu;
+    private final PortableMenu menu;
+
+    public static AbstractWidget avatar(Minecraft game, int width, int height) {
+        return Compat.avatar(game, width, height);
+    }
+
+    public static List<CloverMenu.Tab> navigation(boolean solo, boolean wardrobe) {
+        return CloverMenu.nav(solo, wardrobe);
+    }
     /** Saisie de texte demandée au jeu : avec SDL (26.x), sans elle aucun caractère n'arrive. */
     private boolean typing;
 
     public CloverScreen(Screen parent, Friends.Publish publish, Consumer<Screen> show) {
         super(Component.literal("Clover"));
-        menu = new CloverMenu(parent, publish, show);
+        menu = new PortableMenu(parent, publish, show);
     }
 
     @Override
@@ -58,6 +70,11 @@ public final class CloverScreen extends Screen {
     }
 
     @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        return menu.release() || super.mouseReleased(event);
+    }
+
+    @Override
     public boolean charTyped(CharacterEvent event) {
         return menu.type(new String(Character.toChars(event.codepoint())));
     }
@@ -69,6 +86,11 @@ public final class CloverScreen extends Screen {
 
     /** Touches lues par le menu, en codes GLFW : 26.3 passe à SDL, aux codes différents. */
     private static int glfw(int key) {
+        if (key == InputConstants.KEY_TAB) return 258;
+        if (key == InputConstants.KEY_RSHIFT) return 344;
+        if (key == InputConstants.KEY_ESCAPE) return 256;
+        if (key == InputConstants.KEY_0) return 48;
+        if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_4) return 49 + key - InputConstants.KEY_1;
         if (key == InputConstants.KEY_RETURN) return 257;
         if (key == InputConstants.KEY_NUMPADENTER) return 335;
         if (key == InputConstants.KEY_BACKSPACE) return 259;
@@ -83,8 +105,15 @@ public final class CloverScreen extends Screen {
     }
 
     /** Toile de dessin sur l'API de rendu de cette version. */
-    static Canvas canvas(GuiGraphicsExtractor graphics, Font font) {
+    public static Canvas canvas(GuiGraphicsExtractor graphics, Font font) {
         return new Canvas() {
+            @Override
+            public void scaled(String label, int x, int y, int color, float scale) {
+                graphics.pose().pushMatrix().scale(scale);
+                text(label, Math.round(x / scale), Math.round(y / scale), color, true);
+                graphics.pose().popMatrix();
+            }
+
             @Override
             public void fill(int x0, int y0, int x1, int y1, int argb) {
                 graphics.fill(x0, y0, x1, y1, argb);

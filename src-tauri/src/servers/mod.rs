@@ -216,10 +216,12 @@ pub struct Servers {
     guests: tokio::sync::Mutex<std::collections::HashMap<String, p2p::Guest>>,
     /// Monde solo ouvert aux amis depuis le jeu (`bridge`), tant que la partie dure.
     world: std::sync::Mutex<Option<World>>,
+    announced: tokio::sync::Mutex<Option<hosting::Publisher>>,
 }
 
 pub(crate) struct World {
     pub instance: String,
+    pub owner: std::sync::Arc<crate::CurrentSession>,
     pub code: String,
     pub info: p2p::Info,
     /// Ouvert tant que la valeur vit.
@@ -240,11 +242,10 @@ impl Servers {
     }
 
     /// Code et fiche d'un serveur public lancé, annoncés aux amis.
-    /// `bool` : monde solo ouvert depuis le jeu.
     // shortcut: un seul serveur annoncé (le site n'en garde qu'un) ; à revoir si les amis doivent en voir plusieurs.
-    pub(crate) fn shared(&self) -> Option<(String, p2p::Info, bool)> {
-        let server = self.routes.lock().expect("serveurs").values().find_map(|route| Some((route.code.clone()?, route.info.clone()?, false)));
-        server.or_else(|| self.world.lock().expect("serveurs").as_ref().map(|world| (world.code.clone(), world.info.clone(), true)))
+    fn shared(&self) -> Option<(String, p2p::Info, hosting::Publisher)> {
+        let server = self.routes.lock().expect("serveurs").values().find_map(|route| Some((route.code.clone()?, route.info.clone()?, hosting::Publisher::Launcher)));
+        server.or_else(|| self.world.lock().expect("serveurs").as_ref().map(|world| (world.code.clone(), world.info.clone(), hosting::Publisher::World(world.owner.clone()))))
     }
 
     /// Port local du serveur d'ami `code` (déjà normalisé), ouvert au premier appel.
@@ -737,7 +738,7 @@ async fn start<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path, id: &str) -> R
 
     let (app, id) = (app.clone(), id.to_owned());
     tauri::async_runtime::spawn(async move {
-        let capture = console::capture(&game.console, stdout, stderr, std::io::sink(), "");
+        let capture = console::capture(&game.console, stdout, stderr, std::io::sink());
         tokio::pin!(capture);
         let mut captured = false;
         let code = loop {
@@ -938,7 +939,7 @@ async fn join_with<R: tauri::Runtime>(app: &AppHandle<R>, state: &AppState, serv
         None if server.modpack.is_some() => return Err("Installe ce modpack dans une instance (Découvrir) pour rejoindre ce serveur.".into()),
         None => {
             let (kind, loader) = if server.kind == Kind::Fabric { (instances::Kind::Fabric, server.loader.clone()) } else { (instances::Kind::Vanilla, None) };
-            let mut input = instances::InstanceInput { name: server.name.clone(), kind, minecraft: Some(server.minecraft.clone()), loader, separate: true, memory_mb: None };
+            let mut input = instances::InstanceInput { name: server.name.clone(), kind, minecraft: Some(server.minecraft.clone()), loader, separate: true, memory_mb: None, clover_mod: false };
             instances::validate_input(&state.root, &mut input).await.map_err(|e| e.to_string())?;
             let instance = instances::Instance {
                 id: format!("instance-{:032x}", rand::random::<u128>()),

@@ -11,10 +11,11 @@ import net.minecraft.client.multiplayer.ClientPacketListener;
 
 /** Tablist et compte de la partie pour la présence, de la 1.14 à la dernière version. */
 final class ModernGame implements Presence.Game {
-    private final Minecraft minecraft = Minecraft.getInstance();
-
     @Override
     public List<UUID> tabList() throws Exception {
+        // FML peut construire le mod avant que le client soit prêt.
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) return Collections.emptyList();
         // La liste des joueurs appartient au thread du jeu : copiée là-bas.
         return minecraft.submit(() -> {
             ClientPacketListener connection = minecraft.getConnection();
@@ -25,6 +26,7 @@ final class ModernGame implements Presence.Game {
 
     @Override
     public Site.Account account() {
+        Minecraft minecraft = Minecraft.getInstance();
         return new Site.Account() {
             @Override
             public UUID id() {

@@ -5,7 +5,7 @@
 //! `CLOVER_LAUNCHER` (`127.0.0.1:<port>:<jeton>`) : un argument se lirait dans la liste des processus.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::{hosting, p2p, Kind, Servers, World};
-use crate::AppState;
+use crate::{auth, AppState, CurrentSession};
 
 /// Une requête plus longue est refusée : la plus grande est un nom de monde.
 const LINE_MAX: u64 = 4096;
@@ -33,11 +33,27 @@ pub struct Bridge {
 struct Game {
     instance: String,
     minecraft: String,
+    player: Player,
+    pending: Option<Player>,
+}
+
+#[derive(Clone)]
+struct Player {
+    uuid: String,
+    current: Arc<CurrentSession>,
+}
+
+impl Player {
+    fn new(session: auth::Session) -> Self {
+        Self { uuid: session.profile.uuid.clone(), current: Arc::new(CurrentSession(tokio::sync::Mutex::new(Some(session)), Default::default())) }
+    }
 }
 
 #[derive(Deserialize)]
 struct Request {
     token: String,
+    /// UUID effectivement installé dans Minecraft, absent sur les anciens mods.
+    player: Option<String>,
     #[serde(flatten)]
     command: Command,
 }
@@ -73,7 +89,9 @@ enum Command {
     Show,
     /// Ajoute un compte (connexion Microsoft dans le navigateur) ; le jeu garde le sien.
     Login,
-    /// Passe le launcher sur le compte `uuid` et renvoie au jeu de quoi en prendre la session.
+    /// Prépare le compte de cette partie. Le mod confirme son installation par le champ `player`.
+    Prepare { uuid: String },
+    /// Ancien mod sans confirmation.
     Switch { uuid: String },
     /// Retire le compte `uuid` du launcher.
     Remove { uuid: String },
@@ -154,21 +172,64 @@ pub fn start(app: AppHandle) {
 
 impl Bridge {
     /// Valeur de `CLOVER_LAUNCHER` pour la partie de `instance` en `minecraft` ; `None` sans API.
-    pub fn env(&self, instance: &str, minecraft: &str) -> Option<String> {
+    pub fn env(&self, instance: &str, minecraft: &str, session: &auth::Session) -> Option<String> {
         let port = self.port.get()?;
         let token = format!("{:032x}", rand::random::<u128>());
-        self.games.lock().expect("bridge").insert(token.clone(), Game { instance: instance.to_owned(), minecraft: minecraft.to_owned() });
+        let game = Game { instance: instance.to_owned(), minecraft: minecraft.to_owned(), player: Player::new(session.clone()), pending: None };
+        self.games.lock().expect("bridge").insert(token.clone(), game);
         Some(format!("127.0.0.1:{port}:{token}"))
     }
 
-    fn game(&self, token: &str) -> Option<Game> {
-        self.games.lock().expect("bridge").get(token).cloned()
+    fn game(&self, token: &str, player: Option<&str>) -> Result<Game, String> {
+        let mut games = self.games.lock().expect("bridge");
+        let game = games.get_mut(token).ok_or("Jeton inconnu.")?;
+        if let Some(uuid) = player {
+            if game.pending.as_ref().is_some_and(|next| next.uuid == uuid) {
+                game.player = game.pending.take().expect("compte préparé");
+            } else if game.player.uuid != uuid {
+                return Err("Le compte de cette partie a changé.".into());
+            } else {
+                // La file du mod a repris avec l'ancien UUID, Minecraft a refusé la bascule.
+                game.pending = None;
+            }
+        }
+        Ok(game.clone())
+    }
+
+    fn prepare(&self, token: &str, session: auth::Session, legacy: bool) -> Result<(), String> {
+        let mut games = self.games.lock().expect("bridge");
+        let game = games.get_mut(token).ok_or("Partie terminée.")?;
+        if legacy {
+            game.player = Player::new(session);
+            game.pending = None;
+        } else {
+            game.pending = Some(Player::new(session));
+        }
+        Ok(())
+    }
+
+    fn close(&self, instance: &str) {
+        self.games.lock().expect("bridge").retain(|_, game| game.instance != instance);
+    }
+
+    fn uses(&self, uuid: &str) -> bool {
+        self.games.lock().expect("bridge").values().any(|game| game.player.uuid == uuid || game.pending.as_ref().is_some_and(|p| p.uuid == uuid))
+    }
+
+    pub(crate) async fn update_profile(&self, profile: &auth::Profile) {
+        let sessions: Vec<_> = self.games.lock().expect("bridge").values()
+            .flat_map(|game| std::iter::once(&game.player).chain(&game.pending))
+            .filter(|player| player.uuid == profile.uuid)
+            .map(|player| player.current.clone()).collect();
+        for session in sessions {
+            session.update_profile(profile).await;
+        }
     }
 }
 
 /// Partie de `instance` fermée : son jeton ne sert plus, son monde n'est plus ouvert aux amis.
 pub fn game_closed(app: &AppHandle, instance: &str) {
-    app.state::<Bridge>().games.lock().expect("bridge").retain(|_, game| game.instance != instance);
+    app.state::<Bridge>().close(instance);
     let servers = app.state::<Servers>();
     let mut world = servers.world.lock().expect("serveurs");
     if world.as_ref().is_some_and(|world| world.instance == instance) {
@@ -196,7 +257,9 @@ async fn serve(app: AppHandle, stream: TcpStream) {
 
 async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
     let request: Request = serde_json::from_str(line).map_err(|_| "Requête invalide.".to_owned())?;
-    let game = app.state::<Bridge>().game(&request.token).ok_or("Jeton inconnu.")?;
+    let bridge = app.state::<Bridge>();
+    let game = bridge.game(&request.token, request.player.as_deref())?;
+    let current = &game.player.current;
     match request.command {
         Command::Join { code } => {
             let code = p2p::normalize(&code).ok_or("Code d'invitation invalide.")?;
@@ -213,12 +276,12 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
             let invite = p2p::Invite::new();
             let code = invite.code.clone();
             let host = p2p::host(invite, info.clone(), port);
-            *app.state::<Servers>().world.lock().expect("serveurs") = Some(World { instance: game.instance, code: code.clone(), info, _host: host });
+            *app.state::<Servers>().world.lock().expect("serveurs") = Some(World { instance: game.instance, owner: current.clone(), code: code.clone(), info, _host: host });
             hosting::publish_later(app);
             Ok(code.into())
         }
         Command::Unhost => {
-            app.state::<Servers>().world.lock().expect("serveurs").take();
+            app.state::<Servers>().world.lock().expect("serveurs").take_if(|world| world.instance == game.instance);
             hosting::publish_later(app);
             Ok(Value::Null)
         }
@@ -226,10 +289,10 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
             let servers = app.state::<Servers>();
             let body = {
                 let world = servers.world.lock().expect("serveurs");
-                let world = world.as_ref().filter(|world| world.instance == game.instance).ok_or("Ouvre d'abord ton monde à tes amis.")?;
+                let world = world.as_ref().filter(|world| Arc::ptr_eq(&world.owner, current)).ok_or("Ouvre d'abord ton monde à tes amis.")?;
                 invitation(&world.info.name, &world.code, &game.minecraft)
             };
-            crate::messages::send_message(friend, body, None, app.state(), app.state()).await?;
+            crate::messages::send_text(friend, body, None, current, &app.state::<crate::notifications::SiteTokens>()).await?;
             Ok(Value::Null)
         }
         Command::Skins => {
@@ -243,15 +306,14 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or("Skin introuvable dans la bibliothèque.")?;
-            let session = app.state::<crate::CurrentSession>().fresh().await.ok_or("Aucun compte connecté.")?;
+            let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
             let cape = session.profile.capes.iter().find(|cape| cape.active).map(|cape| cape.id.clone());
-            let profile = crate::apply_skin(skin.texture, skin.model, cape, app.state(), app.state()).await?;
-            // La page Skins du launcher suit le changement fait en jeu.
-            let _ = app.emit("profile-changed", &profile);
+            let updated = crate::skins::apply(&session, &skin.texture, &skin.model, cape.as_deref()).await.map_err(|e| e.to_string())?;
+            appearance_changed(app, updated).await?;
             Ok(Value::Null)
         }
         Command::Capes => {
-            let session = app.state::<crate::CurrentSession>().fresh().await.ok_or("Aucun compte connecté.")?;
+            let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
             let mut capes = Vec::new();
             for cape in session.profile.capes {
                 // Texture illisible : la cape reste choisissable, sans aperçu.
@@ -261,37 +323,36 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
             Ok(capes.into())
         }
         Command::Cape { id } => {
-            let session = app.state::<crate::CurrentSession>().fresh().await.ok_or("Aucun compte connecté.")?;
+            let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
             if id.as_ref().is_some_and(|id| !session.profile.capes.iter().any(|cape| &cape.id == id)) {
                 return Err("Cape introuvable sur ce compte.".into());
             }
             let updated = crate::skins::set_cape(&session, id.as_deref()).await.map_err(|e| e.to_string())?;
-            let profile = crate::remember_profile(updated, &app.state::<AppState>(), &app.state::<crate::CurrentSession>()).await?;
-            let _ = app.emit("profile-changed", &profile);
+            appearance_changed(app, updated).await?;
             Ok(Value::Null)
         }
         Command::Look => {
-            let session = app.state::<crate::CurrentSession>().fresh().await.ok_or("Aucun compte connecté.")?;
+            let session = current.fresh().await.ok_or("Aucun compte connecté.")?;
             let Some(skin) = session.profile.skin else { return Ok(Value::Null) };
             let texture = crate::skins::texture(&skin.url).await.map_err(|e| e.to_string())?;
             Ok(serde_json::json!({ "texture": texture, "model": skin.model }))
         }
         Command::Terms => {
-            let uuid = account(app).await?;
+            let uuid = game.player.uuid;
             let root = app.state::<AppState>().root.clone();
             Ok(accepted(&root).get(&uuid).map_or(Value::Null, |terms| terms.version.into()))
         }
         Command::Accept { version } => {
-            let uuid = account(app).await?;
+            let uuid = game.player.uuid;
             accept(&app.state::<AppState>().root, uuid, |terms| terms.version = version)?;
             Ok(Value::Null)
         }
         Command::Rules => {
-            let uuid = account(app).await?;
+            let uuid = game.player.uuid;
             Ok(accepted(&app.state::<AppState>().root).get(&uuid).map_or(0, |terms| terms.chat).into())
         }
         Command::AcceptRules { version } => {
-            let uuid = account(app).await?;
+            let uuid = game.player.uuid;
             accept(&app.state::<AppState>().root, uuid, |terms| terms.chat = terms.chat.max(version))?;
             Ok(Value::Null)
         }
@@ -313,15 +374,21 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
                 result = crate::login(app.clone(), app.state(), app.state(), app.state(), app.state()) => result?,
                 () = cancel.notified() => return Err("Connexion annulée.".into()),
             };
-            accounts_changed(app).await;
+            let _ = app.emit("accounts-changed", ());
             Ok(serde_json::json!({ "uuid": profile.uuid, "name": profile.name }))
         }
-        Command::Switch { uuid } => {
-            let profile = crate::use_account(uuid, app.state(), app.state(), app.state(), app.state()).await?;
-            let session = app.state::<crate::CurrentSession>().fresh().await.filter(|session| session.profile.uuid == profile.uuid).ok_or("Ce compte doit se reconnecter.")?;
-            accounts_changed(app).await;
-            // Jeton Minecraft du compte : le jeu, lancé par ce launcher, en tient déjà un.
-            Ok(serde_json::json!({ "uuid": profile.uuid, "name": profile.name, "token": session.minecraft_token }))
+        Command::Prepare { uuid } | Command::Switch { uuid } => {
+            let switch = app.state::<crate::AccountSwitch>();
+            let _guard = switch.0.lock().await;
+            if !app.state::<AppState>().snapshot().accounts.iter().any(|a| a.uuid == uuid) {
+                return Err("Compte introuvable.".into());
+            }
+            let session = auth::restore(&uuid).await.map_err(|e| e.to_string())?.filter(|s| s.profile.uuid == uuid).ok_or("Ce compte doit se reconnecter.")?;
+            let running = app.state::<crate::game::games::Games>().find(&game.instance).filter(|g| g.running()).ok_or("Partie terminée.")?;
+            running.console.protect(&session.minecraft_token);
+            let reply = serde_json::json!({ "uuid": uuid, "name": session.profile.name, "token": session.minecraft_token });
+            bridge.prepare(&request.token, session, request.player.is_none())?;
+            Ok(reply)
         }
         Command::Cancel => {
             if let Some(login) = app.state::<Bridge>().login.lock().expect("connexion").take() {
@@ -330,17 +397,27 @@ async fn answer(app: &AppHandle, line: &str) -> Result<Value, String> {
             Ok(Value::Null)
         }
         Command::Remove { uuid } => {
-            crate::remove_account(uuid, app.state(), app.state(), app.state(), app.state()).await?;
-            accounts_changed(app).await;
+            let switch = app.state::<crate::AccountSwitch>();
+            let _guard = switch.0.lock().await;
+            let state = app.state::<AppState>();
+            if state.snapshot().active_account.as_deref() == Some(&uuid) || bridge.uses(&uuid) {
+                return Err("Ce compte est utilisé par le launcher ou une partie.".into());
+            }
+            crate::forget_account(&state, &uuid)?;
+            let _ = app.emit("accounts-changed", ());
             Ok(Value::Null)
         }
     }
 }
 
-/// Comptes changés depuis le jeu : l'interface relit la liste et le profil actif.
-async fn accounts_changed(app: &AppHandle) {
-    let profile = app.state::<crate::CurrentSession>().0.lock().await.as_ref().map(|session| session.profile.clone());
-    let _ = app.emit("accounts-changed", &profile);
+async fn appearance_changed(app: &AppHandle, updated: auth::Session) -> Result<(), String> {
+    let profile = crate::remember_profile(app, updated.profile).await?;
+    if app.state::<AppState>().snapshot().active_account.as_deref() == Some(&profile.uuid) {
+        let _ = app.emit("profile-changed", &profile);
+    } else {
+        let _ = app.emit("accounts-changed", ());
+    }
+    Ok(())
 }
 
 /// UUID du compte connecté, sans renouveler sa session.
@@ -371,6 +448,39 @@ fn world_kind(kind: crate::instances::Kind) -> Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_game_that_applied_a_session_changes_player() {
+        let session = |id: &str| crate::auth::Session {
+            profile: crate::auth::Profile { uuid: id.into(), name: id.into(), skin: None, capes: vec![] },
+            minecraft_token: String::new(),
+            expires_at: u64::MAX,
+        };
+        let bridge = Bridge::default();
+        bridge.port.set(1234).unwrap();
+        let token = |id| bridge.env(id, "26.4", &session("a")).unwrap().rsplit(':').next().unwrap().to_owned();
+        let first = token("first");
+        let other = token("other");
+        bridge.prepare(&first, session("b"), false).unwrap();
+        // Échec côté Java ou menu fermé pendant le chargement : A reste utilisable.
+        assert_eq!(bridge.game(&first, Some("a")).unwrap().player.uuid, "a");
+        assert!(!bridge.uses("b"));
+        assert!(bridge.game(&first, Some("b")).is_err());
+        bridge.prepare(&first, session("b"), false).unwrap();
+        assert!(bridge.game(&other, Some("b")).is_err());
+        let switched = bridge.game(&first, Some("b")).unwrap();
+        assert_eq!(switched.player.current.fresh().await.unwrap().profile.uuid, "b");
+        let mut profile = session("b").profile;
+        profile.skin = Some(auth::SkinInfo { url: "texture-b".into(), model: "slim".into() });
+        bridge.update_profile(&profile).await;
+        assert_eq!(switched.player.current.fresh().await.unwrap().profile.skin.unwrap().url, "texture-b");
+        assert!(bridge.game(&other, None).unwrap().player.current.fresh().await.unwrap().profile.skin.is_none());
+        assert!(bridge.game(&first, Some("a")).is_err());
+        assert_eq!(bridge.game(&other, None).unwrap().player.uuid, "a");
+        bridge.close("first");
+        assert!(bridge.prepare(&first, session("a"), false).is_err());
+        assert!(bridge.game(&first, None).is_err());
+    }
 
     #[test]
     fn requests_name_their_command() {

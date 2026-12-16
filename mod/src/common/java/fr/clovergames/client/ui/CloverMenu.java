@@ -37,7 +37,8 @@ import net.minecraft.world.level.GameType;
 public final class CloverMenu {
     /** Pages du menu, chacune ouverte seule par son bouton de la barre. */
     public enum Tab {
-        FRIENDS("friends", "Amis"), HOST("host", "Héberger"), CAPTURES("picture", "Captures"), WARDROBE("shirt", "Garde-robe"), ACCOUNT("clover", "Compte");
+        FRIENDS("friends", "Amis"), HOST("host", "Héberger"), CAPTURES("picture", "Captures"), WARDROBE("shirt", "Garde-robe"), ACCOUNT("clover", "Compte"),
+        INTERFACE("controls", "Interface Clover");
 
         final String icon;
         /** Nom du bouton, lu aussi par la narration. */
@@ -77,9 +78,15 @@ public final class CloverMenu {
         final String title, line, detail, action;
         final Runnable run;
         final Dialog back;
+        final String icon;
 
         Confirm(String title, String line, String detail, String action, Runnable run, Dialog back) {
+            this(title, line, detail, action, run, back, "x");
+        }
+
+        Confirm(String title, String line, String detail, String action, Runnable run, Dialog back, String icon) {
             this.title = title;
+            this.icon = icon;
             this.line = line;
             this.detail = detail;
             this.action = action;
@@ -121,6 +128,8 @@ public final class CloverMenu {
     private int scroll;
     /** Garde-robe : onglet Capes plutôt que Skins. */
     private boolean capeTab;
+    private Wardrobe.Skin trialSkin;
+    private String trialCape;
     private Dialog dialog;
     /** Cases de la fenêtre des conditions : âge, CGU et politique lues. */
     private boolean ageOk, readOk;
@@ -161,6 +170,10 @@ public final class CloverMenu {
     private Friends.Group chatGroup;
     private String draft = "";
     private int chatScroll;
+    java.util.function.Supplier<Meeting> location;
+    Consumer<Meeting> follow;
+    java.util.function.BiConsumer<File, Consumer<String>> copyPicture;
+    private String copyStatus;
     /** Captures, plus récentes d'abord, et celle ouverte en grand. */
     private List<File> captures = Collections.emptyList();
     private int picture;
@@ -183,6 +196,16 @@ public final class CloverMenu {
         next = page;
     }
 
+    static boolean takeInterface() {
+        if (next != Tab.INTERFACE) return false;
+        next = null;
+        return true;
+    }
+
+    boolean fittingRoom() {
+        return tab == Tab.WARDROBE && Terms.accepted() == Boolean.TRUE && !Accounts.changing();
+    }
+
     /** Boutons de la barre, de droite à gauche ; Héberger seulement dans un monde solo. */
     public static List<Tab> nav(boolean solo, boolean wardrobe) {
         List<Tab> pages = new ArrayList<>(Arrays.asList(Tab.ACCOUNT, Tab.FRIENDS));
@@ -190,6 +213,7 @@ public final class CloverMenu {
         if (wardrobe) pages.add(Tab.WARDROBE);
         pages.add(Tab.CAPTURES);
         if (solo) pages.add(Tab.HOST);
+        pages.add(Tab.INTERFACE);
         return pages;
     }
 
@@ -271,7 +295,11 @@ public final class CloverMenu {
     public static void accountChanged() {
         Terms.check();
         Terms.checkChat();
-        if (accountsOpen && relayout != null) relayout.run();
+        refreshAvatar();
+    }
+
+    public static void refreshAvatar() {
+        if (relayout != null) relayout.run();
     }
 
     public static void closeAccounts() {
@@ -344,7 +372,7 @@ public final class CloverMenu {
             return;
         }
         String status = mine ? (inGame ? "" : "…") : inGame ? "En jeu" : null;
-        boolean removable = !inGame && busy == null;
+        boolean removable = !inGame && !account.active && busy == null;
         boolean overRemove = removable && ui.area(right - 9, y + 3, 12, 12, click(() -> removing = account.uuid));
         boolean hover = !inGame && busy == null && ui.area(x + 2, y, MENU_W - 4, MENU_ROW, click(() -> Accounts.use(account)));
         if (hover) ui.c.fill(x + 2, y, x + MENU_W - 2, y + MENU_ROW, Ui.MOSS);
@@ -546,6 +574,10 @@ public final class CloverMenu {
         canvas.fill(0, 0, width, height, Ui.NIGHT);
         int w = Math.min(width - 2 * M, 420), x = (width - w) / 2, h = height - 2 * M;
         ui.panel(x, M, w, h, Ui.HUMUS);
+        if (Accounts.changing()) {
+            empty(ui, x, M, w, h, "clover", true, "Mise à jour du compte…", Ui.PAPER, null);
+            return;
+        }
         if (tab == Tab.FRIENDS) friends(ui, x, M, w, h);
         else if (tab == Tab.HOST) host(ui, x, M, w, h);
         else if (tab == Tab.CAPTURES) captures(ui, x, M, w, h);
@@ -1134,6 +1166,20 @@ public final class CloverMenu {
         Friends.refresh(() -> {});
     }
 
+    private void share(Friends.Group group) {
+        Meeting point = location.get();
+        if (point == null || !Chat.inGroup(group.id) || !Chat.canWrite() || Chat.sending()) return;
+        String account = Friends.myId();
+        ask(new Confirm("Partager dans " + group.name + " ?", point.coordinates() + " · " + point.dimension,
+                "Repère de 10 min. Le message restera dans le groupe.", "Partager", () -> {
+            Meeting current = location.get();
+            if (chatGroup != group || !Chat.inGroup(group.id) || !account.equals(Friends.myId()) || current == null
+                    || !current.dimension.equals(point.dimension) || !Chat.canWrite() || Chat.sending()) return;
+            chatScroll = 0;
+            Chat.send(point.text(), sent -> {});
+        }, null, "play"));
+    }
+
     /** Envoie le brouillon ; il revient dans le champ si l'envoi échoue. */
     private void sendDraft() {
         String text = draft.trim();
@@ -1161,8 +1207,16 @@ public final class CloverMenu {
         if (group != null) {
             List<String> faces = others(group);
             for (int i = Math.min(faces.size(), 2) - 1; i >= 0; i--) ui.head(faces.get(i), x + 8 + i * 8, y + 5 + i * 4, 1, 0);
-            ui.c.text(ui.fit("§l" + group.name, w - 50), x + 30, y + 5, Ui.PAPER, true);
-            ui.c.text(ui.fit(group.members.size() + " membres · " + (faces.isEmpty() ? "toi" : String.join(", ", faces) + " et toi"), w - 50), x + 30, y + 15, Ui.alpha(Ui.LICHEN, 0xB0), false);
+            int space = w - 50;
+            if (location != null && location.get() != null && Chat.inGroup(group.id)) {
+                int button = ui.buttonWidth("Repère", null);
+                space -= button;
+                ui.button(x + w - button - 8, y + 5, "Repère", null,
+                        Chat.canWrite() && !Chat.sending() ? act(() -> share(group)) : null);
+            }
+            ui.c.text(ui.fit("§l" + group.name, space), x + 30, y + 5, Ui.PAPER, true);
+            String members = group.members.size() == 1 ? "1 membre" : group.members.size() + " membres";
+            ui.c.text(ui.fit(members + " · " + (faces.isEmpty() ? "toi" : String.join(", ", faces) + " et toi"), space), x + 30, y + 15, Ui.alpha(Ui.LICHEN, 0xB0), false);
         } else {
             ui.head(friend.name, x + 8, y + 5, 2, dot(friend.status));
             ui.c.text(ui.fit("§l" + friend.name, w - 50), x + 30, y + 5, Ui.PAPER, true);
@@ -1205,6 +1259,20 @@ public final class CloverMenu {
             int my = by - mh, bx = message.fromMe ? x + w - 10 - bw : x + 10;
             if (author) ui.c.text(ui.fit(message.sender, max), bx + 1, my, Ui.LICHEN, false);
             bubble(ui, message, lines, bx, my + label, bw, bh, x + 6, w - 12);
+            if (group != null && follow != null && !message.fromMe && !message.deleted && !message.gif) {
+                Meeting point = Meeting.parse(message.text, message.at, System.currentTimeMillis());
+                if (point != null && Chat.inGroup(group.id) && location.get() != null) {
+                    ui.button(bx + bw + 5, my + label, "Suivre", null, act(() -> {
+                        if (chatGroup == group && Chat.inGroup(group.id) && point.expires > System.currentTimeMillis()
+                                && location.get() != null && Chat.messages().stream().anyMatch(m -> m.id == message.id
+                                && !m.deleted && m.text.equals(message.text))) {
+                            follow.accept(point);
+                            closeChat();
+                            show.accept(parent);
+                        }
+                    }));
+                }
+            }
             by = my - 4;
         }
         ui.scrollbar(x + w - 7, top, room, messages.size() - 1 - chatScroll, 1, messages.size());
@@ -1398,14 +1466,15 @@ public final class CloverMenu {
 
     /** Fenêtre de confirmation : Annuler à gauche, action rouge à droite. */
     private void confirm(Ui ui, int width, int height) {
-        int w = Math.min(width - 20, 260), h = 82, x = (width - w) / 2, y = (height - h) / 2;
+        int textWidth = Math.max(ui.c.width(confirm.title), Math.max(ui.c.width(confirm.line), ui.c.width(confirm.detail)));
+        int w = Math.min(width - 20, Math.max(260, textWidth + 26)), h = 82, x = (width - w) / 2, y = (height - h) / 2;
         ui.panel(x, y, w, h, Ui.BARK);
         ui.c.text(ui.fit("§l" + confirm.title, w - 24), x + 12, y + 12, Ui.PAPER, true);
         ui.c.text(ui.fit(confirm.line, w - 24), x + 12, y + 29, Ui.LICHEN, false);
         ui.c.text(ui.fit(confirm.detail, w - 24), x + 12, y + 41, Ui.LICHEN, false);
         Confirm shown = confirm;
-        int bw = ui.buttonWidth(shown.action, "x");
-        ui.button(x + w - 12 - bw, y + h - 24, shown.action, "x", act(() -> {
+        int bw = ui.buttonWidth(shown.action, shown.icon);
+        ui.button(x + w - 12 - bw, y + h - 24, shown.action, shown.icon, act(() -> {
             dialog = null;
             shown.run.run();
         }));
@@ -1731,22 +1800,24 @@ public final class CloverMenu {
     private void thumb(Ui ui, File file, int index, int x, int y) {
         boolean hover = ui.area(x, y, THUMB_W + 2, THUMB_H + 16, act(() -> {
             picture = index;
+            copyStatus = null;
             dialog = Dialog.PICTURE;
         }));
         ui.c.fill(x, y, x + THUMB_W + 2, y + THUMB_H + 2, hover ? Ui.LEAF_HI : Ui.INK);
-        photo(ui, file, x + 1, y + 1, THUMB_W, THUMB_H);
+        photo(ui, file, x + 1, y + 1, THUMB_W, THUMB_H, false);
         ui.c.text(ui.fit(date(file), THUMB_W + 2), x, y + THUMB_H + 5, hover ? Ui.PAPER : Ui.LICHEN, false);
         if (hover) ui.tip(file.getName());
     }
 
     /** Capture en texture nette, à la définition de l'écran (taille d'interface × échelle). */
-    private static void photo(Ui ui, File file, int x, int y, int w, int h) {
+    private static boolean photo(Ui ui, File file, int x, int y, int w, int h, boolean full) {
         int scale = Blit.scale();
         // Au plus 1920 pixels de large : au-delà, la carte graphique garderait des mégaoctets pour rien.
         int pw = Math.min(w * scale, 1920), ph = Math.max(1, pw * h / Math.max(1, w));
-        Pixels pixels = Pixels.picture(file, pw, ph);
+        Pixels pixels = Pixels.picture(file, pw, ph, full);
         if (pixels.ready()) ui.c.image(pixels, x, y, w, h);
         else placeholder(ui, pixels, x, y, w, h);
+        return pixels.ready();
     }
 
     private static void placeholder(Ui ui, Pixels pixels, int x, int y, int w, int h) {
@@ -1755,7 +1826,7 @@ public final class CloverMenu {
     }
 
     /** Image prête, sinon fond qui respire, ou croix si illisible. */
-    private static void image(Ui ui, Pixels pixels, int x, int y, int scale) {
+    static void image(Ui ui, Pixels pixels, int x, int y, int scale) {
         int w = pixels.width * scale, h = pixels.height * scale;
         if (pixels.ready()) {
             pixels.draw(ui.c, x, y, scale);
@@ -1765,6 +1836,7 @@ public final class CloverMenu {
     }
 
     private void showPicture(int index) {
+        if (index != picture || dialog != Dialog.PICTURE) copyStatus = null;
         if (!captures.isEmpty()) picture = Math.max(0, Math.min(index, captures.size() - 1));
     }
 
@@ -1778,14 +1850,25 @@ public final class CloverMenu {
         showPicture(picture);
         File file = files.get(picture);
         int w = width - 20, h = height - 20;
-        int[] at = window(ui, width, height, w, h, "picture", Ui.LEAF_HI, ui.fit(file.getName(), w - 110));
+        int[] at = window(ui, width, height, w, h, "picture", Ui.LEAF_HI, ui.fit(file.getName(), w - (copyPicture == null ? 110 : 214)));
         int x = at[0], y = at[1];
         String count = (picture + 1) + " / " + files.size();
         ui.c.text(count, x + w - 12 - ui.c.width(count), y + 12, Ui.LICHEN, false);
         int aw = w - 24, ah = h - 30 - 34, pw = Math.min(aw, ah * 16 / 9), ph = pw * 9 / 16;
         int px = x + (w - pw) / 2, py = y + 28 + (ah - ph) / 2;
         ui.c.fill(px - 1, py - 1, px + pw + 1, py + ph + 1, Ui.INK);
-        photo(ui, file, px, py, pw, ph);
+        boolean ready = photo(ui, file, px, py, pw, ph, true);
+        if (copyPicture != null) {
+            String label = copyStatus == null ? "Copier l’image" : copyStatus;
+            int button = ui.buttonWidth(label, null);
+            ui.button(x + w - 24 - ui.c.width(count) - button, y + 7, label, null,
+                    !ready || "Copie…".equals(copyStatus) ? null : act(() -> {
+                copyStatus = "Copie…";
+                copyPicture.accept(file, status -> {
+                    if (picture < captures.size() && file.equals(captures.get(picture))) copyStatus = status;
+                });
+            }));
+        }
         int by = y + h - 24, bx = x + 12;
         ui.button(bx, by, "", "back", picture > 0 ? act(() -> showPicture(picture - 1)) : null);
         ui.button(bx + 28, by, "", "play", picture < files.size() - 1 ? act(() -> showPicture(picture + 1)) : null);
@@ -1840,7 +1923,19 @@ public final class CloverMenu {
         String status = !Wardrobe.loaded() || count == 0 ? null : capeTab ? count + (count > 1 ? " CAPES" : " CAPE") : count + (count > 1 ? " SKINS" : " SKIN");
         int top = header(ui, x, y, w, "shirt", Ui.LEAF_HI, "Garde-robe", status, Ui.LICHEN);
         int bottom = footer(ui, x, y, w, h);
-        ui.button(x + 8, bottom, "Actualiser", "refresh", Wardrobe.loading() ? null : act(Wardrobe::refresh));
+        if (trialSkin != null && (!skins.contains(trialSkin) || trialSkin.id.equals(Wardrobe.worn()))) trialSkin = null;
+        if (trialCape != null && (trialCape.equals(Wardrobe.cape()) || !Wardrobe.loaded()
+                || !trialCape.isEmpty() && Wardrobe.capes().stream().noneMatch(c -> c.id.equals(trialCape)))) trialCape = null;
+        boolean busy = Wardrobe.loading() || Wardrobe.applying();
+        boolean preview = trialSkin != null || trialCape != null;
+        String refresh = w < 260 ? "" : "Actualiser";
+        ui.button(x + 8, bottom, refresh, "refresh", busy ? null : act(() -> {
+            trialSkin = null;
+            trialCape = null;
+            Wardrobe.refresh();
+        }));
+        ui.button(x + 14 + ui.buttonWidth(refresh, "refresh"), bottom, "Appliquer", null,
+                busy || !preview ? null : act(() -> Wardrobe.apply(trialSkin, trialCape)));
         ui.segmented(x + 10, top - 2, Math.min(200, w - 20), WARDROBE_TABS, capeTab ? 1 : 0, i -> {
             capeTab = i == 1;
             scroll = 0;
@@ -1850,9 +1945,9 @@ public final class CloverMenu {
             capes(ui, x, w, top, bottom);
             return;
         }
-        String note = Wardrobe.wearError() != null ? Wardrobe.wearError() : Wardrobe.worn() != null ? "Skin porté : visible dès ta prochaine connexion." : null;
+        String note = Wardrobe.wearError() != null ? Wardrobe.wearError() : Wardrobe.capeWearError();
         int listBottom = bottom - 8 - (note == null ? 0 : 16), room = listBottom - top;
-        if (note != null) ui.c.text(ui.fit(note, w - 20), x + 10, listBottom + 4, Wardrobe.wearError() != null ? Ui.BERRY : Ui.LEAF_HI, false);
+        if (note != null) ui.c.text(ui.fit(note, w - 20), x + 10, listBottom + 4, Ui.BERRY, false);
         if (!Wardrobe.loaded()) {
             empty(ui, x, top, w, room, "shirt", true, "Chargement de ta garde-robe…", Ui.PAPER, null);
             return;
@@ -1886,12 +1981,11 @@ public final class CloverMenu {
         ui.c.text(text, right - pw + 4, y + 3, color, false);
     }
 
-    /** Capes du compte : « Aucune », puis chacune ; un clic la porte (skin inchangé). */
+    /** L'essayage reste local jusqu'au bouton Appliquer. */
     private void capes(Ui ui, int x, int w, int top, int bottom) {
-        String error = Wardrobe.capeWearError();
-        String note = error != null ? error : Wardrobe.capeChanged() ? "Cape portée : visible dès ta prochaine connexion." : null;
+        String note = Wardrobe.capeWearError() != null ? Wardrobe.capeWearError() : Wardrobe.wearError();
         int listBottom = bottom - 8 - (note == null ? 0 : 16), room = listBottom - top;
-        if (note != null) ui.c.text(ui.fit(note, w - 20), x + 10, listBottom + 4, error != null ? Ui.BERRY : Ui.LEAF_HI, false);
+        if (note != null) ui.c.text(ui.fit(note, w - 20), x + 10, listBottom + 4, Ui.BERRY, false);
         if (!Wardrobe.loaded()) {
             empty(ui, x, top, w, room, "shirt", true, "Chargement de tes capes…", Ui.PAPER, null);
             return;
@@ -1919,14 +2013,15 @@ public final class CloverMenu {
         ui.scrollbar(x + w - 7, top, room, scroll, rows, lines);
     }
 
-    /** Carte de cape (`null` : sans cape) : le personnage de dos qui la porte, nom, « Porter » au survol. */
+    /** Les capes sont essayées sur le skin sélectionné, de dos. */
     private void capeCard(Ui ui, Wardrobe.Cape cape, int x, int y) {
         String id = cape == null ? "" : cape.id;
-        boolean worn = id.equals(Wardrobe.cape()), wearing = id.equals(Wardrobe.capeWearing()), busy = Wardrobe.capeWearing() != null;
-        boolean hover = !worn && !busy && ui.area(x, y, CARD_W, CARD_H, act(() -> Wardrobe.wearCape(cape == null ? null : cape.id)));
-        ui.c.fill(x, y, x + CARD_W, y + CARD_H, worn ? Ui.LEAF : hover ? Ui.LEAF_HI : Ui.INK);
+        boolean worn = id.equals(Wardrobe.cape()), wearing = id.equals(Wardrobe.capeWearing()), trial = id.equals(trialCape);
+        boolean hover = !Wardrobe.applying() && !Wardrobe.loading() && ui.area(x, y, CARD_W, CARD_H,
+                act(() -> trialCape = trial || worn ? null : id));
+        ui.c.fill(x, y, x + CARD_W, y + CARD_H, trial ? Ui.GOLD_TOP : worn ? Ui.LEAF : hover ? Ui.LEAF_HI : Ui.INK);
         ui.c.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, hover ? Ui.MOSS : Ui.SOIL);
-        Wardrobe.Skin look = Wardrobe.look();
+        Wardrobe.Skin look = trialSkin != null ? trialSkin : Wardrobe.look();
         if (look != null && (cape == null || cape.texture != null)) {
             // Personnage de dos avec la cape, comme l'aperçu du launcher tourné.
             ui.c.fill(x + CARD_W / 2 - 12, y + 70, x + CARD_W / 2 + 12, y + 72, 0x40000000);
@@ -1936,15 +2031,16 @@ public final class CloverMenu {
         if (wearing) ui.c.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, Ui.alpha(Ui.BARK, 0x60 + Ui.pulse()));
         String name = ui.fit(cape == null ? "Aucune" : cape.name, CARD_W - 6);
         ui.c.text(name, x + (CARD_W - ui.c.width(name)) / 2, y + 75, Ui.PAPER, false);
-        String tag = wearing ? "Envoi…" : worn ? "Portée" : hover ? (cape == null ? "Enlever" : "Porter") : "";
+        String tag = wearing ? "Envoi…" : trial ? "Aperçu" : worn ? "Portée" : hover ? "Essayer" : "";
         ui.c.text(tag, x + (CARD_W - ui.c.width(tag)) / 2, y + 85, worn ? Ui.LEAF_HI : Ui.GOLD_TOP, false);
     }
 
-    /** Carte de skin : vu de face, nom, et « Porter » au survol ; un clic l'applique au compte. */
+    /** Un second clic sur le même skin annule l'essai. */
     private void card(Ui ui, Wardrobe.Skin skin, int x, int y) {
-        boolean worn = skin.id.equals(Wardrobe.worn()), wearing = skin.id.equals(Wardrobe.wearing()), busy = Wardrobe.wearing() != null;
-        boolean hover = !worn && !busy && ui.area(x, y, CARD_W, CARD_H, act(() -> Wardrobe.wear(skin)));
-        ui.c.fill(x, y, x + CARD_W, y + CARD_H, worn ? Ui.LEAF : hover ? Ui.LEAF_HI : Ui.INK);
+        boolean worn = skin.id.equals(Wardrobe.worn()), wearing = skin.id.equals(Wardrobe.wearing()), trial = skin == trialSkin;
+        boolean hover = !Wardrobe.applying() && !Wardrobe.loading() && ui.area(x, y, CARD_W, CARD_H,
+                act(() -> trialSkin = trial || worn ? null : skin));
+        ui.c.fill(x, y, x + CARD_W, y + CARD_H, trial ? Ui.GOLD_TOP : worn ? Ui.LEAF : hover ? Ui.LEAF_HI : Ui.INK);
         ui.c.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, hover ? Ui.MOSS : Ui.SOIL);
         // Ombre au sol sous le personnage.
         ui.c.fill(x + CARD_W / 2 - 12, y + 70, x + CARD_W / 2 + 12, y + 72, 0x40000000);
@@ -1952,8 +2048,8 @@ public final class CloverMenu {
         if (wearing) ui.c.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1, Ui.alpha(Ui.BARK, 0x60 + Ui.pulse()));
         String name = ui.fit(skin.name, CARD_W - 6);
         ui.c.text(name, x + (CARD_W - ui.c.width(name)) / 2, y + 75, Ui.PAPER, false);
-        String tag = wearing ? "Envoi…" : worn ? "Porté" : hover ? "Porter" : skin.slim ? "Fin" : "Classique";
-        int color = worn ? Ui.LEAF_HI : hover ? Ui.GOLD_TOP : Ui.LICHEN;
+        String tag = wearing ? "Envoi…" : trial ? "Aperçu" : worn ? "Porté" : hover ? "Essayer" : skin.slim ? "Fin" : "Classique";
+        int color = worn ? Ui.LEAF_HI : trial || hover ? Ui.GOLD_TOP : Ui.LICHEN;
         ui.c.text(tag, x + (CARD_W - ui.c.width(tag)) / 2, y + 85, color, false);
     }
 }

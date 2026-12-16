@@ -114,6 +114,7 @@ export type Instance = {
   id: string; name: string; kind: InstanceKind;
   minecraft: string | null; loader: string | null;
   separate: boolean; memoryMb: number | null;
+  cloverMod?: boolean;
   /** Arguments Java ajoutés à ceux du launcher pour cette instance. */
   javaArgs?: string | null;
   /** Arguments Java optimisés ; `null` : comme les paramètres du launcher. */
@@ -125,9 +126,9 @@ export type Instance = {
   modpack?: string | null;
 };
 /** `icon` : logo du modpack dont l'instance vient, en adresse `data:`. */
-export type InstanceEntry = Instance & { gameDir: string; installed: boolean; icon?: string | null };
-export type InstanceInput = Pick<Instance, "name" | "kind" | "minecraft" | "loader" | "separate" | "memoryMb">;
-export type AvailableVersion = { id: string; snapshot: boolean; released: string };
+export type InstanceEntry = Instance & { gameDir: string; installed: boolean; icon?: string | null; cloverModAvailable?: boolean };
+export type InstanceInput = Pick<Instance, "name" | "kind" | "minecraft" | "loader" | "separate" | "memoryMb" | "cloverMod">;
+export type AvailableVersion = { id: string; snapshot: boolean; released: string; release?: boolean };
 /** Partie terminée (`history.rs`) : début en secondes Unix, code de sortie `null` si le jeu a été tué. */
 export type PlaySession = { instance: string; started: number; seconds: number; code: number | null; servers: string[] };
 export type ContentFolder = "saves" | "datapacks" | "resourcepacks" | "shaderpacks" | "screenshots";

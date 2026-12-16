@@ -841,9 +841,13 @@ fn sent(body: &str) -> Result<Message, String> {
 
 #[tauri::command]
 pub async fn send_message(friend: String, body: String, reply_to: Option<u64>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<Message, String> {
+    send_text(friend, body, reply_to, &current, &tokens).await
+}
+
+pub(crate) async fn send_text(friend: String, body: String, reply_to: Option<u64>, current: &CurrentSession, tokens: &SiteTokens) -> Result<Message, String> {
     let friend = friend_id(&friend)?;
     let payload = outgoing(serde_json::json!({ "kind": "text", "body": message_body(&body)? }), reply_to)?;
-    let response = request(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/messages/{friend}")).json(&payload)).await?;
+    let response = request(current, tokens, |http, base| http.post(format!("{base}/api/launcher/messages/{friend}")).json(&payload)).await?;
     sent(&response)
 }
 

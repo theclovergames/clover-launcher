@@ -104,6 +104,7 @@ type AccountsProps = {
   standalone?: boolean;
   steps?: readonly string[];
   accounts: Account[];
+  accountLock?: string;
   login: LoginState;
   onAdd: () => void;
   onMakeMain: (uuid: string) => void;
@@ -111,7 +112,7 @@ type AccountsProps = {
   onContinue: () => void;
 };
 
-export function OnboardingAccounts({ standalone = false, steps, accounts, login, onAdd, onMakeMain, onRemove, onContinue }: AccountsProps) {
+export function OnboardingAccounts({ standalone = false, steps, accounts, accountLock, login, onAdd, onMakeMain, onRemove, onContinue }: AccountsProps) {
   const empty = accounts.length === 0;
   return (
     <OnboardingShell
@@ -136,6 +137,7 @@ export function OnboardingAccounts({ standalone = false, steps, accounts, login,
           </p>
         </div>
 
+        {accountLock && <p role="status" className="text-sm text-muted-foreground">{accountLock}</p>}
         {!empty && (
           <ul className="flex flex-col gap-2">
             {accounts.map(({ profile, skin, active }) => (
@@ -147,14 +149,14 @@ export function OnboardingAccounts({ standalone = false, steps, accounts, login,
                     <Star className="size-3" fill="currentColor" aria-hidden />
                     Compte actif
                   </span>
-                ) : (
+                ) : !accountLock && (
                   <button type="button" onClick={() => onMakeMain(profile.uuid)} className="text-xs font-semibold hover:underline">
                     Utiliser ce compte
                   </button>
                 )}
-                <button type="button" onClick={() => onRemove(profile.uuid)} className="text-xs font-semibold text-muted-foreground hover:text-destructive">
+                {!accountLock && <button type="button" onClick={() => onRemove(profile.uuid)} className="text-xs font-semibold text-muted-foreground hover:text-destructive">
                   Retirer
-                </button>
+                </button>}
               </li>
             ))}
           </ul>

@@ -220,6 +220,9 @@ fn without_appdir(value: &str, appdir: &str) -> Option<String> {
 /// Rouvre la session d'un compte : jeton Minecraft encore valable, sinon renouvellement à partir
 /// du refresh token Microsoft rangé dans le coffre du système.
 pub async fn restore(uuid: &str) -> Result<Option<Session>> {
+    // Deux parties peuvent renouveler le même compte. La seconde relit le coffre après la première.
+    static RESTORE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = RESTORE.lock().await;
     if let Some(session) = cached_session(uuid)? {
         if session.is_fresh() {
             // Skin et capes ne sont pas dans le coffre (limite de taille) : on relit le profil, appel

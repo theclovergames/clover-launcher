@@ -3,7 +3,7 @@
   "id": "cloverclient",
   "version": "${version}",
   "name": "Clover",
-  "description": "Installé par le Clover Launcher : un trèfle devant le nom des joueurs qui jouent avec le launcher, dans la tablist et au-dessus de leur tête.",
+  "description": "Interface et zoom du Clover Launcher.",
   "authors": ["Clover Games"],
   "contact": {
     "homepage": "https://clovergames.fr"
@@ -16,7 +16,7 @@
   },
   "mixins": ["cloverclient.mixins.json"],
   "depends": {
-    "fabricloader": ">=0.14.0",
+    "fabricloader": ">=0.15.0",
     "minecraft": "${minecraft}"
   }
 }

@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[50,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="cloverclient"
+version="${version}"
+displayName="Clover"
+displayTest="IGNORE_ALL_VERSION"
+description="Interface, zoom et services du Clover Launcher."
+
+[[dependencies.cloverclient]]
+modId="minecraft"
+mandatory=true
+versionRange="${range}"
+side="CLIENT"

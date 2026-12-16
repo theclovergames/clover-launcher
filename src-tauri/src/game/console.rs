@@ -70,6 +70,7 @@ struct Inner {
     running: bool,
     next_id: u64,
     entries: VecDeque<Entry>,
+    tokens: Vec<String>,
 }
 
 /// Console d'une partie en cours, ou de la dernière jouée par l'instance.
@@ -102,7 +103,25 @@ impl Console {
         let mut inner = self.0.lock().expect("console");
         inner.session += 1;
         inner.running = true;
+        inner.tokens.clear();
         inner.entries.clear();
+    }
+
+    /// La sortie peut encore citer le jeton précédent après un changement de compte.
+    pub fn protect(&self, token: &str) {
+        let mut inner = self.0.lock().expect("console");
+        if inner.running && !token.is_empty() && !inner.tokens.iter().any(|known| known == token) {
+            inner.tokens.push(token.to_owned());
+        }
+    }
+
+    fn redact(&self, mut line: String) -> String {
+        for token in &self.0.lock().expect("console").tokens {
+            if line.contains(token) {
+                line = line.replace(token, REDACTED);
+            }
+        }
+        line
     }
 
     /// Bouton « Effacer » : la console repart à vide, sans changer de session ni de curseur. Le
@@ -128,7 +147,9 @@ impl Console {
             message,
             throwable: None,
         });
-        self.0.lock().expect("console").running = false;
+        let mut inner = self.0.lock().expect("console");
+        inner.running = false;
+        inner.tokens.clear();
     }
 
     pub fn since(&self, after: u64) -> Snapshot {
@@ -150,7 +171,7 @@ impl Console {
 
 /// Lit la sortie du jeu jusqu'à sa fermeture : chaque ligne, jeton masqué, va dans `output` et
 /// dans la console.
-pub async fn capture(console: &Console, stdout: impl AsyncRead + Unpin, stderr: impl AsyncRead + Unpin, mut output: impl Write, token: &str) {
+pub async fn capture(console: &Console, stdout: impl AsyncRead + Unpin, stderr: impl AsyncRead + Unpin, mut output: impl Write) {
     let mut stdout = BufReader::new(stdout).split(b'\n');
     let mut stderr = BufReader::new(stderr).split(b'\n');
     let (mut stdout_open, mut stderr_open) = (true, true);
@@ -169,10 +190,7 @@ pub async fn capture(console: &Console, stdout: impl AsyncRead + Unpin, stderr: 
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        let mut line = text.trim_end_matches('\r').to_owned();
-        if !token.is_empty() && line.contains(token) {
-            line = line.replace(token, REDACTED);
-        }
+        let line = console.redact(text.trim_end_matches('\r').to_owned());
         let _ = writeln!(output, "{line}");
         // Le XML de log4j n'arrive que sur la sortie standard.
         let entry = if from_stderr { raw(&line, true) } else { parser.line(&line) };
@@ -302,7 +320,7 @@ mod tests {
         console.start();
         let stderr = "WARNING: A restricted method has been called\r\nException in thread \"main\" boom\n";
         let mut output = Vec::new();
-        capture(&console, EVENTS.as_bytes(), stderr.as_bytes(), &mut output, "").await;
+        capture(&console, EVENTS.as_bytes(), stderr.as_bytes(), &mut output).await;
 
         let entries = console.since(0).entries;
         let summary: Vec<_> = entries.iter().map(|entry| (entry.level, entry.message.as_str())).collect();
@@ -332,10 +350,14 @@ mod tests {
     async fn redacts_the_minecraft_token() {
         let console = Console::default();
         let mut output = Vec::new();
-        capture(&console, "--accessToken eyJsecret now\n".as_bytes(), &b""[..], &mut output, "eyJsecret").await;
+        console.start();
+        console.protect("eyJsecret");
+        console.protect("second-token");
+        capture(&console, "--accessToken eyJsecret now second-token\n".as_bytes(), &b""[..], &mut output).await;
         let output = String::from_utf8(output).unwrap();
         assert!(!output.contains("eyJsecret"));
-        assert_eq!(console.since(0).entries[0].message, format!("--accessToken {REDACTED} now"));
+        assert!(!output.contains("second-token"));
+        assert_eq!(console.since(0).entries[0].message, format!("--accessToken {REDACTED} now {REDACTED}"));
     }
 
     #[test]
