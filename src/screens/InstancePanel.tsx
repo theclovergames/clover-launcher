@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { InstanceArt } from "@/components/InstanceArt";
 import { ClientModSwitch } from "@/components/ClientModSwitch";
+import { usePageVisible } from "@/components/Page";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
@@ -61,11 +62,13 @@ export function InstancePanel({
   onImportModpack?: (minecraft: string | null) => void;
   services?: Services;
 }) {
+  const pageVisible = usePageVisible();
   useEffect(() => {
+    if (!pageVisible) return;
     const close = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && onClose();
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+  }, [onClose, pageVisible]);
 
   // Le focus entre dans le panneau à l'ouverture et revient à l'élément qui l'a ouvert à la fermeture.
   const panel = useRef<HTMLElement>(null);

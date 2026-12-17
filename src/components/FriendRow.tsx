@@ -1,4 +1,5 @@
 import { Play, Send, Star } from "lucide-react";
+import { useState } from "react";
 
 import { CONTEXT, ConversationMenuItems, type FriendMenuActions, RightClickMenu } from "@/components/FriendMenu";
 import { StatusDot } from "@/components/StatusMenu";
@@ -16,6 +17,7 @@ import type { ChatFriend, ModeStatus } from "@/types";
  */
 export function FriendRow({ friend, mode, playBusy, onJoin, onJoinHosting, onWrite, onOpen, menu }: { friend: ChatFriend & { favorite?: boolean }; mode: Pick<ModeStatus, "id" | "name" | "quickPlay"> | undefined; playBusy: boolean; onJoin: (mode: string) => void; onJoinHosting?: (code: string) => void; onWrite?: () => void; onOpen?: () => void; menu?: FriendMenuActions }) {
   const where = presence(friend, mode?.name);
+  const [missingHead, setMissingHead] = useState<string | null>(null);
   const shown = shownStatus(friend);
   const joinable = friend.canJoin && mode?.quickPlay === true;
   const hosting = !joinable && onJoinHosting ? friend.hosting : null;
@@ -28,8 +30,12 @@ export function FriendRow({ friend, mode, playBusy, onJoin, onJoinHosting, onWri
   return (
     <RightClickMenu label={`Actions pour ${friend.name}`} menu={menu && <ConversationMenuItems parts={CONTEXT} actions={{ onOpen: onWrite, openLabel: "Écrire", onProfile: onOpen, join, ...menu }} />}>
       <li className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-white/[0.03]">
-        <span className="relative shrink-0">
-          <img src={headUrl(friend.name)} alt="" width={36} height={36} className={cn("pixelated size-9 rounded-[4px]", !shown && "opacity-60 grayscale-[35%]")} />
+        <span className="relative grid size-9 shrink-0 place-items-center rounded-[4px] bg-secondary">
+          {missingHead === friend.name ? (
+            <span aria-hidden className="font-pixel text-sm">{friend.name.charAt(0).toUpperCase()}</span>
+          ) : (
+            <img src={headUrl(friend.name)} alt="" width={36} height={36} onError={() => setMissingHead(friend.name)} className={cn("pixelated size-9 rounded-[4px]", !shown && "opacity-60 grayscale-[35%]")} />
+          )}
           <StatusDot availability={shown} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

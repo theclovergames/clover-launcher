@@ -1,6 +1,22 @@
-import { forwardRef, type ReactNode } from "react";
+import { createContext, forwardRef, type ReactNode, useContext } from "react";
 
 import { cn } from "@/lib/utils";
+
+const PageVisible = createContext(true);
+
+/** Une page masquée garde ses champs, mais ne traite ni les raccourcis ni les accusés de lecture. */
+export const usePageVisible = () => useContext(PageVisible);
+
+export function PageLayer({ visible, home, breadcrumb, children }: { visible: boolean; home?: boolean; breadcrumb: ReactNode; children: ReactNode }) {
+  return (
+    <PageVisible.Provider value={visible}>
+      <div hidden={!visible} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", home ? "gap-2" : "tile overflow-hidden")}>
+        {visible && breadcrumb}
+        {children}
+      </div>
+    </PageVisible.Provider>
+  );
+}
 
 /**
  * Écran du launcher : mêmes marges, même titre et même place pour les actions partout. Le contenu

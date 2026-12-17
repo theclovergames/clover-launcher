@@ -3,6 +3,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { CharacterColumn } from "@/components/CharacterColumn";
+import { usePageVisible } from "@/components/Page";
 import { CapeFront } from "@/components/SkinFront";
 import { SkinPose } from "@/components/SkinPose";
 import { Tabs } from "@/components/Tabs";
@@ -53,8 +54,8 @@ const FILTER_FROM = 9;
 const DONE_MS = 8000;
 
 const MODELS: { value: SkinModel; label: string; hint: string }[] = [
-  { value: "classic", label: "Classiques", hint: "Bras de 4 pixels" },
-  { value: "slim", label: "Fins", hint: "Bras de 3 pixels" },
+  { value: "classic", label: "Classiques", hint: "Steve · Bras de 4 pixels" },
+  { value: "slim", label: "Fins", hint: "Alex · Bras de 3 pixels" },
 ];
 const BACK = [
   { value: false, label: "Cape" },
@@ -341,8 +342,9 @@ export function SkinsScreen(props: Props) {
   };
 
   // Échap quitte l'essai, sauf dans un champ ou pendant la confirmation d'une cape.
+  const pageVisible = usePageVisible();
   useEffect(() => {
-    if (!trial && !capeChoice) return;
+    if (!pageVisible || (!trial && !capeChoice)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || capeRequest || event.target instanceof HTMLInputElement) return;
       setTrial(null);
@@ -350,7 +352,7 @@ export function SkinsScreen(props: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [trial, capeChoice, capeRequest]);
+  }, [pageVisible, trial, capeChoice, capeRequest]);
 
   /** Le skin essayé, avec `cape` si une cape a été choisie avec lui : un seul envoi au compte. */
   const wearSkin = (cape?: Cape | null) => {
@@ -405,7 +407,7 @@ export function SkinsScreen(props: Props) {
         <div className="flex min-h-[156px] w-full flex-col items-center justify-start gap-2.5">
           <p className="flex items-center gap-1.5 text-xs text-white/60">
             <MoveHorizontal className="size-3.5" aria-hidden />
-            {animateSkin !== false ? "Fais-le tourner ou attrape-le" : "Glisse pour faire tourner"}
+            Glisse pour faire tourner
           </p>
           {trial?.kind !== "cape" && (
             <div className="flex items-center gap-2">

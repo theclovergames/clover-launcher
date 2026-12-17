@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 
 import launcherLogo from "@/assets/brand/launcher.png";
 import { PlayerHead } from "@/components/PlayerHead";
-import { countBadge, navItem } from "@/lib/buttons";
+import { countBadge } from "@/lib/buttons";
+import type { NavTab, PanelTab } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import type { Tab } from "@/types";
 
@@ -23,89 +24,81 @@ export const TAB_LABELS: Record<Tab, string> = {
   settings: "Paramètres",
 };
 
-/** Pages qu'on ouvre directement ; le profil d'un autre joueur s'ouvre depuis une page. */
-export type NavTab = Exclude<Tab, "player">;
+type Section = Exclude<NavTab, PanelTab>;
 
-type Item = { id: Exclude<NavTab, "settings" | "messages" | "profile">; Icon: typeof Play };
+const GROUPS = [
+  { title: "", items: [["home", Play], ["news", Newspaper]] },
+  { title: "Bibliothèque", items: [["instances", Boxes], ["servers", Server], ["discover", Compass], ["skins", Shirt]] },
+  { title: "Clover Games", items: [["leaderboard", Trophy], ["shop", ShoppingBag]] },
+] as const;
 
-/**
- * Le menu par catégories, séparées d'un filet : Jouer (l'accueil) et les actualités, la collection
- * du joueur, puis le serveur. Messages et le profil sont en bas, la console s'ouvre
- * depuis une instance.
- */
-const GROUPS: Item[][] = [
-  [
-    { id: "home", Icon: Play },
-    { id: "news", Icon: Newspaper },
-  ],
-  [
-    { id: "instances", Icon: Boxes },
-    { id: "servers", Icon: Server },
-    { id: "discover", Icon: Compass },
-    { id: "skins", Icon: Shirt },
-  ],
-  [
-    { id: "leaderboard", Icon: Trophy },
-    { id: "shop", Icon: ShoppingBag },
-  ],
-];
+type Props = {
+  /** Une sous-page garde la section d'origine allumée. */
+  tab: Tab;
+  onTab: (tab: Section) => void;
+  head?: string | null;
+  unread?: number;
+  requests?: number;
+};
 
-/** Pastille d'une entrée : nombre à traiter (messages non lus, demandes d'amis), « 9+ » au-delà. */
-function Badge({ count }: { count: number }) {
-  return (
-    <span aria-hidden className={cn(countBadge, "absolute -top-2 -right-2.5")}>
-      {count > 9 ? "9+" : count}
-    </span>
-  );
-}
-
-function Entry({ active, label, ariaLabel, onClick, children }: { active: boolean; label: string; ariaLabel?: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-current={active ? "page" : undefined}
-      aria-label={ariaLabel}
-      onClick={onClick}
-      className={cn("flex shrink-0 flex-col items-center gap-1.5 rounded-lg px-1 pt-3 pb-2 transition-colors short:gap-1 short:pt-1.5 short:pb-1.5", navItem(active))}
-    >
-      {children}
-      <span className="text-[11px] font-semibold">{label}</span>
-    </button>
-  );
-}
-
-/**
- * Navigation principale en colonne, coiffée du logo, en catégories (`GROUPS`), puis en bas Messages,
- * avec en pastille les non-lus et les demandes d'amis reçues, et le profil du compte actif, la tête
- * de son skin pour icône. `tab` est la première page ouverte : une sous-page garde son entrée
- * allumée. L'entrée ouverte est teintée de la couleur principale (Paramètres › Apparence).
- */
-export function SideNav({ tab, onTab, head, unread = 0, requests = 0 }: { tab: Tab; onTab: (tab: NavTab) => void; head?: string | null; unread?: number; requests?: number }) {
+/** Seules les sections centrales défilent si la hauteur manque, notamment avec le zoom. */
+export function SideNav({ tab, onTab, head, unread = 0, requests = 0 }: Props) {
   const pending = unread + requests;
-  const pendingLabel = [unread > 0 && `${unread} non lu${unread > 1 ? "s" : ""}`, requests > 0 && `${requests} demande${requests > 1 ? "s" : ""} d'ami`].filter(Boolean).join(", ");
+  const pendingLabel = [
+    unread > 0 && `${unread} non lu${unread > 1 ? "s" : ""}`,
+    requests > 0 && `${requests} demande${requests > 1 ? "s" : ""} d'ami`,
+  ].filter(Boolean).join(", ");
+
+  function entry(id: Section, icon: ReactNode) {
+    const active = tab === id;
+    const label = TAB_LABELS[id];
+    const messages = id === "messages" && pending > 0;
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-current={active ? "page" : undefined}
+        aria-label={messages ? `${label}, ${pendingLabel}` : undefined}
+        onClick={() => onTab(id)}
+        className={cn(
+          "relative flex h-[min(7vh,58px)] min-h-9 w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] leading-3 font-semibold transition-colors",
+          "nav-wide:h-[clamp(38px,5.75vh,48px)] nav-wide:flex-row nav-wide:justify-start nav-wide:gap-2.5 nav-wide:px-3 nav-wide:text-[13px]",
+          active ? "bg-primary/12 font-bold text-foreground ring-1 ring-primary/25 ring-inset [&>svg]:text-primary" : "text-foreground/70 hover:bg-secondary/65 hover:text-foreground",
+        )}
+      >
+        {active && <span aria-hidden className="absolute left-0 h-5 w-[3px] rounded-r-sm bg-primary" />}
+        {icon}
+        {label}
+        {messages && <span aria-hidden className={cn(countBadge, "absolute top-0 right-1 nav-wide:static nav-wide:ml-auto")}>{pending > 9 ? "9+" : pending}</span>}
+      </button>
+    );
+  }
+
   return (
-    <nav aria-label="Sections" className="tile flex w-[84px] shrink-0 flex-col gap-1 overflow-y-auto p-1.5 [scrollbar-width:none] short:gap-0.5">
-      <img src={launcherLogo} alt="Clover Launcher" width={44} height={44} className="pixelated mx-auto mt-2 mb-2 shrink-0 short:mt-1 short:mb-1 short:size-9" />
-      {GROUPS.map((group, index) => (
-        <div key={index} className="contents">
-          {index > 0 && <div aria-hidden className="mx-3 my-1 h-px shrink-0 bg-border short:my-0.5" />}
-          {group.map(({ id, Icon }) => (
-            <Entry key={id} active={tab === id} label={TAB_LABELS[id]} onClick={() => onTab(id)}>
-              <Icon className={cn("size-5", id === "home" && "fill-current")} strokeWidth={2.25} aria-hidden />
-            </Entry>
-          ))}
+    <nav aria-label="Sections" className="tile flex w-[84px] shrink-0 flex-col nav-wide:w-[164px] nav-wide:min-[1120px]:w-[180px]">
+      <div className="flex shrink-0 items-center justify-center gap-2.5 py-2 nav-wide:justify-start nav-wide:px-4 nav-wide:pt-5 nav-wide:pb-3 short:py-1 nav-wide:short:py-1.5">
+        <img src={launcherLogo} alt="Clover Client" width={40} height={40} className="pixelated size-9 nav-wide:size-10" />
+        <div aria-hidden className="hidden nav-wide:block">
+          <div className="font-display text-[23px] leading-none">Clover</div>
+          <div className="mt-1 text-[10px] leading-none font-extrabold tracking-[0.3em] text-primary uppercase">Client</div>
         </div>
-      ))}
-      <div className="flex-1" />
-      <Entry active={tab === "messages"} label={TAB_LABELS.messages} ariaLabel={pending > 0 ? `${TAB_LABELS.messages}, ${pendingLabel}` : undefined} onClick={() => onTab("messages")}>
-        <span className="relative">
-          <Send className={cn("size-5", tab === "messages" && "text-primary")} strokeWidth={2.25} aria-hidden />
-          {pending > 0 && <Badge count={pending} />}
-        </span>
-      </Entry>
-      <Entry active={tab === "profile"} label={TAB_LABELS.profile} onClick={() => onTab("profile")}>
-        <PlayerHead skin={head ?? null} size={22} className={cn("ring-1", tab === "profile" ? "ring-primary/60" : "ring-white/10")} />
-      </Entry>
+      </div>
+      <div className="flex min-h-0 flex-col gap-1 overflow-y-auto px-1.5 py-1 [scrollbar-width:none] nav-wide:gap-[min(2.4vh,24px)] nav-wide:p-2.5">
+        {GROUPS.map(({ title, items }) => (
+          <div key={title} className="flex shrink-0 flex-col nav-wide:gap-0.5">
+            {title && (
+              <div aria-hidden className="mx-3 mb-1 border-t border-border nav-wide:mb-1.5 nav-wide:border-0">
+                <span className="hidden text-[10px] font-bold tracking-[0.12em] text-muted-foreground uppercase nav-wide:block">{title}</span>
+              </div>
+            )}
+            {items.map(([id, Icon]) => entry(id, <Icon className={cn("size-[18px] shrink-0", id === "home" && "fill-current")} strokeWidth={2.2} aria-hidden />))}
+          </div>
+        ))}
+      </div>
+      <div className="mt-auto flex shrink-0 flex-col p-1.5 before:mx-2 before:mb-1 before:border-t before:border-border nav-wide:gap-0.5 nav-wide:p-2.5 nav-wide:before:mb-2">
+        {entry("messages", <Send className="size-[18px] shrink-0" strokeWidth={2.2} aria-hidden />)}
+        {entry("profile", <PlayerHead skin={head ?? null} size={20} className={cn("ring-1", tab === "profile" ? "ring-primary/60" : "ring-white/10")} />)}
+      </div>
     </nav>
   );
 }

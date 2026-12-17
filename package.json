@@ -34,6 +34,7 @@
     "radix-ui": "^1.6.7",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "skinview-utils": "^0.7.1",
     "skinview3d": "^3.4.2",
     "tailwindcss": "^4.3.3",
     "three": "^0.156.1",

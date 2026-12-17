@@ -4,9 +4,7 @@ import { type PlayerObject, PlayerAnimation } from "skinview3d";
  * Humeurs du personnage, selon le temps passé sans toucher au launcher (souris, clavier) :
  * en attente, puis impatient, puis endormi. Le moindre geste le réveille. Par-dessus,
  * des gestes : un bonjour quand le joueur le voit, une réaction selon l'endroit où il le frappe
- * (étourdi au troisième coup d'affilée), il se débat
- * quand il est attrapé, écarte les bras en l'air, se tasse en retombant et rentre à pied. Tant
- * qu'on se sert du launcher, et dès que le curseur passe près de lui, il le suit des yeux.
+ * (étourdi au troisième coup d'affilée). Le personnage suit le curseur des yeux.
  */
 export type Mood = "idle" | "impatient" | "tired";
 
@@ -15,20 +13,10 @@ const TIRED_AFTER_MS = 90_000;
 /** Passage d'une humeur à l'autre, en secondes. */
 const BLEND = 0.9;
 
-/** Durée de la réception, en secondes. */
-const LAND_S = 0.7;
 /** Coups rapprochés (moins de tant de secondes entre deux) : au troisième, il est étourdi. */
 const COMBO_S = 2.5;
-/** Passage à la pose « attrapé » et retour, en secondes. */
-const GRAB_IN = 0.25;
-const GRAB_OUT = 0.4;
-/** Entrée et sortie de la marche ou de la pose en l'air, en secondes. */
+/** Entrée et sortie de la marche en secondes. */
 const STANCE_BLEND = 0.15;
-/** Élytres repliées (repos de skinview3d) et ouvertes pour planer, en radians ; ouverture en secondes. */
-const WING_FOLDED = 0.2617994;
-const WING_OPEN_X = 0.35;
-const WING_OPEN_Z = Math.PI * 0.42;
-const WING_BLEND = 0.25;
 
 /** Angles pour regarder le curseur (rad), le lacet depuis le corps au repos ; `near` : curseur tout près de la tête. */
 export type Gaze = () => { yaw: number; pitch: number; near: boolean } | null;
@@ -373,34 +361,6 @@ const REACTIONS: Record<Reaction, { duration: number; pose: (base: Pose, t: numb
   },
 };
 
-/** Attrapé : bras et jambes qui gigotent, tête tournée vers le sol, souffle court, cape qui flotte. */
-function held(t: number): Pose {
-  const flail = Math.sin(t * 8.5);
-  const kick = Math.sin(t * 10);
-  return {
-    headX: 0.38,
-    headY: 0.3 * Math.sin(t * 2.7),
-    headLift: 0.2,
-    bodyX: 0,
-    breath: breathing(t, 1.1),
-    shoulders: 0.45,
-    leftArmX: -0.5 + 0.55 * flail,
-    leftArmZ: 0.55 + 0.2 * Math.sin(t * 6),
-    rightArmX: -0.5 - 0.55 * flail,
-    rightArmZ: -0.55 - 0.2 * Math.sin(t * 6 + 1),
-    leftLegX: 0.5 * kick,
-    rightLegX: -0.5 * kick,
-    sway: 0,
-    capeX: CAPE_REST + 0.35 + 0.08 * Math.sin(t * 5),
-  };
-}
-
-/** En l'air (chute, saut) : bras écartés vers le haut, jambes décalées, cape soulevée. */
-const AIR: Partial<Pose> = { headX: -0.1, leftArmX: -0.35, leftArmZ: 0.9, rightArmX: -0.35, rightArmZ: -0.9, leftLegX: -0.3, rightLegX: 0.25, capeX: CAPE_REST + 0.6 };
-
-/** En vol (élytres) : bras le long du corps, un peu écartés, jambes serrées, regard devant lui. */
-const GLIDE: Partial<Pose> = { headX: -0.15, leftArmX: 0.1, leftArmZ: 0.45, rightArmX: 0.1, rightArmZ: -0.45, leftLegX: 0.06, rightLegX: -0.06, sway: 0 };
-
 /** Marche : `phase` en radians, donnée par l'aperçu pour que le pas suive le déplacement. */
 function walking(phase: number): Partial<Pose> {
   const swing = Math.sin(phase);
@@ -419,16 +379,6 @@ function walking(phase: number): Partial<Pose> {
   };
 }
 
-/** Réception : il se tasse, tête baissée et bras écartés, puis se redresse. */
-function land(base: Pose, t: number): Pose {
-  const weight = t < 0.08 ? smooth(t / 0.08) : 1 - smooth((t - 0.08) / (LAND_S - 0.08));
-  return mix(
-    base,
-    { headX: 0.3, headLift: base.headLift - 0.9, bodyX: 0.12, shoulders: -0.5, leftArmX: -0.45, leftArmZ: 0.7, rightArmX: -0.45, rightArmZ: -0.7, leftLegX: -0.18, rightLegX: 0.18 },
-    weight,
-  );
-}
-
 export class MoodAnimation extends PlayerAnimation {
   private mood = currentMood();
   private previous: Mood = this.mood;
@@ -444,13 +394,6 @@ export class MoodAnimation extends PlayerAnimation {
   /** Coups rapprochés à la suite, et le dernier. */
   private streak = 0;
   private lastHit = -Infinity;
-  private heldAt: number | null = null;
-  private releasedAt = -Infinity;
-  private landedAt: number | null = null;
-  private airborne = false;
-  private air = 0;
-  private gliding = false;
-  private wings = 0;
   private walkPhase: number | null = null;
   private lastPhase = 0;
   private stride = 0;
@@ -489,32 +432,6 @@ export class MoodAnimation extends PlayerAnimation {
     this.hitAt = now;
     this.hitSide = Math.max(-1, Math.min(1, side));
     this.greeting = null;
-  }
-
-  /** Attrapé (`true`) ou lâché ; le geste en cours s'efface. */
-  hold(held: boolean) {
-    if (held) {
-      this.heldAt = this.progress;
-      this.greeting = null;
-      this.hitAt = null;
-    } else if (this.heldAt !== null) {
-      this.heldAt = null;
-      this.releasedAt = this.progress;
-    }
-  }
-
-  land() {
-    this.landedAt = this.progress;
-  }
-
-  /** En l'air (chute ou saut) ou de nouveau au sol. */
-  setAirborne(airborne: boolean) {
-    this.airborne = airborne;
-  }
-
-  /** Élytres ouvertes (vol) ou repliées. */
-  glide(gliding: boolean) {
-    this.gliding = gliding;
   }
 
   /** Prévient l'aperçu quand le personnage s'endort ou se réveille (les « zzZ » au-dessus de sa tête). */
@@ -585,26 +502,16 @@ export class MoodAnimation extends PlayerAnimation {
       if (t - this.hitAt >= duration) this.hitAt = null;
       else pose = react(pose, t - this.hitAt, this.hitSide, this.hitRight);
     }
-    const grip = this.heldAt !== null ? smooth((t - this.heldAt) / GRAB_IN) : 1 - smooth((t - this.releasedAt) / GRAB_OUT);
-    if (grip > 0) pose = mix(pose, held(t), grip);
     const ease = Math.min(1, delta / STANCE_BLEND);
-    this.air += ((this.airborne ? 1 : 0) - this.air) * ease;
     this.stride += ((this.walkPhase !== null ? 1 : 0) - this.stride) * ease;
-    if (this.air > 0.001) pose = mix(pose, AIR, smooth(this.air));
-    this.wings += ((this.gliding ? 1 : 0) - this.wings) * Math.min(1, delta / WING_BLEND);
-    if (this.wings > 0.001) pose = mix(pose, GLIDE, smooth(this.wings));
     if (this.stride > 0.001) {
       // Retour après un coup : les pas seulement, bras et tête restent à la réaction.
       const steps = walking(this.lastPhase);
       pose = mix(pose, this.hitAt === null ? steps : { leftLegX: steps.leftLegX, rightLegX: steps.rightLegX }, smooth(this.stride));
     }
-    if (this.landedAt !== null) {
-      if (t - this.landedAt >= LAND_S) this.landedAt = null;
-      else pose = land(pose, t - this.landedAt);
-    }
 
     const { skin, cape } = player;
-    // Tout le personnage, cape comprise : son parent (`playerWrapper` de skinview3d), que rien d'autre ne tourne.
+    // Le camp limite ensuite cette rotation une fois le personnage assis.
     if (player.parent) player.parent.rotation.y = this.turn;
     // Tourner puis incliner, comme un cou : l'inclinaison reste verticale quand la tête est tournée.
     skin.head.rotation.set(pose.headX, pose.headY, 0, "YXZ");
@@ -618,10 +525,5 @@ export class MoodAnimation extends PlayerAnimation {
     skin.rightLeg.rotation.x = pose.rightLegX;
     skin.rotation.z = pose.sway;
     cape.rotation.x = pose.capeX;
-    // Élytres : repliées au repos, ouvertes en vol avec un léger frémissement.
-    const open = smooth(this.wings);
-    player.elytra.leftWing.rotation.x = WING_FOLDED + (WING_OPEN_X - WING_FOLDED) * open;
-    player.elytra.leftWing.rotation.z = WING_FOLDED + (WING_OPEN_Z - WING_FOLDED + 0.05 * Math.sin(t * 14)) * open;
-    player.elytra.updateRightWing();
   }
 }

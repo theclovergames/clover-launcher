@@ -1,4 +1,4 @@
-/** Un clic simple reste distinct d'une rotation ou d'une prise du personnage. */
+/** Un glissement du pointeur ne doit pas déclencher de clic sur le skin ou le décor. */
 export function attachSkinClick(canvas: HTMLCanvasElement, onClick: (event: MouseEvent) => void) {
   let down: { x: number; y: number; moved: boolean } | null = null;
   const onDown = (event: PointerEvent) => {

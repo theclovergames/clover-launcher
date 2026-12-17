@@ -38,11 +38,15 @@ test("le vide du skin laisse cliquer le monstre situé juste derrière", (t) => 
   assert.equal(view.hits, 1);
 });
 
-test("rotation, prise, clic droit et geste annulé ne frappent jamais un monstre", (t) => {
+test("glissements, clic droit et geste annulé ne frappent jamais un monstre", (t) => {
   const view = scene(t);
   view.pointer("pointerdown");
   view.pointer("pointermove", 120);
   view.pointer("pointermove", 100);
+  view.pointer("click");
+  view.pointer("pointerdown");
+  view.pointer("pointermove", 100, 120);
+  view.pointer("pointermove", 100, 100);
   view.pointer("click");
   view.pointer("pointerdown");
   view.pointer("click", 100, 120);

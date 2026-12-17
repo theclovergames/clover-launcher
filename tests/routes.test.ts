@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { back, canGoBack, type Names, openFromCrumb, type Route, toggleConsole, trail } from "../src/lib/routes.ts";
+import { back, canGoBack, type Names, openFromCrumb, type Route, splitPanels, togglePanel, trail } from "../src/lib/routes.ts";
 
 const names: Names = {
   tab: (tab) => ({ instances: "Instances", discover: "Découvrir", home: "Accueil", messages: "Messages", profile: "Profil", shop: "Boutique", news: "Actualités" })[tab as string] ?? tab,
@@ -12,16 +12,37 @@ const names: Names = {
   group: (id) => (id === 7 ? "Copains" : "Groupe"),
 };
 
-test("le bouton Fermer la console rend exactement la pile de navigation précédente", () => {
+test("un second clic sur l'engrenage ou la console retrouve la fiche et tout son historique", () => {
   const stack: Route[] = [
     { tab: "instances" },
     { tab: "instances", instance: "x", section: "mods" },
     { tab: "discover", kind: "mod", target: "x", project: { id: "p", title: "P", icon: null } },
   ];
-  const opened = toggleConsole(stack);
-  assert.deepEqual(opened, [...stack, { tab: "console" }]);
-  assert.deepEqual(toggleConsole(opened), stack);
-  assert.deepEqual(toggleConsole([{ tab: "console" }]), [{ tab: "home" }]);
+  for (const tab of ["settings", "console"] as const) {
+    const opened = togglePanel(stack, tab);
+    assert.deepEqual(opened, [...stack, { tab }]);
+    assert.deepEqual(togglePanel(opened, tab), stack);
+    assert.deepEqual(togglePanel([{ tab }], tab), [{ tab: "home" }]);
+  }
+});
+
+test("alterner entre console et paramètres ne duplique pas les panneaux", () => {
+  const page: Route[] = [{ tab: "messages", friend: "f1" }];
+  const settings = togglePanel(page, "settings");
+  const both = togglePanel(settings, "console");
+  assert.deepEqual(both, [...page, { tab: "settings" }, { tab: "console" }]);
+  assert.deepEqual(togglePanel(both, "console"), settings);
+  assert.deepEqual(togglePanel(both, "settings"), settings);
+  assert.deepEqual(back(settings), page);
+});
+
+test("les paramètres ouverts depuis la console conservent la page et la console en dessous", () => {
+  const instance: Route = { tab: "instances", instance: "x", section: "settings" };
+  const stack = togglePanel(togglePanel([instance], "console"), "settings");
+  assert.deepEqual(splitPanels(stack), { current: instance, panels: ["console", "settings"] });
+  assert.deepEqual(togglePanel(stack, "settings"), [instance, { tab: "console" }]);
+  const message: Route = { tab: "messages", friend: "f1" };
+  assert.deepEqual(splitPanels([...stack, message]), { current: message, panels: [] });
 });
 
 test("une fiche ouverte depuis les projets d'un créateur retrouve son filtre au retour", () => {

@@ -10,37 +10,37 @@ export type MobKind = keyof typeof MOB_GEOMETRY;
 
 export const MOB_ART = {
   zombie: {
-    palette: { g: "#688e46", G: "#4e7437", l: "#7e9f52", h: "#3d5a2b", k: "#202a1b", m: "#394a29", s: "#249d9c", S: "#177477", z: "#38b3ac", t: "#527d60", p: "#494276", P: "#353450", q: "#615584", b: "#454647", B: "#303334" },
+    palette: { g: "#77a650", G: "#4e7437", l: "#afca6c", h: "#2b4934", k: "#202a1b", m: "#394a29", s: "#249d9c", S: "#177477", z: "#38b3ac", t: "#527d60", p: "#494276", P: "#353450", q: "#615584", b: "#49344a", B: "#303334" },
     parts: {
-      head: ["hhhhhhhh", "hhhggggg", "hggggggg", "Ggggggkk", "Ggggggkk", "Gggggggg", "Gggggmmm", "GgggggmG"],
-      torso: ["Ssss", "Ssss", "Ssss", "Ssss", "Ssss", "Ssss", "Ssss", "Ssss", "Ssss", "Sssg", "Ssss", "SSSS"],
-      arm: ["SsssssgggggG", "SssssggggggG", "SSsssggggggG", "SSSSsGGGGGGG"],
-      leg: ["Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Ppp", "Bbb", "BBb"],
+      head: ["GgGllglg", "hGGglggl", "hGgggglg", "GGgGhghh", "hGgggGkk", "GGmGgggg", "hGgGgmmm", "hhGGGgmG"],
+      torso: ["Sttg", "Sszt", "Sszz", "Sssz", "Sszz", "Ssss", "SSss", "SsSz", "Ssss", "Sssg", "SSsg", "PSSs"],
+      arm: ["Szzzzlgllggg", "Sssszggglggl", "SsSssgGgggGg", "SSSSsGGhGGhh"],
+      leg: ["Ppq", "Ppp", "Ppq", "Ppq", "Ppp", "Ppp", "PPp", "Ppq", "Ppp", "PPp", "Bbb", "BBB"],
     },
   },
   skeleton: {
     palette: { b: "#d4d0c2", l: "#ede8d8", B: "#aaa798", d: "#797b70", k: "#383c35", W: "#b38a4b", w: "#79562e", D: "#4d371f", t: "#e5ded0", f: "#d6d2c7" },
     parts: {
-      head: ["Bbbbbbbb", "Bbbbbbbb", "Bbbbbbbb", "Bbbbbbkk", "Bbbbbbkk", "Bbbbbbdb", "Bbbbbkbk", "BbbbbbBB"],
-      torso: ["...Bb...", ".bbbbBB.", "...Bd...", ".bbbbBB.", "...Bb...", ".bbbbBB.", "...Bd...", ".BbbbBB.", "...Bb...", "...Bd...", "..BBBB..", "..BbbB.."],
-      leg: ["Bb", "Bb", "Bb", "Bb", "Bd", "Bb", "Bb", "Bb", "Bb", "Bb", "Bb", "dd"],
-      arm: ["bbbbbbb", "BBBBBBB"],
+      head: ["Bbblllll", "dbblbbbl", "dbBbbbbb", "BbblbBkk", "dBbbbBkk", "dBbbbkbB", "dBbBdkbk", "ddBbbBbb"],
+      torso: ["...Bb...", ".bllllb.", "..BdBd..", ".bbbllB.", "...Bb...", ".Bbbblb.", "...Bd...", ".BbbbBB.", "...Bb...", "...Bd...", "..Bbbb..", "..dBBd.."],
+      leg: ["Bl", "Bl", "Bb", "Bl", "dB", "Bb", "Bl", "Bl", "Bb", "Bb", "Bb", "dB"],
+      arm: ["bllbblb", "BBdBBBb"],
       bow: ["W.......", "wW......", ".wW.....", "..wW....", "..wW....", "...wW...", "...wW...", "....wW..", "....wW..", "....Dw..", "....Dw..", "....Dw..", "....Dw..", "....wW..", "....wW..", "...wW...", "...wW...", "..wW....", "..wW....", ".wW.....", "wW......", "W......."],
     },
   },
   creeper: {
-    palette: { g: "#619447", G: "#507c3c", l: "#79a357", L: "#a5c77a", h: "#28512c", k: "#18261b" },
+    palette: { g: "#66b445", G: "#408745", l: "#94d74e", L: "#d0ea6e", h: "#28512c", k: "#141824" },
     parts: {
-      head: ["Gggggggg", "Gggggggg", "Ggggglgg", "Gggggggg", "Gggggggg", "Ggglgggg", "Gggggggg", "GGGGGGGG"],
-      torso: ["Gggg", "Gggg", "Gggg", "Gggg", "Gggg", "Gggg", "Gglg", "Gggg", "Gggg", "Gggg", "Gggg", "GGGG"],
-      leg: ["Gggg", "Gggg", "Gggg", "Gggg", "Gggg", "GGGG"],
+      head: ["GglLLglL", "hgGlgGlg", "GglgGGgl", "hGlkkGkk", "GlGkkgkk", "gGglgkgl", "hGlGkkkG", "hGhgkGkG"],
+      torso: ["hGhG", "hGgl", "GglL", "hGgg", "glGg", "GGLl", "hglG", "GgGg", "hgLl", "GgGl", "Gglg", "hGGh"],
+      leg: ["hglg", "GgGl", "hGlL", "GggG", "hGgG", "khhk"],
     },
   },
   spider: {
-    palette: { a: "#352f2b", A: "#403832", l: "#655045", h: "#252421", H: "#302b26", k: "#171a18", e: "#ad5549", r: "#76352d", E: "#c27a60" },
+    palette: { a: "#352f2b", A: "#403832", l: "#826975", h: "#252421", H: "#302b26", k: "#171a18", e: "#ed323a", r: "#bf1c38", E: "#ff8b57" },
     parts: {
-      abdomen: ["..AAAAAAAA...", ".Aaaaaaaaaaa.", "Aaaaaaaaaaaaa", "Aaaaaaaaaaaaa", "aaaaaaaaaaaaa", "aaaaaaaaaaaaa", "aaaaaaaaaaaaa", ".aaaaaaaaaaa.", "..aaaaaaaa..."],
-      head: [".HHHHHHH.", "hhhhhhErE", "hhhhhhErE", "hhhhhherE", ".hhhhrrr.", "..kk.kk.."],
+      abdomen: ["..lAlAlAAl...", ".AAlAAAlAAAA.", "AlAAaAAaAaaaA", "AaaAAAAaAaaaa", "AaaAaaaaaaaaa", "HaaaaaaHaaaHa", "HaaHHaaHHaaHH", ".HHHHHHHHHHH.", "..hhhhhhhhh.."],
+      head: [".AAAAaaa.", "HaHaHEeEe", "haaaheheh", "hHhHEErEE", ".hhheerre", "..kk.kk.."],
     },
   },
 } as const;

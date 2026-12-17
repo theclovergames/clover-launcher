@@ -20,7 +20,9 @@ export type Accent = keyof typeof ACCENTS;
  * ciel, sans soleil ni météo, comme en jeu. Le paysage et ses mobs sont dessinés par `SkyScenes`.
  */
 export const SCENES = {
-  forest: { label: "Forêt", world: "overworld", bg: "from-[#1d5a35] via-[#2f7d4c] to-[#16452b]", glow: "bg-[#9be38f]/15" },
+  // La clé enregistrée du décor initial reste compatible avec les profils existants.
+  forest: { label: "Camp", world: "camp", bg: "from-[#061233] via-[#183461] to-[#19141d]", glow: "bg-[#fcb86d]/20" },
+  grove: { label: "Forêt", world: "overworld", bg: "from-[#1d5a35] via-[#2f7d4c] to-[#16452b]", glow: "bg-[#9be38f]/15" },
   village: { label: "Village", world: "overworld", bg: "from-[#113552] via-[#1d5a80] to-[#0d2a42]", glow: "bg-[#8fd3f5]/15" },
   desert: { label: "Désert", world: "overworld", bg: "from-[#5e3f0f] via-[#9a6a1c] to-[#4a310b]", glow: "bg-[#f5d27a]/20" },
   nether: { label: "Nether", world: "nether", bg: "from-[#551818] via-[#853025] to-[#3f1212]", glow: "bg-[#f59a7a]/15" },
@@ -90,7 +92,7 @@ export const reducedMotion = () => document.documentElement.classList.contains("
 
 /** Valeur enregistrée inconnue (réglage d'une version plus récente) : celle par défaut. */
 /** Teintes du ciel des versions précédentes, chacune vers le décor le plus proche. */
-const LEGACY_TONES: Record<string, Scene> = { ocean: "village", iron: "village", gold: "desert", amethyst: "end", obsidian: "end", cherry: "forest" };
+const LEGACY_TONES: Record<string, Scene> = { ocean: "village", iron: "village", gold: "desert", amethyst: "end", obsidian: "end", cherry: "grove" };
 const own = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
 export const sceneOf = (value = ""): Scene => (own(SCENES, value) ? (value as Scene) : own(LEGACY_TONES, value) ? LEGACY_TONES[value] : "forest");
 export const accent = (value: string | undefined): Accent => (value && value in ACCENTS ? (value as Accent) : "emerald");

@@ -15,6 +15,7 @@ mod notifications;
 mod player_name;
 mod profile;
 mod presence;
+mod scenery;
 mod servers;
 mod shop;
 mod shortcut;
@@ -1402,6 +1403,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_stored,
+            scenery::scenery_textures,
             set_tray_state,
             tray_state,
             tray_menu_action,

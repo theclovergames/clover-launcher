@@ -426,8 +426,8 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
         </div>
       </Row>
 
-      <Row title="Décor de l'accueil" hint="Le paysage derrière ton skin. Dans le monde normal, il suit l'heure et la météo ; le Nether et l'End ont leur propre ciel.">
-        <div role="radiogroup" aria-label="Décor de l'accueil" className="grid grid-cols-5 gap-2">
+      <Row title="Décor de l'accueil" hint="Il fait toujours nuit au camp. La forêt, le village et le désert suivent l’heure et la météo.">
+        <div role="radiogroup" aria-label="Décor de l'accueil" className="grid grid-cols-3 gap-2 min-[1100px]:grid-cols-6">
           {(Object.keys(SCENES) as Scene[]).map((id) => {
             const checked = sceneOf(settings.hero) === id;
             return (

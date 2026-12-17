@@ -37,6 +37,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { CONTEXT, type ConversationActions, ConversationMenuItems, DROPDOWN, type MenuParts, RightClickMenu, useFriendActions } from "@/components/FriendMenu";
 import { GifPicker } from "@/components/GifPicker";
 import { InlineRename } from "@/components/InlineRename";
+import { usePageVisible } from "@/components/Page";
 import { SearchField } from "@/components/SearchField";
 import { StatusDot, StatusMenu } from "@/components/StatusMenu";
 import { Tabs } from "@/components/Tabs";
@@ -194,6 +195,7 @@ function scrollWithin(box: HTMLElement, target: HTMLElement, align: "start" | "c
  * `visible` (même derrière une autre fenêtre) suffit pour la relever.
  */
 function useWindowState() {
+  const pageVisible = usePageVisible();
   const read = () => ({ active: windowActive(), visible: !document.hidden });
   const [state, setState] = useState(read);
   useEffect(() => {
@@ -210,7 +212,7 @@ function useWindowState() {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
-  return state;
+  return pageVisible ? state : { active: false, visible: false };
 }
 
 function Skeleton({ className }: { className?: string }) {
@@ -1215,8 +1217,8 @@ function ThreadPane(props: {
     return () => window.clearInterval(timer);
   }, [active, visible, ready, poll]);
   useEffect(() => {
-    if (changes > 0 && ready) void poll();
-  }, [changes, ready, poll]);
+    if (visible && changes > 0 && ready) void poll();
+  }, [visible, changes, ready, poll]);
 
   // Lue jusqu'au dernier message reçu, tant que la fenêtre est au premier plan.
   const lastIncoming = loaded ? lastIncomingId(loaded.messages) : null;
@@ -1825,7 +1827,7 @@ function GroupPane(props: {
 }) {
   const { group, services, updateInbox, onNotice, changes } = props;
   const id = group.id;
-  const { active } = useWindowState();
+  const { active, visible } = useWindowState();
   const [loaded, setLoaded] = useState<GroupLoaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Dernière relève échouée : les messages restent, avec un mot d'explication. */
@@ -1902,15 +1904,15 @@ function GroupPane(props: {
   // montre un autre dernier message : pas de relève à part, le flux tombé ne fait qu'attendre la liste.
   const ready = loaded !== null;
   useEffect(() => {
-    if (changes > 0 && ready) void poll();
-  }, [changes, ready, poll]);
+    if (visible && changes > 0 && ready) void poll();
+  }, [visible, changes, ready, poll]);
   const listed = `${group.last?.id}:${group.last?.deleted}`;
   const listedSeen = useRef(listed);
   useEffect(() => {
-    if (!ready || listedSeen.current === listed) return;
+    if (!visible || !ready || listedSeen.current === listed) return;
     listedSeen.current = listed;
     void poll();
-  }, [listed, ready, poll]);
+  }, [visible, listed, ready, poll]);
 
   // Lu jusqu'au dernier message reçu, tant que la fenêtre est au premier plan.
   const lastIncoming = loaded ? lastIncomingId(loaded.messages) : null;
@@ -2291,9 +2293,12 @@ export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inbo
   const [reloads, setReloads] = useState(0);
   /** Vide aussi d'un site qui ne gère pas encore le blocage : la section n'apparaît pas. */
   const [blocked, setBlocked] = useState<BlockedPlayer[]>([]);
+  const pageVisible = usePageVisible();
   const loadBlocked = useCallback(() => services.blockedPlayers().then(setBlocked, () => {}), [services]);
   // Relue à chaque évènement du flux : un blocage en jeu (/ignore) ou sur le site s'y ajoute.
-  useEffect(() => void loadBlocked(), [loadBlocked, changes]);
+  useEffect(() => {
+    if (pageVisible) void loadBlocked();
+  }, [pageVisible, loadBlocked, changes]);
   const friendActions = useFriendActions({
     services,
     updateInbox,
@@ -2305,6 +2310,7 @@ export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inbo
     },
   });
   useEffect(() => {
+    if (!pageVisible) return;
     let cancelled = false;
     let timer = 0;
     let running = false;
@@ -2328,7 +2334,7 @@ export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inbo
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [refreshInbox]);
+  }, [pageVisible, refreshInbox]);
 
   const answer = async (request: FriendRequest, action: RequestAction) => {
     setRequestBusy(request.uuid);

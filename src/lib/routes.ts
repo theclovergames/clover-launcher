@@ -33,7 +33,10 @@ export type Route =
 /** Produit de la boutique dont la fiche est ouverte. */
 export type OpenProduct = { id: string; name: string };
 
-export const route = (tab: Exclude<Tab, "player">): Route => (tab === "discover" ? { tab, kind: "mod" } : { tab } as Route);
+/** Le profil d'un autre joueur nécessite aussi son pseudo. */
+export type NavTab = Exclude<Tab, "player">;
+
+export const route = (tab: NavTab): Route => (tab === "discover" ? { tab, kind: "mod" } : { tab } as Route);
 
 function discoverList({ project: _project, creator: _creator, creatorTab: _creatorTab, ...list }: Extract<Route, { tab: "discover" }>): Route {
   return { ...list, target: list.target, world: list.world, minecraft: list.minecraft };
@@ -66,10 +69,28 @@ export function back(stack: Route[]): Route[] {
 
 export const canGoBack = (stack: Route[]) => stack.length > 1 || parent(stack[0]) !== null;
 
-/** Le bouton Console s'ouvre au-dessus de la page actuelle et revient à cette page au second clic. */
-export function toggleConsole(stack: Route[]): Route[] {
-  if (stack[stack.length - 1].tab !== "console") return [...stack, route("console")];
-  return stack.length > 1 ? back(stack) : [route("home")];
+export type PanelTab = "console" | "settings";
+
+const isPanel = (tab: Tab): tab is PanelTab => tab === "console" || tab === "settings";
+
+/** Garder montés la page et les panneaux qui la recouvrent, avec leurs champs et leur défilement. */
+export function splitPanels(stack: Route[]) {
+  const panels: PanelTab[] = [];
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const { tab } = stack[i];
+    if (!isPanel(tab)) return { current: stack[i], panels };
+    panels.unshift(tab);
+  }
+  return { current: route("home"), panels };
+}
+
+/** Un second clic sur le bouton de la barre de titre retrouve la page précédente. */
+export function togglePanel(stack: Route[], tab: PanelTab): Route[] {
+  const active = stack[stack.length - 1].tab;
+  if (active === tab) return stack.length > 1 ? back(stack) : [route("home")];
+  // Revenir au panneau juste en dessous évite de les empiler à chaque alternance.
+  if (isPanel(active) && stack[stack.length - 2]?.tab === tab) return back(stack);
+  return [...stack, route(tab)];
 }
 
 /** Noms affichés dans le fil d'Ariane. */

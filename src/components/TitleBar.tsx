@@ -3,12 +3,13 @@ import type { ReactNode } from "react";
 
 import launcherLogo from "@/assets/brand/launcher.png";
 import { iconButton } from "@/lib/buttons";
+import type { PanelTab } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import type { Tab } from "@/types";
 
 type Props = {
   /** Absent avant la connexion : ni compte ni paramètres. La navigation vit dans `SideNav`. */
-  session?: { tab: Tab; onToggleConsole: () => void; onSettings: () => void };
+  session?: { tab: Tab; onToggle: (panel: PanelTab) => void };
   /** Menu des comptes (`AccountMenu`). */
   account?: ReactNode;
   /** Cloche des notifications, à gauche des paramètres. */
@@ -32,6 +33,9 @@ const windowButton =
  */
 export function TitleBar({ session, account, notifications, playing = false, nativeWindowControls, maximized, onMinimize, onToggleMaximize, onClose }: Props) {
   const consoleOpen = session?.tab === "console";
+  const consoleLabel = consoleOpen ? "Fermer la console" : "Console";
+  const settingsOpen = session?.tab === "settings";
+  const settingsLabel = settingsOpen ? "Fermer les paramètres" : "Paramètres";
   return (
     <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-6", nativeWindowControls ? "pr-4 pl-24" : "pl-5")}>
       {/* Avec une session, le logo coiffe la navigation (`SideNav`). */}
@@ -45,10 +49,10 @@ export function TitleBar({ session, account, notifications, playing = false, nat
         <div className="flex items-center gap-2">
           <button
             type="button"
-            aria-label={consoleOpen ? "Fermer la console" : playing ? "Console, jeu en cours" : "Console"}
-            title={consoleOpen ? "Fermer la console" : "Console"}
+            aria-label={playing && !consoleOpen ? "Console, jeu en cours" : consoleLabel}
+            title={consoleLabel}
             aria-current={consoleOpen ? "page" : undefined}
-            onClick={session.onToggleConsole}
+            onClick={() => session.onToggle("console")}
             className={cn(iconButton, consoleOpen && "text-accent hover:text-accent")}
           >
             <SquareTerminal className="size-[18px]" aria-hidden />
@@ -57,11 +61,11 @@ export function TitleBar({ session, account, notifications, playing = false, nat
           {notifications}
           <button
             type="button"
-            aria-label="Paramètres"
-            title="Paramètres"
-            aria-current={session.tab === "settings" ? "page" : undefined}
-            onClick={session.onSettings}
-            className={cn(iconButton, session.tab === "settings" && "text-accent hover:text-accent")}
+            aria-label={settingsLabel}
+            title={settingsLabel}
+            aria-current={settingsOpen ? "page" : undefined}
+            onClick={() => session.onToggle("settings")}
+            className={cn(iconButton, settingsOpen && "text-accent hover:text-accent")}
           >
             <Settings className="size-[18px]" aria-hidden />
           </button>

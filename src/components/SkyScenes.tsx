@@ -1,16 +1,25 @@
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import forest from "@/assets/scenes/forest.webp";
+import camp from "@/assets/scenes/camp.webp";
+import village from "@/assets/scenes/village.png";
+import windows from "@/assets/scenes/windows.png";
+import desert from "@/assets/scenes/desert.png";
+import nether from "@/assets/scenes/nether.png";
+import end from "@/assets/scenes/end.png";
+import endRock from "@/assets/scenes/end-rock.png";
 import { reducedMotion, type Scene } from "@/lib/appearance";
 import { between, flightPath, type Point } from "@/lib/flight";
 import { MOB_GEOMETRY } from "@/lib/mob-art";
 import { patrolLanes } from "@/lib/patrol";
-import { cells, fraction, pixelImage } from "@/lib/pixels";
+import { cells, fraction } from "@/lib/pixels";
+import { towers } from "@/lib/scenery";
 import { cn } from "@/lib/utils";
 import { NIGHT_MOB_DAWN_MS, NIGHT_MOB_HIT_MS, useNightMob, type NightMobPhase } from "@/lib/use-night-mob";
 import { SkyMob, type MobKind } from "./SkyMobs";
 
 /**
- * Décors du ciel de l'accueil (`HomeSky`) : paysage en blocs et mobs dessinés pixel par pixel
+ * Décors du ciel de l'accueil (`HomeSky`) : paysages en blocs et mobs dessinés pixel par pixel
  * d'après ceux du jeu, vus de profil (de face pour le ghast, l'enderman et la chauve-souris). Le
  * monde normal (forêt, village, désert) se pose sous le ciel de `HomeSky`, qui garde l'heure et la
  * météo ; le Nether et l'End ont leur propre ciel. Animations réduites : tout reste en place.
@@ -62,7 +71,8 @@ export function Sprite({ frames, palette, mob, unit, period = 0.6, flip, still, 
 
 /** Ce que chaque décor permet au ciel : oiseaux le jour, lucioles les nuits douces, pluie et neige (jamais au désert, comme en jeu). */
 export const SCENE_LIFE: Record<Scene, { birds: boolean; fireflies: boolean; dry: boolean }> = {
-  forest: { birds: true, fireflies: true, dry: false },
+  forest: { birds: false, fireflies: false, dry: true },
+  grove: { birds: false, fireflies: true, dry: false },
   village: { birds: true, fireflies: true, dry: false },
   desert: { birds: false, fireflies: false, dry: true },
   nether: { birds: false, fireflies: false, dry: true },
@@ -77,92 +87,89 @@ const stride = (rows: readonly string[], legs: readonly string[]) => [...rows.sl
 /** Villageois de profil, tourné vers la droite : grand nez, sourcil unique, bras croisés dans les manches. */
 function villager(hat: boolean) {
   const rows = [
-    hat ? "....hhhhhh..." : ".............",
-    hat ? "..hhhhhhhhhhh" : ".............",
-    "...ssssssss..",
-    "...ssssssss..",
-    "...sssssddd..",
-    "...ssssssegnn",
-    "...ssssssssnn",
-    "...ssssssssnn",
-    "...ssssssssnn",
-    "...ssssssss..",
-    "...ssssssss..",
-    "...ssssssss..",
-    "....rrrrrr...",
-    "....rrrrrr...",
-    "....rrrraaaaa",
-    "....rrrraassa",
-    "....rrrraaaaa",
-    "....rrrrrr...",
-    "....RRRRRR...",
-    "....rrrrrr...",
-    "....rrrrrr...",
-    "....rrrrrr...",
-    "....rrrrrr...",
-    "....RRRRRR...",
-    ".....llll....",
-    ".....llll....",
-    ".....llll....",
-    ".....llll....",
-    ".....LLLL....",
+    hat ? "...hHHHHHHh..." : "..............",
+    hat ? "...hhhohohh..." : "..............",
+    hat ? ".hHHHHHhHHhhh." : "...xssssSSS...",
+    hat ? ".oooooooooooo." : "...xsssSSSS...",
+    "...xsssssSS...",
+    "...xsssdddd...",
+    "...xspssegSnN.",
+    "...xspxsSSSnN.",
+    "...xsssssssnN.",
+    "...xxsssxxxNN.",
+    "...xxssssSS...",
+    "...xxxxssxx...",
+    "....RrraSSr...",
+    "....Rrrraar...",
+    "....Rrraaaaaar",
+    "....RraaaSSsar",
+    "....RrrrrxxrrR",
+    "....RRrRRRR...",
+    "....dddddHo...",
+    "....Rrrraar...",
+    "....Rrrrraa...",
+    "....RrRrraa...",
+    "....RrRrrra...",
+    "....RRRRRRR...",
+    ".....llLl.....",
+    ".....llLl.....",
+    ".....llLl.....",
+    ".....llLl.....",
+    ".....LLLL.....",
   ];
-  return [rows, stride(rows, ["....ll..ll...", "....ll..ll...", "...ll....ll..", "...LL....LL.."])];
+  return [rows, stride(rows, ["....ll..ll....", "....ll..ll....", "...ll....ll...", "...LL....LL..."])];
 }
-const VILLAGER_SKIN = { s: "#b98163", d: "#4a2c1d", e: "#eeeeee", g: "#2e8b46", n: "#a06a4f", l: "#3f2c1f", L: "#2b1e15" };
-/** Fermier (chapeau de paille, blouse brune) et simplet (blouse verte). */
-const FARMER = { frames: villager(true), palette: { ...VILLAGER_SKIN, h: "#d9b45a", r: "#7b5235", R: "#5c3c26", a: "#6a4430" } };
-const NITWIT = { frames: villager(false), palette: { ...VILLAGER_SKIN, r: "#4f7a35", R: "#3b5c27", a: "#44692e" } };
+const VILLAGER_SKIN = {
+  s: "#c27a54", S: "#f0ac75", x: "#8d4639", p: "#de8958", d: "#422129",
+  e: "#fff1bd", g: "#166151", n: "#c98055", N: "#8d4836", l: "#57322a", L: "#291d2b", H: "#ffde67", o: "#8b4625",
+};
+const FARMER = { frames: villager(true), palette: { ...VILLAGER_SKIN, h: "#efa635", r: "#91402c", R: "#502533", a: "#bf6941" } };
+const NITWIT = { frames: villager(false), palette: { ...VILLAGER_SKIN, r: "#3d824c", R: "#214039", a: "#85b751" } };
 
-const CHICKEN_BODY = ["..wwwwwwwww..", ".wwwwWWWwww..", ".wwwWWWWwww..", ".wwwwWWWwww..", "..wwwwwwww...", "...wwwwww....", ".....o..o....", ".....o..o....", "....oo.oo...."];
-/** Poule : crête rouge sous le bec jaune ; elle picore. */
+const CHICKEN_BODY = [
+  "wWwwwwwwwwWWW..", ".wWwwWWWWWWww..", "..swwWwwwWwws..", "..sswwwwwwwss..",
+  "...ssssssss....", ".....oo..y.....", ".....o...o.....", "....ooo..ooo...",
+];
 const CHICKEN = {
   frames: [
-    ["........www..", "........www..", "........wkwyy", "........wwwyy", "........wwrr.", "........wwrr.", ...CHICKEN_BODY],
-    [".............", ".............", "........www..", "........www..", "........wkwyy", "........wwwyy", "..wwwwwwwwrr.", ".wwwwWWWwwrr.", ...CHICKEN_BODY.slice(2)],
+    [".........rrr...", "........wWWWW..", "........wWWWW..", "........wWWkWyy", "WW......wWWWWoo", "wWW.....swwrr..", ".wWWwwwwwwwrr..", ...CHICKEN_BODY],
+    ["...............", "...............", "..........rrr..", ".........wWWWW.", "WW.......wWWWk.", "wWW......wWWWyy", ".wWWwwwwwswwwoo", "wWwwwwwwwwWrr..", ".wWwwWWWWWWrr..", ...CHICKEN_BODY.slice(2)],
   ],
-  palette: { w: "#f3f3f3", W: "#d5d5d5", k: "#1d1d1d", y: "#e7b42d", r: "#d33a2c", o: "#e39b2e" },
+  palette: { W: "#fffef3", w: "#f3ebde", s: "#ae98a3", k: "#281823", y: "#ffce32", r: "#de3328", o: "#d97923" },
 };
 
-/** Abeille : rayures jaunes et brunes, dard gris, ailes qui battent vite. */
-const BEE_BODY = [".YYbbYYbbYY.", ".yybbyybbyk.", ".yybbyybbyk.", "gyybbyybbyb.", ".yybbyybbyy.", ".YYbbYYbbYY."];
+const BEE_BODY = [
+  "..hhbbhhbbhhhh..", "..yybbyybbyyyh..", ".oyyBByyBByWkh..",
+  "koyyBByyBBykky..", ".oyyBByyBByyro..", "..ooBBooBBoooB..", "....k..k..k.....",
+];
 const BEE = {
   frames: [
-    ["....WW.WW..k", "....WW.WW.k.", ...BEE_BODY],
-    ["...........k", "...WWWWWW.k.", ...BEE_BODY],
+    ["....WW..WW......", "...WwwWWwwW...k.", "....wwWwwW...k..", "......ww....k...", ...BEE_BODY],
+    ["................", "..............k.", "..WWWWWWW....k..", "...wwwwwww..k...", ...BEE_BODY],
   ],
-  palette: { y: "#e8bc45", Y: "#f4d779", b: "#6d4829", k: "#263f40", g: "#8a6a43", W: "#dcecf1d9" },
+  palette: { y: "#ffbe21", h: "#fff17c", o: "#d5791d", b: "#8a502b", B: "#4b2929", k: "#1d172b", r: "#fc8441", W: "#f5ffff", w: "#a7e8ffe0" },
 };
 
-/** Dromadaire du jeu : une bosse, long cou dressé, hautes pattes aux sabots sombres. */
 const CAMEL_BODY = [
-  "..............C......",
-  "..............ccccc..",
-  "..............ccccccc",
-  "..............cceccdd",
-  ".............cccccdd.",
-  ".............cccc....",
-  "....hhhh.....cccc....",
-  "...hcccch....cccc....",
-  "..cccccccccc.ccc.....",
-  ".ccccccccccccccc.....",
-  "Cccccccccccccccc.....",
-  "Cccccccccccccccc.....",
-  ".cccccccccccccc......",
-  ".CCCCCCCCCCCCCC......",
+  "...............h..h....", "...............chhhh...", "..............Cccchh...", "..............Ccckechhh", "..............Cccchccdk",
+  "..............Cccchhddd", ".....hhh......Ccch.....", "....hccch.....Ccch.....", "...hccccchhh..Cchh.....",
+  "..hcccccchcchhCch......", ".CccccccccccccccC......", "CCcCcccccccccccCC......", "C.CccCcccccccccCC......",
+  "d.CCCCcccccchhCC.......", "..CCdddddddCCdCC.......",
 ];
 const CAMEL = {
   frames: [
-    [...CAMEL_BODY, ...Array.from({ length: 8 }, () => "..cc.cc....cc.cc....."), "..dd.dd....dd.dd....."],
-    [...CAMEL_BODY, ...Array.from({ length: 4 }, () => "..cc.cc....cc.cc....."), ...Array.from({ length: 4 }, () => ".cc...cc..cc...cc...."), ".dd...dd..dd...dd...."],
+    [...CAMEL_BODY, ...Array(7).fill("..Cc.dd.....dd.Cc......"), "..dd.kk.....kk.dd......"],
+    [...CAMEL_BODY, ...Array(3).fill("..Cc.dd.....dd.Cc......"), ...Array(4).fill(".Cc...dd...dd...Cc....."), ".dd...kk...kk...dd....."],
   ],
-  palette: { c: "#c9984f", C: "#a67638", h: "#d8ab62", e: "#2b1c0e", d: "#6e4a24" },
+  palette: { c: "#c77a32", C: "#984529", h: "#ffd584", e: "#fff1cb", k: "#341d26", d: "#682d24" },
 };
 
-/** Lapin du désert, couleur sable, queue blanche. */
 const RABBIT = {
-  frames: [[".....rr.", ".....rp.", ".....rr.", "....rrrr", "....rrer", "wrrrrrrr", ".rrrrrr.", ".RR..RR."]],
-  palette: { r: "#c8a46c", R: "#9d7a48", p: "#d9a3a3", e: "#2a1c10", w: "#f1e9dc" },
+  frames: [[
+    ".....h.h...", ".....p.p...", ".....p.p...", ".....rhhh..", "....Crhrhh.", "..hhhrrrke.",
+    ".hrrrrrrrpC", "wrrhhrrrCC.", "wCrrrrrrC..", ".CCChh.CCh.",
+  ]],
+  palette: { h: "#ffdfae", r: "#ce8247", C: "#874334", p: "#fd977d", k: "#251725", e: "#fff3cd", w: "#fff7e2" },
   speed: 0.3,
 };
 
@@ -175,25 +182,25 @@ const SPIDER = { mob: "spider", speed: 0.3 } satisfies MobSprite;
 
 /**
  * Ghast de face, comme en jeu : corps blanc moucheté de gris, yeux clos et traînées de larmes, petite
- * bouche ; neuf tentacules en deux rangs qui ondulent. En colère (`GHAST_ANGRY`), il ouvre ses yeux
+ * bouche et cinq tentacules qui ondulent. En colère (`GHAST_ANGRY`), il ouvre ses yeux
  * rouges et sa grande bouche pour cracher.
  */
 const GHAST_FACE = [
-  "gggggggggggggggg",
-  "ggslgggggggsgggg",
-  "gggggggslggggggg",
-  "gsggggggggggglgg",
-  "gggggggggggggggg",
-  "ggkkkkggggkkkkgg",
-  "ggmtmmggggmmtmgg",
-  "gggtggggggggtggg",
-  "gggtgsggggggtggg",
-  "ggggggggsggggggg",
-  "gggggkkkkkkggggg",
-  "ggggggkkkkgggggg",
-  "gsgggggggggggsgg",
-  "gggggggslggggggg",
-  "GggggggggggggggG",
+  "lsssssssssssssss",
+  "lggggggggggggggs",
+  "lgggssgggggggggs",
+  "lggggggggggssggs",
+  "lggggggggggggggs",
+  "lgkkkkggggkkkkgs",
+  "lgmtmmggggmmtmgs",
+  "lggtggggggggtggs",
+  "lggtggggggggtggs",
+  "lggggggggggggggs",
+  "lggggkkkkkkggggs",
+  "lgggggkkkkgggggs",
+  "lggggggggggggggs",
+  "lgggggggggggssgs",
+  "lsssssssssssssss",
   "GGGGGGGGGGGGGGGG",
 ];
 const GHAST_ANGRY_FACE = [
@@ -226,7 +233,7 @@ function tentacles(lengths: number[], sway: boolean) {
     return row.join("");
   });
 }
-const GHAST_PALETTE = { g: "#f4f4f4", s: "#e3e3e3", l: "#d6d6d6", G: "#cdcdcd", k: "#3c3c3c", m: "#9a9a9a", t: "#b1b1b1", r: "#d83a2a" };
+const GHAST_PALETTE = { g: "#fff5ed", s: "#e7d4d7", l: "#c5b7cd", G: "#b094a7", k: "#462d46", m: "#947b95", t: "#a497b7", r: "#d83a2a" };
 const GHAST = { frames: [[...GHAST_FACE, ...tentacles([9, 7, 12, 9, 10], false)], [...GHAST_FACE, ...tentacles([10, 8, 11, 7, 11], true)]], palette: GHAST_PALETTE };
 const GHAST_ANGRY = { frames: [[...GHAST_ANGRY_FACE, ...tentacles([9, 7, 12, 9, 10], false)], [...GHAST_ANGRY_FACE, ...tentacles([10, 8, 11, 7, 11], true)]], palette: GHAST_PALETTE };
 
@@ -245,6 +252,8 @@ function strider(step: 1 | -1) {
   c.rect(3, 18, 16, 2, "B");
   c.rect(3, 6, 1, 12, "B");
   for (const [x, y] of [[5, 8], [9, 7], [7, 12], [12, 10], [15, 15], [10, 16], [5, 15], [14, 7]]) c.set(x, y, "l");
+  c.rect(3, 6, 16, 1, "l");
+  c.rect(15, 9, 4, 2, "w");
   c.rect(16, 9, 2, 2, "k");
   c.rect(13, 14, 6, 1, "m");
   for (let index = 0; index < 6; index++) {
@@ -258,7 +267,7 @@ function strider(step: 1 | -1) {
 }
 const STRIDER = {
   frames: [strider(1), strider(-1)],
-  palette: { b: "#b5432f", B: "#8c2e22", l: "#cf6a4d", k: "#1b0f0f", m: "#5c1a12", f: "#3a1a24", F: "#6b2f45", L: "#a8402e", D: "#7e2f22" },
+  palette: { b: "#c03637", B: "#751d39", l: "#ff7853", w: "#fff4d6", k: "#1b0f0f", m: "#5c1a12", f: "#3a1a24", F: "#6b2f45", L: "#a8402e", D: "#7e2f22" },
   speed: 0.175,
 };
 
@@ -266,15 +275,18 @@ const STRIDER = {
 const ENDERMAN = {
   frames: [
     [
-      ...Array.from({ length: 4 }, () => "..kkkkkkkK.."),
-      "..kpPpkpPpK.",
-      ...Array.from({ length: 3 }, () => "..kkkkkkkK.."),
-      ...Array.from({ length: 12 }, () => "kKkkkkkkkKkK"),
-      ...Array.from({ length: 18 }, () => "kK.kK..kK.kK"),
+      "..hhhhhhhh..",
+      ...Array.from({ length: 3 }, () => "..hkkkkkkK.."),
+      "..pPpkkpPp..",
+      "..hkkkkkkK..",
+      "..hkkkkkkK..",
+      "..KKKKKKKK..",
+      ...Array.from({ length: 12 }, () => "hKkKkkkkKkkK"),
+      ...Array.from({ length: 18 }, () => "hK.kK..kK.kK"),
       ...Array.from({ length: 12 }, () => "...kK..kK..."),
     ],
   ],
-  palette: { k: "#151515", K: "#0a0a0a", p: "#e27bf7", P: "#c22df0" },
+  palette: { k: "#191328", K: "#0d0916", h: "#493264", p: "#f590ff", P: "#fff0ff" },
 };
 
 /** Grille à dessiner par rectangles et par traits, rendue en lignes pour `Sprite`. */
@@ -316,6 +328,7 @@ function endermanWalk() {
     limb(5, 20, 5 - 4 * stride, 49, "K");
     limb(4, 9, 4 + 3 * stride, 37, "K");
     c.rect(3, 0, 8, 8, "k");
+    c.rect(3, 0, 8, 1, "h");
     c.set(9, 4, "p");
     c.set(10, 4, "P");
     c.rect(5, 8, 4, 12, "k");
@@ -325,7 +338,7 @@ function endermanWalk() {
   };
   return [draw(1), draw(0)];
 }
-const ENDERMAN_WALK = { frames: endermanWalk(), palette: { k: "#1a1a1a", K: "#050505", p: "#e27bf7", P: "#c22df0" } };
+const ENDERMAN_WALK = { frames: endermanWalk(), palette: ENDERMAN.palette };
 
 const WING = 18;
 
@@ -376,11 +389,11 @@ function dragon() {
   };
   return [draw(true), draw(false)];
 }
-const DRAGON = { frames: dragon(), palette: { k: "#1b1b1b", K: "#0d0d0d", g: "#3d3d3d", W: "#0a0a0a", w: "#3a3646", p: "#d23cff" } };
+const DRAGON = { frames: dragon(), palette: { k: "#211631", K: "#0b0914", g: "#9674b1", W: "#150f26", w: "#57387a", p: "#ff88fe" } };
 
 /** Pièces de l'Ender Dragon articulé (`Dragon`), de profil vers la droite, en pixels du jeu. */
 const DRAGON_PARTS = {
-  head: ["....gg......", "..kkkkkkk...", "kkkkkkkpkkk.", "kkkkkkkkkkkk", "kkkkkkkkkkKK"],
+  head: ["....gg......", "..ggggggg...", "kkkkkkppkkk.", "kkkkkkkkkkkk", "kkkkkkkkkkKK"],
   jaw: ["KKKKKKKKKK", "..KKKKKK.."],
   neck: ["g...", "kkkk", "kkkk", "KKKK"],
   body: ["..g...g...g...g.", "kkkkkkkkkkkkkkkk", "kkkkkkkkkkkkkkkk", "kkkkkkkkkkkkkkkk", "kkkkkkkkkkkkkkkk", ".KKKKKKKKKKKKKK.", "..KK.......KK...", "..KK.......KK..."],
@@ -401,37 +414,16 @@ const TAIL_RINGS = Array.from({ length: 12 }, (_, index) => 1 - index * 0.045).r
 
 // ── Paysage ─────────────────────────────────────────────────────────────────
 
-/** Collines en marches de blocs, sur toute la largeur. */
-export function Hills({ heights, className }: { heights: number[]; className: string }) {
-  const top = Math.max(...heights);
-  return (
-    <svg viewBox={`0 0 ${heights.length} ${top}`} preserveAspectRatio="none" shapeRendering="crispEdges" className={cn("absolute inset-x-0 bottom-0 w-full", className)}>
-      <path d={heights.map((height, x) => `M${x} ${top - height}h1V${top}h-1z`).join("")} fill="currentColor" />
-    </svg>
-  );
-}
+export const SCENE_SKIES: Record<Scene, string> = {
+  forest: "from-[#0f2827] via-[#13312d] to-[#0d2124]",
+  grove: "from-[#6298ea] via-[#a5ceff] to-[#e6f4ff]",
+  village: "from-[#6298ea] via-[#a5ceff] to-[#e6f4ff]",
+  desert: "from-[#699ce7] via-[#c6e4ff] to-[#ffe1a0]",
+  nether: "from-[#1c0505] via-[#4a100d] to-[#7a2410]",
+  end: "from-[#09061b] via-[#1a1041] to-[#38205f]",
+};
 
-// Reliefs fixes, calculés une fois : les mêmes à chaque ouverture.
-export const FAR = Array.from({ length: 48 }, (_, x) => 6 + Math.round(2.5 * Math.sin(x / 4) + 1.5 * Math.sin(x / 1.7)));
-export const NEAR = Array.from({ length: 40 }, (_, x) => 3 + Math.round(1.6 * Math.sin(x / 3 + 1) + Math.sin(x / 1.3)));
-
-/** Sol vu de côté : bord en haut, texture facultative répétée sur toute la strate en dessous. */
-function Ground({ rows, texture, palette, fill, unit, height, className, style }: { rows: readonly string[]; texture?: readonly string[]; palette: Palette; fill: string; unit: number; height: string; className?: string; style?: CSSProperties }) {
-  const layers = texture ? [rows, texture] : [rows];
-  return (
-    <div
-      className={cn("absolute bottom-0", className ?? "inset-x-0")}
-      style={{
-        height,
-        backgroundColor: fill,
-        backgroundImage: layers.map((layer) => pixelImage(layer, palette)).join(", "),
-        backgroundRepeat: texture ? "repeat-x, repeat" : "repeat-x",
-        backgroundSize: layers.map((layer) => `${layer[0].length * unit}px ${layer.length * unit}px`).join(", "),
-        ...style,
-      }}
-    />
-  );
-}
+const PANORAMAS = { village, desert, nether, end };
 
 /** Objet du décor posé à `x` (% de la largeur), pieds sur `bottom`. */
 function Placed({ x, bottom, children, className, style, onClick, nodeRef }: { x: string; bottom: string; children: ReactNode; className?: string; style?: CSSProperties; onClick?: () => void; nodeRef?: RefObject<HTMLDivElement | null> }) {
@@ -441,32 +433,6 @@ function Placed({ x, bottom, children, className, style, onClick, nodeRef }: { x
     </div>
   );
 }
-
-const OAK = { frames: [[".HHH.", ".HLL.", "HLLLl", "LLLll", "LLlll", "..t..", "..t..", "..T..", "..t.."]], palette: { H: "#638d46", L: "#497536", l: "#355b2b", t: "#795a36", T: "#60452b" } };
-/** Bouleau à deux pixels par bloc : tronc blanc continu, marques noires fines comme sur l'écorce du jeu. */
-const BIRCH = {
-  frames: [
-    [
-      ..."..HHHLLL..|..HLLlLL..|HLLLLLLLll|llLLLLllll".split("|").flatMap((row) => [row, row]),
-      ..."ww|wb|ww|ww|bw|ww|ww|wW|ww|bw|ww|ww".split("|").map((trunk) => `....${trunk}....`),
-    ],
-  ],
-  palette: { H: "#91ad61", L: "#78954c", l: "#5a763b", w: "#e8e4d8", W: "#c9c4b6", b: "#353830" },
-};
-const POPPY = { frames: [[".h.", "rRr", ".g.", "lg."]], palette: { h: "#ed7860", r: "#c64a36", R: "#96352c", g: "#48743a", l: "#668f45" } };
-const DANDELION = { frames: [[".h.", "yYy", ".g.", ".gl"]], palette: { h: "#f4dd7d", y: "#e0bd4b", Y: "#af8d31", g: "#48743a", l: "#668f45" } };
-const FOREST_FLOWERS = [21, 24, 77, 80].map((x, index) => ({
-  x: x + (fraction(0.31 + index * 0.7548776662) - 0.5) * 2.4,
-  unit: 3 + Math.floor(fraction(0.22 + index * 0.569840291) * 3),
-  sprite: fraction(0.2 + index * 0.7548776662) > 0.55 ? DANDELION : POPPY,
-  flip: index % 3 === 0,
-}));
-const GRASS = {
-  rows: ["GGhGGgGGGGhGGgGG", "gGGgGGgGgGGgGGGg", "dGdddGddddGddGdd"],
-  texture: ["ddDdddddddddddHd", "dHddddddddDddddd", "ddddddpddddddDdd", "ddHddddddddddddd", "Dddddddddpdddddd", "ddddHdddDddddddd"],
-  palette: { G: "#629143", g: "#4b7935", h: "#7ba454", d: "#7a5230", D: "#744e2d", H: "#805632", p: "#7e5633" },
-};
-const STONE = { rows: ["ssSssssHssssSsss", "SssssSssssSssssH"], palette: { s: "#6e6b61", S: "#5c5a52", H: "#848174" } };
 
 /**
  * Le rythme des pas suit l'attribut de déplacement du jeu : araignée et lapin 0,3, squelette 0,25,
@@ -495,7 +461,7 @@ function NightTarget({ phase, kind, onDefeat, children }: { phase?: NightMobPhas
 }
 
 /** Le déplacement natif se suspend à sa position réelle, puis reprend sans saut. */
-function Wanderer({ sprite, from, to, floor, unit = 2, hop, paused = false, period = pace(sprite.speed), back, stationary, phase, onDefeat }: { sprite: MobSprite; from: number; to: number; floor: string; unit?: number; hop?: boolean; paused?: boolean; period?: number; back?: boolean; stationary?: boolean; phase?: NightMobPhase; onDefeat?: () => void }) {
+function Wanderer({ sprite, from, to, unit = 2, hop, paused = false, period = pace(sprite.speed), back, stationary, phase, onDefeat }: { sprite: MobSprite; from: number; to: number; unit?: number; hop?: boolean; paused?: boolean; period?: number; back?: boolean; stationary?: boolean; phase?: NightMobPhase; onDefeat?: () => void }) {
   const position = useRef<HTMLDivElement>(null);
   const movement = useRef<Animation | null>(null);
   const stopped = useRef(paused);
@@ -553,7 +519,9 @@ function Wanderer({ sprite, from, to, floor, unit = 2, hop, paused = false, peri
     else movement.current?.play();
   }, [paused, motionReduced]);
   const walking = state.walking && !paused && !motionReduced;
-  return <Placed nodeRef={position} x={`${state.x}%`} bottom={floor}>
+  // Sur les petites fenêtres, laisser la place à Jouer et au sélecteur.
+  return <Placed nodeRef={position} x={`${state.x}%`} bottom="max(22%, 116px)">
+    <div aria-hidden className="absolute inset-x-[14%] -bottom-0.5 h-1 rounded-[50%] bg-black/25" />
     <NightTarget phase={phase} kind={sprite.mob} onDefeat={onDefeat}>
       <div className={hop && walking ? "sky-hop" : undefined} style={hop ? { animationDuration: "0.65s" } : undefined}>
         <Sprite {...sprite} unit={unit} period={period} flip={state.facing < 0} still={!stationary && !walking} />
@@ -567,10 +535,10 @@ function Wanderer({ sprite, from, to, floor, unit = 2, hop, paused = false, peri
  * Les animaux attendent la fin de la disparition nocturne avant d'occuper leurs couloirs.
  */
 type Roamer = { sprite: MobSprite; unit?: number; period?: number; back?: boolean; hop?: boolean; stationary?: boolean };
-type Patrol = { mob: Roamer; floor: string; from: number; to: number; unit: number; index: number; phase?: NightMobPhase; onDefeat?: () => void };
-function PatrolMob({ mob, floor, from, to, unit, index, phase, onDefeat }: Patrol) {
+type Patrol = { mob: Roamer; from: number; to: number; unit: number; index: number; phase?: NightMobPhase; onDefeat?: () => void };
+function PatrolMob({ mob, from, to, unit, index, phase, onDefeat }: Patrol) {
   const paused = phase !== undefined && phase !== "alive";
-  return <Wanderer {...mob} floor={floor} from={from} to={to} unit={unit} period={(mob.period ?? pace(mob.sprite.speed)) * (0.86 + index % 5 * 0.07)} paused={paused} phase={phase} onDefeat={onDefeat} />;
+  return <Wanderer {...mob} from={from} to={to} unit={unit} period={(mob.period ?? pace(mob.sprite.speed)) * (0.86 + index % 5 * 0.07)} paused={paused} phase={phase} onDefeat={onDefeat} />;
 }
 
 function NightRoamer({ dark, ...props }: Patrol & { dark: boolean }) {
@@ -579,7 +547,7 @@ function NightRoamer({ dark, ...props }: Patrol & { dark: boolean }) {
   return <PatrolMob {...props} phase={phase} onDefeat={defeat} />;
 }
 
-function Roamers({ day = [], night = [], permanent = [], dark, floor }: { day?: Roamer[]; night?: Roamer[]; permanent?: Roamer[]; dark: boolean; floor: string }) {
+function Roamers({ day = [], night = [], permanent = [], dark }: { day?: Roamer[]; night?: Roamer[]; permanent?: Roamer[]; dark: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { phase } = useNightMob(dark);
@@ -605,7 +573,7 @@ function Roamers({ day = [], night = [], permanent = [], dark, floor }: { day?: 
   return <div ref={root} className="pointer-events-none absolute inset-0">
     {width > 0 && entries.map(({ mob, key, night }, index) => {
       const lane = layout.lanes[index];
-      const props = { mob, floor, ...lane, unit: (mob.unit ?? 2) * layout.scale, index };
+      const props = { mob, ...lane, unit: (mob.unit ?? 2) * layout.scale, index };
       return night ? <NightRoamer key={key} {...props} dark={dark} /> : <PatrolMob key={key} {...props} />;
     })}
   </div>;
@@ -621,11 +589,9 @@ const VILLAGE_DAY: Roamer[] = [{ sprite: { ...FARMER, speed: 0.25 } }, { sprite:
 const VILLAGE_CHICKENS: Roamer[] = [
   { sprite: { ...CHICKEN, speed: 0.25 }, stationary: true, period: 1.6 },
   { sprite: { ...CHICKEN, speed: 0.25 }, stationary: true, period: 2, back: true },
-  { sprite: { ...CHICKEN, speed: 0.25 }, stationary: true, period: 2.4 },
 ];
 const VILLAGE_NIGHT: Roamer[] = [
   { sprite: ZOMBIE },
-  { sprite: ZOMBIE, back: true },
   { sprite: SKELETON },
   { sprite: CREEPER },
 ];
@@ -633,89 +599,10 @@ const DESERT_RABBITS: Roamer[] = [{ sprite: RABBIT, unit: 3, hop: true }, { spri
 const DESERT_DAY: Roamer[] = [{ sprite: { ...CAMEL, speed: 0.16 }, unit: 3, period: pace(0.16) * 1.3 }];
 const DESERT_NIGHT: Roamer[] = [
   { sprite: HUSK },
-  { sprite: HUSK, back: true },
   { sprite: SKELETON, back: true },
   { sprite: SPIDER },
   { sprite: CREEPER },
 ];
-
-/** Lisière de forêt : chênes et bouleaux, fleurs dans l'herbe ; le jour des abeilles qui butinent d'un bout à l'autre, la nuit les monstres. */
-function Forest({ out, dark }: { out: boolean; dark: boolean }) {
-  return (
-    <>
-      <Hills heights={FAR} className="h-[30%] text-[#123a22]/55" />
-      {[3, 9, 15, 22, 58, 66, 73, 80, 88, 95].map((x, index) => (
-        <Placed key={x} x={`${x}%`} bottom="11%" style={{ filter: "brightness(0.7) saturate(0.8)" }}>
-          {index % 3 === 1 ? <Sprite {...BIRCH} unit={2} /> : <Sprite {...OAK} unit={4 + (index % 2)} />}
-        </Placed>
-      ))}
-      <Ground {...GRASS} fill="#7a5230" unit={5} height="12%" />
-      <Ground {...STONE} fill="#5c5a52" unit={3} height="min(6px, 3%)" />
-      <Placed x="5%" bottom="calc(12% - 2px)">
-        <Sprite {...OAK} unit={11} />
-      </Placed>
-      <Placed x="16%" bottom="calc(12% - 2px)">
-        <Sprite {...BIRCH} unit={5} />
-      </Placed>
-      <Placed x="86%" bottom="calc(12% - 2px)">
-        <Sprite {...BIRCH} unit={5} />
-      </Placed>
-      <Placed x="97%" bottom="calc(12% - 2px)">
-        <Sprite {...OAK} unit={12} />
-      </Placed>
-      {FOREST_FLOWERS.map((flower) => (
-        <Placed key={flower.x} x={`${flower.x}%`} bottom="calc(12% - 2px)">
-          <Sprite {...flower.sprite} unit={flower.unit} flip={flower.flip} />
-        </Placed>
-      ))}
-      {out &&
-        [
-          { x: "22%", bottom: "17%" },
-          { x: "78%", bottom: "19%" },
-        ].map((bee, index) => (
-          <Placed key={bee.x} x={bee.x} bottom={bee.bottom} className="sky-bee" style={{ "--bee-dir": index === 1 ? -1 : 1, animationDelay: `${-index * 3.7}s` } as CSSProperties}>
-            <div className="sky-bee-turn" style={{ animationDelay: `${-index * 3.7}s` }}>
-              <Sprite {...BEE} unit={2} period={0.16} flip={index === 1} />
-            </div>
-          </Placed>
-        ))}
-      <Roamers night={FOREST_NIGHT} dark={dark} floor="calc(12% - 2px)" />
-    </>
-  );
-}
-
-/** Maison des plaines : murs de planches, poutres de chêne, toit en escalier, cheminée de pierre. */
-const HOUSE = {
-  frames: [
-    [
-      "..........cc..",
-      "......rr..cc..",
-      ".....rrrr.cc..",
-      "....rrrrrrcc..",
-      "...rrrrrrrrr..",
-      "..rrrrrrrrrrr.",
-      ".rrrrrrrrrrrrr",
-      "RRRRRRRRRRRRRR",
-      ".LppppppppppL.",
-      ".LpggppppggpL.",
-      ".LpggppppggpL.",
-      ".LppppddppppL.",
-      ".LppppddppppL.",
-      ".LppppddppppL.",
-      ".cccccccccccc.",
-    ],
-  ],
-  palette: { r: "#6a4526", R: "#4e321b", p: "#b38a52", L: "#6b4a2a", g: "#9fc8e0", d: "#7a5530", c: "#7d7d7d" },
-};
-/** Maisons du village : `x` en %, `unit`, et la cheminée qui fume. */
-const HOUSES = [
-  { x: "7%", unit: 6, smoke: true },
-  { x: "19%", unit: 4, smoke: false },
-  { x: "91%", unit: 6, smoke: true },
-];
-const WHEAT = { rows: ["y..y..y.", "Yy.Yy.Yy", "yY.yY.yY", "g..g..g.", "gg.gg.gg", "ffffffff", "FfffFfff"], palette: { y: "#e0c25a", Y: "#b8952f", g: "#7a8f2f", f: "#4a3220", F: "#3a2618" } };
-const VILLAGE_FLOOR = "calc(12% - 2px)";
-/** Villageois qui flânent : un peu moins vite que leur vitesse de fuite en jeu. */
 
 /** Fumée de cheminée : carrés gris qui montent et s'effacent. */
 function Smoke({ x, bottom }: { x: string; bottom: string }) {
@@ -728,136 +615,25 @@ function Smoke({ x, bottom }: { x: string; bottom: string }) {
   );
 }
 
-/** Village des plaines : maisons, champ de blé, poules ; le jour les villageois, la nuit zombies, squelette et creeper. */
 function Village({ out, dark }: { out: boolean; dark: boolean }) {
   return (
     <>
-      <Hills heights={FAR} className="h-[28%] text-[#1d3f2a]/55" />
-      <Ground {...GRASS} fill="#7a5230" unit={5} height="12%" />
-      <Ground {...STONE} fill="#5c5a52" unit={3} height="min(6px, 3%)" />
-      <Ground {...WHEAT} fill="#3a2618" unit={4} height="7%" className="left-[74%] w-[10%]" style={{ bottom: "5%" }} />
-      {HOUSES.map((house) => (
-        <Placed key={house.x} x={house.x} bottom={VILLAGE_FLOOR}>
-          <Sprite {...HOUSE} unit={house.unit} />
-          {house.smoke && <Smoke x="75%" bottom="100%" />}
-        </Placed>
-      ))}
-      <Roamers permanent={VILLAGE_CHICKENS} day={out ? VILLAGE_DAY : undefined} night={VILLAGE_NIGHT} dark={dark} floor={VILLAGE_FLOOR} />
+      <Smoke x="4%" bottom="48%" />
+      <Smoke x="89%" bottom="47%" />
+      <Roamers permanent={VILLAGE_CHICKENS} day={out ? VILLAGE_DAY : undefined} night={VILLAGE_NIGHT} dark={dark} />
     </>
   );
 }
 
-/** Fenêtres des maisons allumées le soir, posées sur celles du décor, hors de son assombrissement. */
-function VillageLights() {
-  return (
-    <>
-      {HOUSES.map((house) => (
-        <Placed key={house.x} x={house.x} bottom={VILLAGE_FLOOR} style={{ filter: "drop-shadow(0 0 6px rgb(255 200 90 / 0.8))" }}>
-          <Sprite frames={HOUSE.frames} palette={{ g: "#ffd36b" }} unit={house.unit} />
-        </Placed>
-      ))}
-    </>
-  );
-}
-
-const SAND = { rows: ["....hs....hsss..", "..shssshsssshsss", "ssssSsssshssSsss", "sSssssssSsssssss", "tttStttttttStttt", "TtttttTtttttTttt"], palette: { h: "#e6d9ad", s: "#d8c99a", S: "#c3b183", t: "#c2b07a", T: "#ad9a64" } };
-const CACTUS = {
-  frames: [["ChcC", "khcC", "ChcC", "Chcc", "CcCk", "ChcC", "khcC", "ChcC", "CcCC", "Chcc", "ChcC", "CcCk"]],
-  palette: { h: "#80a45b", c: "#638941", C: "#476b32", k: "#32452a" },
-};
-const DEAD_BUSH = { frames: [["b...b.", ".b.b.b", "..bb..", ".b.b..", "..b..."]], palette: { b: "#7a5a32" } };
-const TEMPLE = {
-  frames: [
-    [
-      "..T...............T..",
-      ".TTT.............TTT.",
-      ".TOT......S......TOT.",
-      ".TTT.....SSS.....TTT.",
-      ".TTT....SSSSS....TTT.",
-      ".TOT...SSOOOSS...TOT.",
-      ".TTT..SSSSSSSSS..TTT.",
-      ".TTT.SSSSSSSSSSS.TTT.",
-      "SSSSSSSSOOOOOSSSSSSSS",
-      "SSSSSSSSSSdSSSSSSSSSS",
-      "SSSSSSSSSdddSSSSSSSSS",
-    ],
-  ],
-  palette: { S: "#d9c793", T: "#cbb57b", O: "#c06a2f", d: "#6b5a3a" },
-};
-
-/** Désert : dunes, temple au loin, cactus et arbustes morts ; lapins et dromadaire le jour, la nuit husks, squelette, araignée et creeper. */
-function Desert({ out, dark }: { out: boolean; dark: boolean }) {
-  return (
-    <>
-      <Hills heights={FAR} className="h-[28%] text-[#c9a768]/45" />
-      <Placed x="84%" bottom="11%" style={{ filter: "brightness(0.85) saturate(0.85)" }}>
-        <Sprite {...TEMPLE} unit={4} />
-      </Placed>
-      <Ground {...SAND} fill="#ad9a64" unit={5} height="13%" />
-      {[
-        { x: "5%", unit: 6 },
-        { x: "16%", unit: 4 },
-        { x: "95%", unit: 6 },
-      ].map((cactus) => (
-        <Placed key={cactus.x} x={cactus.x} bottom="calc(13% - 4px)">
-          <Sprite {...CACTUS} unit={cactus.unit} />
-        </Placed>
-      ))}
-      {["10%", "22%", "76%"].map((x) => (
-        <Placed key={x} x={x} bottom="calc(13% - 4px)">
-          <Sprite {...DEAD_BUSH} unit={3} />
-        </Placed>
-      ))}
-      <Roamers permanent={DESERT_RABBITS} day={out ? DESERT_DAY : undefined} night={DESERT_NIGHT} dark={dark} floor="calc(13% - 4px)" />
-    </>
-  );
-}
-
-/**
- * Paysage du monde normal, sous le ciel de `HomeSky` : assombri la nuit et sous un ciel couvert,
- * sauf les fenêtres éclairées du village (`lit`). `out` : villageois, abeilles et dromadaire dehors (le
- * jour, sans pluie) ; la nuit (`night` d'au moins 0,5), les monstres prennent la place des animaux.
- */
-export function Landscape({ scene, night, cover, lit, out }: { scene: Scene; night: number; cover: number; lit: boolean; out: boolean }) {
-  const shade = (1 - 0.55 * night) * (1 - 0.25 * cover);
-  return (
-    <>
-      <div className="absolute inset-0" style={shade < 1 ? { filter: `brightness(${shade})` } : undefined}>
-        {scene === "village" ? <Village out={out} dark={night >= 0.5} /> : scene === "desert" ? <Desert out={out} dark={night >= 0.5} /> : <Forest out={out} dark={night >= 0.5} />}
-      </div>
-      {scene === "village" && lit && <VillageLights />}
-    </>
-  );
+export function Landscape({ scene, dark, out }: { scene: Scene; dark: boolean; out: boolean }) {
+  if (scene === "village") return <Village out={out} dark={dark} />;
+  if (scene === "desert") return <Roamers permanent={DESERT_RABBITS} day={out ? DESERT_DAY : undefined} night={DESERT_NIGHT} dark={dark} />;
+  return <Roamers night={FOREST_NIGHT} dark={dark} />;
 }
 
 // ── Nether ──────────────────────────────────────────────────────────────────
 
-const NETHERRACK = { rows: ["rrDrrrrrDrrrrrrD", "rrrrrRrrrrrrRrrr", "RrrrDrrrrRrrrDrr", "rrrrrrRrrrrrrrrR", "rrRrrrrrDrrRrrrr", "RrrrrRrrrrrrrrRr"], palette: { r: "#6f2926", R: "#5a1b1b", D: "#8a3a31" } };
-const LAVA = { rows: ["llllLlllllllLlll", "lLllllllllLlllll", "llllllyllllllll", "llLllllllLllllll"], palette: { l: "#d9621a", L: "#f28a2a", y: "#ffc04a" } };
-const LAVA_FALL = { rows: ["lL", "Ll", "ly", "lL", "Ll", "ll"], palette: { l: "#e0701f", L: "#f59a35", y: "#ffd06a" } };
-const FORTRESS = {
-  frames: [
-    [
-      "b...........................b",
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "bb..bb....bb....bb....bb..bbb",
-      "bb..bb....bb....bb....bb...bb",
-      "bb..bb....bb....bb....bb...bb",
-      "bb..bb....bb....bb....bb...bb",
-      "bb..bb....bb....bb....bb...bb",
-    ],
-  ],
-  palette: { b: "#2a1012" },
-};
-/** Plafond de netherrack, en dents de scie. */
-const CEILING = Array.from({ length: 40 }, (_, x) => 3 + Math.round(1.8 * Math.sin(x / 2.3) + Math.sin(x / 1.1 + 2)));
-/** Grappes de pierre lumineuse accrochées au plafond : `x` en %, taille en pixels. */
-const GLOWSTONE = [
-  { x: "14%", size: 14 },
-  { x: "47%", size: 10 },
-  { x: "78%", size: 16 },
-];
+
 /**
  * Ghast du Nether : il dérive lentement d'un bord à l'autre en se balançant ; toutes les 9 à 18
  * secondes, il ouvre les yeux et la bouche et crache une boule de feu vers le sol, comme en jeu.
@@ -880,7 +656,7 @@ function Ghast({ top, unit, seconds, delay, x, opacity }: { top: string; unit: n
           // Zoom du ciel : les mesures sont en pixels de l'écran, le décor en pixels du calque.
           const scale = frame.width / scene.offsetWidth || 1;
           const mouth = { x: (box.left - frame.left + box.width / 2) / scale, y: (box.top - frame.top + box.width * 0.62) / scale };
-          const ground = scene.offsetHeight * 0.9;
+          const ground = scene.offsetHeight * 0.75;
           const target = { x: mouth.x + between(-140, 140), y: ground };
           fireball(scene, mouth, Math.atan2(target.y - mouth.y, target.x - mouth.x), ground, "ghast");
           timer = window.setTimeout(() => {
@@ -908,46 +684,15 @@ const EMBERS = Array.from({ length: 14 }, (_, index) => ({ x: fraction(0.4 + ind
 /** Nether : plafond de netherrack, pierre lumineuse, forteresse au loin, cascades et lac de lave ; ghasts et arpenteur. */
 export function NetherScene() {
   return (
-    <div data-nether className="absolute inset-0 bg-linear-to-b from-[#1c0505] via-[#4a100d] to-[#7a2410]">
-      <div className="absolute inset-x-0 top-0 h-[16%] rotate-180">
-        <Hills heights={CEILING} className="h-full text-[#4a1515]" />
-      </div>
-      {GLOWSTONE.map((stone) => (
-        <div
-          key={stone.x}
-          className="absolute top-[5%] bg-[#f6d36b]"
-          style={{ left: stone.x, width: stone.size, height: stone.size, boxShadow: `inset -${stone.size / 3}px -${stone.size / 3}px 0 #d9a23a, 0 0 24px 8px rgb(246 211 107 / 0.35)` }}
-        />
-      ))}
-      <Placed x="50%" bottom="38%" style={{ opacity: 0.7 }}>
-        <Sprite {...FORTRESS} unit={6} />
-      </Placed>
+    <div data-nether className="absolute inset-0">
       {[
         { top: "20%", unit: 3, seconds: 150, delay: -40, x: "18%", opacity: 0.9 },
-        { top: "34%", unit: 2, seconds: 210, delay: -150, x: "66%", opacity: 0.75 },
+        { top: "34%", unit: 2, seconds: 210, delay: -150, x: "75%", opacity: 0.8 },
       ].map((one) => (
         <Ghast key={one.top} {...one} />
       ))}
-      <Hills heights={FAR} className="h-[30%] text-[#3a0d0d]" />
-      {["15%", "85%"].map((x) => (
-        <div
-          key={x}
-          className="sky-fall absolute top-[12%] bottom-[8%] w-3"
-          style={{ left: x, backgroundImage: pixelImage(LAVA_FALL.rows, LAVA_FALL.palette), backgroundSize: "12px 36px", animationDuration: "1.2s", "--fall": "36px" } as CSSProperties}
-        />
-      ))}
-      <Ground
-        {...LAVA}
-        fill="#d9621a"
-        unit={4}
-        height="10%"
-        className="inset-x-0 sky-fall shadow-[0_-10px_30px_rgb(255_120_40/0.45)]"
-        style={{ animationDuration: "6s", "--drift": "64px", "--fall": "0px" } as CSSProperties}
-      />
-      <Ground {...NETHERRACK} fill="#5a1b1b" unit={5} height="13%" className="left-0 w-[11%]" />
-      <Ground {...NETHERRACK} fill="#5a1b1b" unit={5} height="11%" className="right-0 w-[11%]" />
       {/* L'arpenteur ne quitte pas la lave : il y flâne, les pieds dedans. */}
-      <Wanderer sprite={STRIDER} from={14} to={86} floor="calc(10% - 12px)" />
+      <Wanderer sprite={STRIDER} from={19} to={32} />
       {EMBERS.map((ember, index) => (
         <div
           key={index}
@@ -962,57 +707,14 @@ export function NetherScene() {
 
 // ── End ─────────────────────────────────────────────────────────────────────
 
-const END_STONE = { rows: ["eeheeeeeeeheeeee", "eeeEeeEeeeeEeeEe", "EeeeeeeeehEeeEee", "eeEeeeeeEeeeeeee", "eeeeEeeeeeeEeeee", "EeeeeeeEeeeeeEee"], palette: { h: "#e8e6b7", e: "#d9d9a1", E: "#c8c98c" } };
-/** Ciel de l'End : bruit gris violacé, immobile, comme sa texture en jeu. */
-const END_SKY = pixelImage(
-  Array.from({ length: 24 }, (_, y) => Array.from({ length: 24 }, (_, x) => (fraction(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) > 0.86 ? "n" : ".")).join("")),
-  { n: "#3b3050" },
-);
-/** Îles flottantes au loin : `x` et `top` en %, largeur en blocs. */
-const ISLANDS = [
-  { x: "14%", top: "30%", width: 7 },
-  { x: "62%", top: "22%", width: 5 },
-  { x: "84%", top: "40%", width: 6 },
-];
-/**
- * Piliers d'obsidienne comme ceux du jeu : larges de 3 à 5 blocs, de hauteurs différentes, un bloc de
- * bedrock au sommet et son cristal ; les plus petits sont en cage de barreaux de fer. `far` : au
- * loin, plus sombres, derrière le dragon quand il passe devant.
- */
-const PILLARS = [
-  { x: "31%", blocks: 3, height: "30%", caged: false, far: true },
-  { x: "68%", blocks: 3, height: "34%", caged: false, far: true },
-  { x: "6%", blocks: 4, height: "44%", caged: false, far: false },
-  { x: "17%", blocks: 3, height: "28%", caged: true, far: false },
-  { x: "84%", blocks: 5, height: "52%", caged: false, far: false },
-  { x: "95%", blocks: 3, height: "31%", caged: true, far: false },
-];
-/** Un bloc d'obsidienne ou de bedrock : 6 × 6 pixels de 2 px. */
-const BLOCK_PX = 12;
-const OBSIDIAN = pixelImage(["oooooo", "oPoooO", "ooooOo", "oOoooo", "oooPoo", "Oooooo"], { o: "#130d1f", O: "#22183b", P: "#3b2a63" });
-const BEDROCK = pixelImage(["bBbkbB", "kbbBbb", "bBkbbk", "bbbBkb", "BkbbbB", "bbBkbb"], { b: "#575757", B: "#363636", k: "#7a7a7a" });
 /**
  * Endermen : places possibles (en %) et places de départ. Au premier plan, hors des boutons du bas ;
  * au loin, plus petits et plus sombres, derrière les piliers de devant.
  */
 const ENDERMEN = {
-  near: { spots: [3, 9, 14, 20, 24, 76, 81, 87, 92, 97], start: [9, 21, 81, 92], unit: 2, bottom: "calc(11% - 2px)", height: 100 },
-  far: { spots: [1, 23, 26, 74, 77, 99], start: [23, 77], unit: 1, bottom: "calc(11% + 4px)", height: 50 },
+  near: { spots: [3, 9, 14, 20, 24, 76, 81, 87, 92, 97], start: [14, 86], unit: 2, bottom: "max(18%, 110px)", height: 100 },
+  far: { spots: [1, 23, 26, 74, 77, 99], start: [23, 77], unit: 1, bottom: "max(23%, 116px)", height: 50 },
 };
-const CHORUS = {
-  frames: [["F.......F", "s...F...s", "sss.s.sss", "..s.s.s..", "..sssss..", "....s....", "....s...F", "....sssss", "....s....", "F...s....", "sssss....", "....s....", "....s....", "....s....", "....s...."]],
-  palette: { s: "#7e5a7e", F: "#d9b6d9" },
-};
-
-/** Île flottante : dessus en pierre de l'End, dessous qui s'effile. */
-function Island({ width }: { width: number }) {
-  const rows = Array.from({ length: Math.ceil(width / 2) + 1 }, (_, y) => {
-    const span = Math.max(1, width - y * 2);
-    const pad = (width - span) / 2;
-    return ".".repeat(Math.floor(pad)) + (y === 0 ? "e" : "E").repeat(span) + ".".repeat(Math.ceil(pad));
-  });
-  return <Sprite frames={[rows]} palette={{ e: "#dfe0a6", E: "#a9aa72" }} unit={6} />;
-}
 
 /** Cristal de l'End : cube rose dans des cadres de verre qui tournent, avec sa lueur. */
 function Crystal() {
@@ -1021,27 +723,6 @@ function Crystal() {
       <div className="sky-spin absolute inset-0 border-2 border-[#f0d6f6]/70" />
       <div className="sky-spin absolute inset-1 border-2 border-[#f0d6f6]/50" style={{ animationDirection: "reverse" }} />
       <div className="size-2.5 bg-[#e070e0] shadow-[0_0_14px_6px_rgb(224_112_224/0.5)]" />
-    </div>
-  );
-}
-
-/** Pilier d'obsidienne, avec son bloc de bedrock, son cristal et, s'il est petit, sa cage. */
-function Pillar({ x, blocks, height, caged, far }: (typeof PILLARS)[number]) {
-  return (
-    <div className="absolute bottom-[10%] -translate-x-1/2" style={{ left: x, width: blocks * BLOCK_PX, height, filter: far ? "brightness(0.7) saturate(0.85)" : undefined }}>
-      <div className="absolute inset-0 outline outline-1 outline-[#050309] shadow-[inset_2px_0_0_#56428c,inset_4px_0_0_rgb(86_66_140/0.35),inset_-5px_0_0_rgb(0_0_0/0.5),inset_0_2px_0_#6a54a6]" style={{ backgroundImage: OBSIDIAN, backgroundSize: `${BLOCK_PX}px` }} />
-      <div className="absolute bottom-full left-1/2 flex -translate-x-1/2 flex-col items-center">
-        <div className="relative mb-1">
-          <Crystal />
-          {caged && (
-            <div
-              className="absolute -inset-2 border-t-2 border-[#8d8d8d]"
-              style={{ backgroundImage: "repeating-linear-gradient(90deg, #8d8d8d 0 2px, transparent 2px 7px)" }}
-            />
-          )}
-        </div>
-        <div style={{ width: BLOCK_PX, height: BLOCK_PX, backgroundImage: BEDROCK, backgroundSize: `${BLOCK_PX}px` }} />
-      </div>
     </div>
   );
 }
@@ -1276,7 +957,11 @@ function Dragon({ pass, onDone }: { pass: DragonPass; onDone: () => void }) {
     if (!host) return;
     const [width, height] = [host.clientWidth, host.clientHeight];
     const band = (low: number, high: number) => height * between(low, high);
-    const crystals = PILLARS.filter((pillar) => !pillar.far).map((pillar) => ({ x: (parseFloat(pillar.x) / 100) * width, y: height * 0.9 - (parseFloat(pillar.height) / 100) * height - 28 }));
+    const style = getComputedStyle(host);
+    const crystals = towers.map((_, i) => ({
+      x: (parseFloat(style.getPropertyValue(`--crystal-${i}-x`)) / 100) * width,
+      y: (parseFloat(style.getPropertyValue(`--crystal-${i}-y`)) / 100) * height,
+    }));
     let fire: Point | null = null;
     // Sens du passage : 1 vers la droite, -1 vers la gauche ; `across(t)` : abscisse à la fraction `t` du trajet.
     const heading = Math.random() < 0.5 ? 1 : -1;
@@ -1319,7 +1004,7 @@ function Dragon({ pass, onDone }: { pass: DragonPass; onDone: () => void }) {
       fireAt = path.lengths[nearest] - 6 * unit;
     }
     const roarAt = pass.behavior === "dive" ? Number.POSITIVE_INFINITY : path.total * between(0.3, 0.6);
-    const ground = height * 0.89;
+    const ground = height * 0.78;
     const began = performance.now();
     let fired = false;
     let frame = 0;
@@ -1457,33 +1142,20 @@ export function EndScene() {
   const done = () => setPass(null);
 
   return (
-    <div className="absolute inset-0 bg-linear-to-b from-[#09060f] via-[#140e20] to-[#1d1530]">
-      <div className="absolute inset-0 opacity-60" style={{ backgroundImage: END_SKY, backgroundSize: "96px" }} />
-      {ISLANDS.map((island) => (
-        <Placed key={island.x} x={island.x} bottom={`calc(100% - ${island.top})`} className="sky-bob" style={{ opacity: 0.8 }}>
-          <Island width={island.width} />
-        </Placed>
-      ))}
-      {PILLARS.filter((pillar) => pillar.far).map((pillar) => (
-        <Pillar key={pillar.x} {...pillar} />
+    <div className="absolute inset-0">
+      {towers.map(({ x }, i) => (
+        <div key={x} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `var(--crystal-${i}-x)`, top: `var(--crystal-${i}-y)` }}>
+          <Crystal />
+        </div>
       ))}
       {still && (
-        <div className="absolute top-[12%] left-[38%]">
-          <Sprite {...DRAGON} unit={3} />
+        <div className="absolute top-[11%] left-[3%]">
+          <Sprite {...DRAGON} unit={2} />
         </div>
       )}
       {pass && !pass.near && <Dragon key={pass.id} pass={pass} onDone={done} />}
       <Endermen depth="far" />
-      {PILLARS.filter((pillar) => !pillar.far).map((pillar) => (
-        <Pillar key={pillar.x} {...pillar} />
-      ))}
       {pass?.near && <Dragon key={pass.id} pass={pass} onDone={done} />}
-      <Ground {...END_STONE} fill="#c8c98c" unit={5} height="11%" />
-      {["13%", "86%"].map((x) => (
-        <Placed key={x} x={x} bottom="calc(11% - 2px)">
-          <Sprite {...CHORUS} unit={4} />
-        </Placed>
-      ))}
       <Endermen depth="near" />
     </div>
   );
@@ -1508,22 +1180,19 @@ export const SKY_SPRITES = {
   Enderman: ENDERMAN,
   "Enderman (marche)": ENDERMAN_WALK,
   "Ender Dragon": DRAGON,
-  Chêne: OAK,
-  Bouleau: BIRCH,
-  Maison: HOUSE,
-  Cactus: CACTUS,
-  Temple: TEMPLE,
-  Chorus: CHORUS,
-  Forteresse: FORTRESS,
 };
 
 // ── Aperçus (Paramètres › Apparence) ────────────────────────────────────────
 
-/** Vignette de chaque décor dans les réglages : l'élément qui le résume. */
+/** Vignettes légères pour les réglages, sans ouvrir de contexte WebGL. */
 export function ScenePreview({ scene }: { scene: Scene }) {
-  if (scene === "village") return <Sprite {...HOUSE} unit={2} />;
-  if (scene === "desert") return <Sprite {...CAMEL} frames={[CAMEL.frames[0]]} unit={1.5} />;
-  if (scene === "nether") return <Sprite {...GHAST} frames={[GHAST.frames[0]]} unit={1.4} />;
-  if (scene === "end") return <Sprite {...ENDERMAN} unit={0.8} />;
-  return <Sprite {...OAK} unit={5} />;
+  if (scene === "forest" || scene === "grove") {
+    return <img alt="" data-landscape={scene} className="absolute inset-0 size-full object-cover" src={scene === "forest" ? camp : forest} />;
+  }
+  return (
+    <span className={cn("absolute inset-0 bg-linear-to-b", SCENE_SKIES[scene])}>
+      <span aria-hidden data-landscape={scene} className="pixelated absolute inset-0 bg-size-[100%_100%]" style={{ backgroundImage: `url(${PANORAMAS[scene]})` }} />
+      {(scene === "end" || scene === "village") && <span className="pixelated absolute inset-0 bg-size-[100%_100%]" style={{ backgroundImage: `url(${scene === "end" ? endRock : windows})` }} />}
+    </span>
+  );
 }

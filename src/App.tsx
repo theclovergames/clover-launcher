@@ -7,7 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { NotificationBell } from "@/components/NotificationBell";
-import { type NavTab, SideNav, TAB_LABELS } from "@/components/SideNav";
+import { SideNav, TAB_LABELS } from "@/components/SideNav";
 import { AccountMenu } from "@/components/AccountMenu";
 import { useFriendActions } from "@/components/FriendMenu";
 import { TitleBar } from "@/components/TitleBar";
@@ -22,6 +22,7 @@ import { formatLog } from "@/lib/log";
 import { freshIncoming, freshRequests, groupPreviewText, previewText, sortConversations, unreadCount } from "@/lib/messages";
 import { playMessageSound } from "@/lib/message-sound";
 import { SITE_URL, VOTE_URL } from "@/lib/site";
+import { readSkinFile } from "@/lib/skin-file";
 import { fold } from "@/lib/utils";
 import { useShopAccount } from "@/lib/use-shop-account";
 import { ConsoleScreen } from "@/screens/ConsoleScreen";
@@ -34,9 +35,9 @@ import { ArticleScreen } from "@/screens/ArticleScreen";
 import { NewsScreen } from "@/screens/NewsScreen";
 import { InstanceSettings } from "@/screens/InstanceSettings";
 import { gameActive, loaderSummary, ownLoader } from "@/lib/instances";
-import { Page } from "@/components/Page";
+import { Page, PageLayer } from "@/components/Page";
 import { CONTENT_KINDS, type ContentKind, installKey } from "@/lib/content-kinds";
-import { back, canGoBack, type Names, openFromCrumb, route, type Route, toggleConsole, trail } from "@/lib/routes";
+import { back, canGoBack, type Names, type NavTab, openFromCrumb, route, type Route, splitPanels, togglePanel, trail } from "@/lib/routes";
 import { DiscoverScreen } from "@/screens/DiscoverScreen";
 import { sectionLabel } from "@/screens/InstanceDetail";
 import { InstanceMods, ModDetail } from "@/screens/InstanceMods";
@@ -171,16 +172,12 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   const [stack, setStack] = useState<Route[]>([{ tab: "home" }]);
   const activeRoute = stack[stack.length - 1];
   const tab = activeRoute.tab;
-  const consoleOpen = tab === "console";
-  // La page reste montée sous la console pour retrouver sa sélection et son défilement.
-  const current = consoleOpen ? stack[stack.length - 2] ?? route("home") : activeRoute;
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
+  const { current, panels } = splitPanels(stack);
   /** Page ouverte, lue par la relève : la conversation affichée n'a pas d'alerte. */
   const routeRef = useRef(activeRoute);
   routeRef.current = activeRoute;
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
-  /** Menu, roue dentée : une pile neuve, sans fil d'Ariane. */
+  /** Navigation directe depuis le menu : une pile neuve, sans fil d'Ariane. */
   const navigate = useCallback((next: NavTab | Route) => {
     const target = typeof next === "string" ? route(next) : next;
     if (target.tab !== "instances") setInstanceDraft(null);
@@ -712,7 +709,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     setInboxError(null);
     setMessageToast(null);
     const poll = async () => {
-      if (tabRef.current !== "messages") await refreshInbox();
+      if (routeRef.current.tab !== "messages") await refreshInbox();
       if (!cancelled) timer = window.setTimeout(poll, document.hidden ? INBOX_HIDDEN_POLL_MS : INBOX_POLL_MS);
     };
     void poll();
@@ -893,6 +890,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     try {
       await start();
       setConsoleInstance(instance);
+      // Le JAR et ses textures sont désormais disponibles, y compris au premier lancement.
+      void refreshInstances().catch((reason) => setNotice(String(reason)));
     } catch (reason) {
       setLaunchError({ instance, message: String(reason) });
       setNotice(String(reason));
@@ -901,7 +900,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
       setRunning(await api.runningGames().catch(() => []));
       setLaunching(null);
     }
-  }, []);
+  }, [refreshInstances]);
 
   /** Serveur du launcher ou d'un ami rejoint : son instance est choisie puis lancée sur son adresse. */
   const joinServer = useCallback(
@@ -1435,11 +1434,12 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
 
   const addSkinFile = async (file: File) => {
     try {
-      const entry = await api.addSkin(new Uint8Array(await file.arrayBuffer()), file.name, "classic");
+      const { bytes, model } = await readSkinFile(file);
+      const entry = await api.addSkin(bytes, file.name, model);
       setSkins(await api.listSkins());
       setSkinStatus({ kind: "done", message: `« ${entry.name} » ajouté à Mes skins.` });
     } catch (reason) {
-      setSkinStatus({ kind: "error", message: `${file.name} : ${String(reason)}` });
+      setSkinStatus({ kind: "error", message: `${file.name} : ${reason instanceof Error ? reason.message : String(reason)}` });
     }
   };
 
@@ -1618,12 +1618,15 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   }
 
   const activeAccount = stored.accounts.find((account) => account.uuid === stored.activeAccount);
+  const breadcrumb = tab !== "home" && canGoBack(stack) && (
+    <Breadcrumb crumbs={trail(activeRoute, names)} onBack={goBack} onOpen={openCrumb} />
+  );
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-canvas">
       <TitleBar
         {...chrome}
-        session={profile ? { tab, onToggleConsole: () => setStack(toggleConsole), onSettings: () => navigate("settings") } : undefined}
+        session={profile ? { tab, onToggle: (panel) => setStack((pages) => togglePanel(pages, panel)) } : undefined}
         playing={running.length > 0}
         account={
           profile && (
@@ -1656,11 +1659,9 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
           unread={unreadMessages}
           requests={inbox?.requests.incoming.length ?? 0}
         />
-        <div hidden={consoleOpen} className={current.tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
-          {!consoleOpen && current.tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
+        <PageLayer visible={panels.length === 0} home={current.tab === "home"} breadcrumb={breadcrumb}>
           {current.tab === "home" && (
             <HomeScreen
-              playerName={profile?.name ?? activeAccount?.name ?? ""}
               look={look}
               scene={sceneOf(settings.hero)}
               skyWeather={settings.skyWeather}
@@ -1772,8 +1773,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onStop={(id, force) => void stopGame(id, force)}
               onSelect={(id) => selectInstance(id).catch((reason) => setNotice(String(reason)))}
               onView={(expert) => { setStored((current) => current && { ...current, expertInstances: expert }); api.setInstancesView(expert).catch((reason) => setNotice(String(reason))); }}
-              onPlay={(id) => { startGame(id, () => selectInstance(id).then(() => api.playInstance(id)).then(refreshInstances)); }}
-              onPlayWorld={(id, world) => { startGame(id, () => selectInstance(id).then(() => api.playWorld(id, world)).then(refreshInstances)); }}
+              onPlay={(id) => { startGame(id, () => selectInstance(id).then(() => api.playInstance(id))); }}
+              onPlayWorld={(id, world) => { startGame(id, () => selectInstance(id).then(() => api.playWorld(id, world))); }}
               onExport={(id, parts) =>
                 api
                   .exportModpack(id, parts)
@@ -1872,7 +1873,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               progress={{ modpack: modpackProgress ?? undefined, world: worldProgress ?? undefined }}
               onImportFile={importModpackFile}
               load={contentPage}
-              onPlayWorld={launching ? undefined : (id, world) => startGame(id, () => selectInstance(id).then(() => api.playWorld(id, world)).then(refreshInstances))}
+              onPlayWorld={launching ? undefined : (id, world) => startGame(id, () => selectInstance(id).then(() => api.playWorld(id, world)))}
               onOpenLink={open}
             />
           )}
@@ -1982,65 +1983,64 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onStatus={changeStatus}
             />
           )}
-
-          {current.tab === "settings" && (
-            <SettingsScreen
-              accountLock={accountLock}
-              hidden={system?.store ? STORE_HIDDEN : []}
-              tab={settingsTab}
-              onTab={setSettingsTab}
-              settings={settings}
-              onChange={updateSettings}
-              system={{ totalMemoryGb: system?.totalMemoryGb ?? 8, autoMemoryGb: system?.autoMemoryGb ?? 4, java: system?.java ?? null, tray: system?.tray ?? true }}
-              accounts={accounts}
-              onUseAccount={useAccount}
-              onRemoveAccount={removeAccount}
-              onAddAccount={addAccount}
-              onResetRecommended={() =>
-                api
-                  .resetRecommended()
-                  .then((written) => setNotice(written.length > 0 ? "Réglages recommandés rétablis : les anciens fichiers sont gardés en .bak dans le dossier du jeu." : "Réglages déjà à jour."))
-                  .catch((reason) => setNotice(String(reason)))
-              }
-              storage={{
-                parts: (storage?.parts ?? []).filter((part) => part.bytes > 0).map((part) => ({ ...part, color: STORAGE_COLORS[part.id] ?? "#8a8477" })),
-                reclaimable: storage?.reclaimable ?? 0,
-                gameDir: storage?.gameDir ?? "",
-              }}
-              onOpenGameDir={() => void api.openGameDir()}
-              onImport={() => openImport("import")}
-              onChangeGameDir={() => void changeGameDir()}
-              moving={moving}
-              onCleanStorage={async () => {
-                await api.cleanStorage(settings.logRetentionDays);
-                setStorage(await api.storageUsage(settings.logRetentionDays));
-              }}
-              steam={{
-                state: steam,
-                onAdd: () => api.steamAdd().then(setSteam).catch((reason) => setNotice(String(reason))),
-                onRemove: () => api.steamRemove().then(setSteam).catch((reason) => setNotice(String(reason))),
-              }}
-              isStaff={isBetaTester(catalogue, profile?.uuid) || settings.betaChannel}
-              about={{ launcher: system?.launcher ?? "", minecraft: catalogue?.minecraft.version ?? "", fabric: catalogue?.fabric.loader ?? "" }}
-              onOpenLink={open}
-              launcherUpdate={{ update, onCheck: checkUpdateNow, onInstall: () => void installUpdate() }}
-            />
-          )}
-        </div>
-        {consoleOpen && (
-          <div className="tile flex min-w-0 flex-1 flex-col overflow-hidden">
-            {canGoBack(stack) && <Breadcrumb crumbs={trail(activeRoute, names)} onBack={goBack} onOpen={openCrumb} />}
-            <ConsoleScreen
-              entries={gameLog.entries}
-              running={gameLog.running}
-              onClear={() => void clearConsole()}
-              onOpenLogs={() => api.openInstanceFolder(consoleInstance, "logs").catch((reason) => setNotice(String(reason)))}
-              instances={instances.map((entry) => ({ id: entry.id, name: entry.name, running: running.includes(entry.id) }))}
-              instance={consoleInstance}
-              onInstance={setConsoleInstance}
-            />
-          </div>
-        )}
+        </PageLayer>
+        {panels.map((panel) => (
+          <PageLayer key={panel} visible={panel === tab} breadcrumb={breadcrumb}>
+            {panel === "settings" ? (
+              <SettingsScreen
+                accountLock={accountLock}
+                hidden={system?.store ? STORE_HIDDEN : []}
+                tab={settingsTab}
+                onTab={setSettingsTab}
+                settings={settings}
+                onChange={updateSettings}
+                system={{ totalMemoryGb: system?.totalMemoryGb ?? 8, autoMemoryGb: system?.autoMemoryGb ?? 4, java: system?.java ?? null, tray: system?.tray ?? true }}
+                accounts={accounts}
+                onUseAccount={useAccount}
+                onRemoveAccount={removeAccount}
+                onAddAccount={addAccount}
+                onResetRecommended={() =>
+                  api
+                    .resetRecommended()
+                    .then((written) => setNotice(written.length > 0 ? "Réglages recommandés rétablis : les anciens fichiers sont gardés en .bak dans le dossier du jeu." : "Réglages déjà à jour."))
+                    .catch((reason) => setNotice(String(reason)))
+                }
+                storage={{
+                  parts: (storage?.parts ?? []).filter((part) => part.bytes > 0).map((part) => ({ ...part, color: STORAGE_COLORS[part.id] ?? "#8a8477" })),
+                  reclaimable: storage?.reclaimable ?? 0,
+                  gameDir: storage?.gameDir ?? "",
+                }}
+                onOpenGameDir={() => void api.openGameDir()}
+                onImport={() => openImport("import")}
+                onChangeGameDir={() => void changeGameDir()}
+                moving={moving}
+                onCleanStorage={async () => {
+                  await api.cleanStorage(settings.logRetentionDays);
+                  setStorage(await api.storageUsage(settings.logRetentionDays));
+                }}
+                steam={{
+                  state: steam,
+                  onAdd: () => api.steamAdd().then(setSteam).catch((reason) => setNotice(String(reason))),
+                  onRemove: () => api.steamRemove().then(setSteam).catch((reason) => setNotice(String(reason))),
+                }}
+                isStaff={isBetaTester(catalogue, profile?.uuid) || settings.betaChannel}
+                about={{ launcher: system?.launcher ?? "", minecraft: catalogue?.minecraft.version ?? "", fabric: catalogue?.fabric.loader ?? "" }}
+                onOpenLink={open}
+                launcherUpdate={{ update, onCheck: checkUpdateNow, onInstall: () => void installUpdate() }}
+              />
+            ) : (
+              <ConsoleScreen
+                entries={gameLog.entries}
+                running={gameLog.running}
+                onClear={() => void clearConsole()}
+                onOpenLogs={() => api.openInstanceFolder(consoleInstance, "logs").catch((reason) => setNotice(String(reason)))}
+                instances={instances.map((entry) => ({ id: entry.id, name: entry.name, running: running.includes(entry.id) }))}
+                instance={consoleInstance}
+                onInstance={setConsoleInstance}
+              />
+            )}
+          </PageLayer>
+        ))}
       </div>
 
       {profile && (

@@ -96,6 +96,7 @@ export const api = {
   setTrayState: (available: boolean, canPlay: boolean) => invoke<void>("set_tray_state", { available, canPlay }),
   setUnreadBadge: (count: number) => invoke<void>("set_unread_badge", { count }),
   listInstances: () => invoke<InstanceEntry[]>("list_instances"),
+  sceneryTextures: (version: string) => invoke<Record<string, string> | null>("scenery_textures", { version }),
   listServers: () => invoke<ServerEntry[]>("list_servers"),
   /** Installe le serveur et son Java : peut durer le temps d'un téléchargement. */
   createServer: (input: ServerInput) => invoke<string>("create_server", { input }),

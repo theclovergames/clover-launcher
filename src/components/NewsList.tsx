@@ -1,5 +1,5 @@
-import { ArrowRight, Newspaper } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { ArrowRight, ChevronRight, Newspaper } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import type { MinecraftNewsItem, NewsItem } from "@/types";
@@ -22,121 +22,112 @@ function when(publishedAt: string, now: Date) {
   return (published.getFullYear() === now.getFullYear() ? dayMonth : dayMonthYear).format(published);
 }
 
-/** Bannière 16:9 de l'article (le site y lettre souvent le titre) : jamais recadrée autrement. */
-function Banner({ item, className }: { item: NewsItem; className?: string }) {
+/** L'image entière reste lisible même si le site a déjà inscrit le titre sur la bannière. */
+function Banner({ item, lead }: { item: NewsItem; lead: boolean }) {
+  const [failed, setFailed] = useState(false);
   return (
-    <span className={cn("block aspect-video shrink-0 overflow-hidden rounded-md bg-sunken", className)}>
-      {item.image ? (
-        <img src={item.image} alt="" loading="lazy" draggable={false} className="size-full object-cover transition-transform duration-300 motion-safe:group-hover:scale-[1.03]" />
+    <span className={cn(
+      "relative isolate grid h-11 w-[76px] shrink-0 place-items-center overflow-hidden rounded-md bg-sunken",
+      lead && "news-roomy:h-auto news-roomy:min-h-0 news-roomy:w-full news-roomy:flex-1 news-roomy:rounded-lg",
+    )}>
+      {item.image && !failed ? (
+        <>
+          {lead && <img src={item.image} alt="" className="absolute inset-0 -z-10 size-full scale-110 object-cover opacity-50 blur-xl" />}
+          <img src={item.image} alt="" draggable={false} onError={() => setFailed(true)} className="absolute inset-0 size-full object-contain" />
+        </>
       ) : (
-        <span className="flex size-full items-center justify-center text-muted-foreground">
-          <Newspaper className="size-1/4" aria-hidden />
-        </span>
+        <Newspaper className={cn("size-6 text-muted-foreground", lead && "news-roomy:size-10")} aria-hidden />
       )}
     </span>
   );
 }
-
-/** Ligne ou carte d'un article, surlignée au survol. */
-const row = "group flex w-full items-center gap-3 rounded-lg p-1.5 text-left transition-colors hover:bg-secondary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** Annonce de Minecraft présentée comme un article, sous la catégorie « Minecraft ». */
 const fromMinecraft = (item: MinecraftNewsItem): NewsItem => ({ title: item.title, excerpt: item.summary, category: "Minecraft", image: item.image, url: item.url ?? item.id, publishedAt: item.publishedAt });
 
 function Meta({ item, now }: { item: NewsItem; now: Date }) {
-  const fresh = daysAgo(new Date(item.publishedAt), now) < FRESH_DAYS;
+  const published = new Date(item.publishedAt);
+  const dated = Number.isFinite(published.getTime());
+  const fresh = dated && daysAgo(published, now) < FRESH_DAYS;
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground">
-      {fresh && <span className="rounded-sm bg-accent px-1.5 py-px text-[10px] font-bold text-accent-foreground uppercase">Nouveau</span>}
-      {item.category && <span className="truncate font-semibold tracking-wide text-accent uppercase">{item.category}</span>}
-      {item.category && <span aria-hidden>·</span>}
-      <time dateTime={item.publishedAt} title={dayMonthYear.format(new Date(item.publishedAt))}>{when(item.publishedAt, now)}</time>
+      {fresh && <span className="rounded-sm bg-accent px-1.5 text-[10px] font-bold text-accent-foreground uppercase">Nouveau</span>}
+      {item.category && <span className="truncate font-bold text-accent">{item.category}</span>}
+      {dated && <time dateTime={item.publishedAt} className="shrink-0" title={dayMonthYear.format(published)}>{when(item.publishedAt, now)}</time>}
     </span>
   );
 }
 
-/**
- * Le dernier article en grand, bannière entière, puis les précédents en lignes avec leur
- * miniature, ou en cartes deux par deux si le bloc est très haut (plein écran), autant qu'il en
- * tient d'entiers dans la hauteur donnée ; trop basse, le premier passe lui aussi en ligne. Les
- * annonces de Minecraft suivent les articles de Clover Games : elles n'apparaissent que s'il reste
- * de la place. Catégorie et ancienneté sur chacun, « Nouveau » la première semaine. Pas de résumé :
- * la bannière et le titre disent déjà l'essentiel, le lecteur fait le reste.
- */
-export function NewsList({ news, minecraft = [], onOpen, onOpenMinecraft, onAll, className }: { news: NewsItem[]; minecraft?: MinecraftNewsItem[]; onOpen: (item: NewsItem) => void; onOpenMinecraft?: (item: MinecraftNewsItem) => void; onAll: () => void; className?: string }) {
+type Props = {
+  news: NewsItem[];
+  minecraft?: MinecraftNewsItem[];
+  onOpen: (item: NewsItem) => void;
+  onOpenMinecraft?: (item: MinecraftNewsItem) => void;
+  onAll: () => void;
+};
+
+export function NewsList({ news, minecraft = [], onOpen, onOpenMinecraft, onAll }: Props) {
   const now = new Date();
-  const [lead, ...others] = news;
-  const rest = [
-    ...others.map((item) => ({ item, open: () => onOpen(item) })),
-    ...(onOpenMinecraft ? minecraft.map((item) => ({ item: fromMinecraft(item), open: () => onOpenMinecraft(item) })) : []),
+  const articles = [
+    ...news.map((item) => ({ item, open: () => onOpen(item) })),
+    ...(onOpenMinecraft ? minecraft.filter((item) => item.readable || item.url).map((item) => ({ item: fromMinecraft(item), open: () => onOpenMinecraft(item) })) : []),
   ];
   const list = useRef<HTMLUListElement>(null);
+  const [count, setCount] = useState(1);
 
-  // Les articles qui ne tiennent pas passent dans une colonne à droite (lignes) ou sont coupés en
-  // bas (cartes) : on les retire, et les rangées de cartes restantes s'étirent sur la hauteur libérée.
+  // Réserver la une, puis une ligne entière de 64 px par article supplémentaire.
   useLayoutEffect(() => {
     const node = list.current;
     if (!node) return;
-    const hide = () => {
-      const items = [...node.children].slice(1) as HTMLElement[];
-      for (const item of items) item.hidden = false;
-      const out = items.map((item) => item.offsetLeft + item.offsetWidth > node.clientWidth + 1 || item.offsetTop + item.offsetHeight > node.clientHeight + 1);
-      items.forEach((item, index) => (item.hidden = out[index]));
-    };
-    const observer = new ResizeObserver(hide);
+    const observer = new ResizeObserver(([entry]) => {
+      setCount(1 + Math.max(0, Math.floor((entry.contentRect.height - 210) / 64)));
+    });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [news, minecraft]);
+  }, []);
 
   return (
-    <section aria-labelledby="news-title" className={cn("flex min-w-0 flex-col gap-3 [container:news/size]", className)}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 id="news-title" className="font-display text-xl leading-none">
-          Actualités
-        </h2>
-        <button type="button" onClick={onAll} className="flex shrink-0 items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+    <section aria-labelledby="news-title" className="tile flex min-h-30 min-w-0 flex-1 flex-col gap-2 p-4 [container:news/size] short:p-3 min-[1600px]:row-span-2">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="news-title" className="font-display text-xl leading-none">Actualités</h2>
+        <button type="button" onClick={onAll} className="flex min-h-6 items-center gap-1.5 rounded-sm text-xs font-semibold text-foreground/70 hover:text-foreground">
           Tout lire
           <ArrowRight className="size-3.5" aria-hidden />
         </button>
       </div>
-
-      {!lead ? (
-        <p className="text-sm text-muted-foreground">Aucune actualité à afficher pour le moment.</p>
-      ) : (
-        // Cartes : grille de deux colonnes ; la rangée du premier article garde sa hauteur, les autres s'étirent.
-        <ul ref={list} className="relative flex min-h-0 flex-1 flex-col flex-wrap content-start gap-x-4 gap-y-1 overflow-clip news-tall:grid news-tall:grid-cols-2 news-tall:grid-rows-[min-content] news-tall:content-stretch">
-          <li className="w-full min-w-0 news-tall:col-span-2">
-            <button
-              type="button"
-              onClick={() => onOpen(lead)}
-              className={cn(row, "news-roomy:flex-col news-roomy:items-stretch news-roomy:gap-2")}
-            >
-              <Banner item={lead} className="w-20 news-roomy:w-full" />
-              <span className="flex min-w-0 flex-1 flex-col-reverse gap-1 news-roomy:flex-col news-roomy:px-0.5">
-                <Meta item={lead} now={now} />
-                <span className="line-clamp-2 text-xs leading-snug font-semibold transition-colors group-hover:text-accent news-roomy:text-[15px] news-roomy:font-bold">{lead.title}</span>
-              </span>
-              <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform motion-safe:group-hover:translate-x-0.5 news-roomy:hidden" aria-hidden />
-            </button>
+      <ul ref={list} className="flex min-h-0 flex-1 flex-col">
+        {articles.length === 0 && (
+          <li className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+            <Newspaper className="size-6" aria-hidden />
+            Aucune actualité pour le moment.
           </li>
-          {rest.slice(0, 14).map(({ item, open }) => (
-            <li key={item.url} className="w-full min-w-0 border-t border-border pt-1 news-tall:max-h-52">
+        )}
+        {articles.slice(0, count).map(({ item, open }, index) => {
+          const lead = index === 0;
+          return (
+            <li key={item.url} className={lead ? "min-h-0 flex-1" : "h-16 shrink-0 border-t border-border"}>
               <button
                 type="button"
                 onClick={open}
-                className={cn(row, "news-tall:h-full news-tall:flex-col news-tall:items-stretch news-tall:gap-2")}
+                className={cn(
+                  "group flex size-full min-w-0 items-center gap-3 rounded-md text-left",
+                  lead && "news-roomy:flex-col news-roomy:items-stretch news-roomy:gap-2.5",
+                  lead && articles.length > 1 && count > 1 && "pb-2.5",
+                )}
               >
-                <Banner item={item} className="w-20 news-tall:w-full" />
-                <span className="flex min-w-0 flex-1 flex-col gap-1 news-tall:px-0.5">
-                  <span className="line-clamp-2 text-xs leading-snug font-semibold transition-colors group-hover:text-accent">{item.title}</span>
-                  <Meta item={item} now={now} />
+                <Banner key={item.image} item={item} lead={lead} />
+                <span className={cn("flex min-w-0 flex-1 items-center gap-2", lead && "news-roomy:flex-none")}>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span title={item.title} className={cn("line-clamp-2 text-xs leading-snug font-semibold wrap-anywhere group-hover:text-accent", lead && "news-roomy:text-[15px] news-roomy:font-bold news-roomy:text-balance")}>{item.title}</span>
+                    <Meta item={item} now={now} />
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground group-hover:text-accent" aria-hidden />
                 </span>
-                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform motion-safe:group-hover:translate-x-0.5 news-tall:hidden" aria-hidden />
               </button>
             </li>
-          ))}
-        </ul>
-      )}
+          );
+        })}
+      </ul>
     </section>
   );
 }

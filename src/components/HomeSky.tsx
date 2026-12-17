@@ -2,6 +2,9 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { type PlayerObject, SkinViewer as Viewer } from "skinview3d";
 import { CanvasTexture, DoubleSide, Mesh, MeshBasicMaterial, NearestFilter, PlaneGeometry } from "three";
 
+import forest from "@/assets/scenes/forest.webp";
+import { SkinViewer } from "@/components/SkinViewer";
+import { clickBehindSkin } from "@/lib/skin-click";
 import { api } from "@/lib/api";
 import {
   SCENES,
@@ -15,6 +18,7 @@ import {
   Landscape,
   NetherScene,
   SCENE_LIFE,
+  SCENE_SKIES,
 } from "@/components/SkyScenes";
 import {
   between,
@@ -26,7 +30,7 @@ import {
 } from "@/lib/flight";
 import { cells, fraction } from "@/lib/pixels";
 import { cn } from "@/lib/utils";
-import type { PlayerLook, Weather } from "@/types";
+import type { PlayerLook, SkinLook, Weather } from "@/types";
 
 /** Nuages du jeu, en blocs : `X` le dessus blanc, `B` le dessous plus sombre. */
 const CLOUDS = {
@@ -938,20 +942,18 @@ const FALLS = {
   ],
 };
 
-/**
- * Ciel de l'accueil derrière le personnage, dans la teinte choisie (Paramètres › Apparence) et à
- * l'heure de l'ordinateur (`skyAt`) : soleil carré du jeu qui traverse le ciel et oiseaux le
- * jour, lune, étoiles et étoiles filantes la nuit, lueur dorée à l'aube et au couchant, nuages en blocs sur deux plans, de temps
- * en temps de vrais joueurs de `players` en élytres, seuls ou en groupe, et des collines de blocs
- * en bas. Par-dessus, le temps qu'il fait chez le joueur : ciel gris, pluie, neige, orage ou
- * brouillard, sauf si le joueur l'a désactivée (`skyWeather`). Animations réduites : tout reste en
- * place, sans passage ni éclair.
- */
+/** Le camp garde son ciel de nuit. Les décors du monde normal suivent l’heure locale. */
 export function HomeSky({
   scene,
   players,
   skyWeather = true,
+  look: skin,
+  animateSkin,
+  version,
 }: {
+  look: SkinLook;
+  animateSkin?: boolean;
+  version?: string | null;
   scene: Scene;
   players: string[];
   skyWeather?: boolean;
@@ -970,6 +972,7 @@ export function HomeSky({
   const time = skyAt(now);
   const world = SCENES[scene].world;
   const overworld = world === "overworld";
+  const captured = scene === "grove";
   const life = SCENE_LIFE[scene];
   const [weather, setWeather] = useState<Weather | null>(null);
   const look = SKIES[weather?.sky ?? "clear"];
@@ -994,7 +997,7 @@ export function HomeSky({
   // Sans relevé météo, le décor reste vivant ; le grand froid garde tout le monde à l'abri.
   const calmNight = overworld && !grounded && !fall && time.night >= 0.5;
   const fireflies = life.fireflies && calmNight;
-  const allays = (scene === "forest" || scene === "village") && !grounded && !fall;
+  const allays = (scene === "grove" || scene === "village") && !grounded && !fall;
   // Mobs du décor dehors le jour, au sec ; fenêtres du village allumées du soir à minuit.
   const out = !grounded && !fall && time.night < 0.5;
   const lit = time.night > 0.25 && now.getHours() >= 12;
@@ -1107,6 +1110,7 @@ export function HomeSky({
 
   // La nuit, une fine étoile filante de temps en temps, dans la couche des étoiles (absente le jour).
   useEffect(() => {
+    if (captured) return;
     let timer = 0;
     const next = () => {
       timer = window.setTimeout(
@@ -1120,7 +1124,7 @@ export function HomeSky({
     };
     next();
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [captured]);
 
   // Un passage à la fois (seul ou en groupe) : le premier peu après l'ouverture, puis toutes les 15 à
   // 40 secondes, quand le temps s'y prête ; un passage commencé va jusqu'au bout.
@@ -1170,17 +1174,39 @@ export function HomeSky({
     />
   ));
 
+  const avatar = (
+    <SkinViewer
+      look={skin}
+      animate={animateSkin}
+      onEmptyClick={clickBehindSkin}
+      home={{ sky, scene, version, light: { night: time.night, dusk: time.dusk, cover: look.cover, lit } }}
+    />
+  );
+
+  if (world === "camp") {
+    return (
+      <div
+        ref={sky}
+        data-landscape={scene}
+        className={cn("pointer-events-none absolute inset-0 overflow-hidden bg-linear-to-b", SCENE_SKIES[scene])}
+      >
+        {avatar}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_52%_49%,transparent_43%,#06091455_83%),linear-gradient(transparent_71%,#05050ad9)]" />
+      </div>
+    );
+  }
+
   if (!overworld) {
     return (
       <div
         ref={sky}
-        aria-hidden
         className={cn(
           "pointer-events-none absolute inset-0 overflow-hidden bg-linear-to-b",
-          SCENES[scene].bg,
+          SCENE_SKIES[scene],
         )}
       >
-        <div className="absolute inset-0" style={scaled}>
+        {avatar}
+        <div aria-hidden className="absolute inset-0" style={scaled}>
           {world === "nether" ? <NetherScene /> : <EndScene />}
         </div>
         {gliders}
@@ -1193,109 +1219,120 @@ export function HomeSky({
       ref={sky}
       className={cn(
         "pointer-events-none absolute inset-0 overflow-hidden bg-linear-to-b",
-        SCENES[scene].bg,
+        SCENE_SKIES[scene],
       )}
     >
       <div className="absolute inset-0" style={scaled}>
-        <div
-          className={cn(
-            "absolute -top-24 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full blur-[120px]",
-            SCENES[scene].glow,
-          )}
-          style={{ opacity: (1 - 0.7 * time.night) * (1 - look.cover) }}
-        />
-        {/* Ciel couvert : un voile gris, que la nuit assombrit ensuite comme le reste. */}
-        {look.cover > 0 && (
-          <div
-            className="absolute inset-0 bg-[#3d434d]"
-            style={{ opacity: 0.6 * look.cover }}
-          />
-        )}
-        <div
-          className="absolute inset-0 bg-[#091321]"
-          style={{ opacity: 0.72 * time.night }}
-        />
-
-        {time.night > 0 && (
-          <div
-            ref={starry}
-            className="absolute inset-0"
-            style={{ opacity: time.night * (1 - look.cover) }}
-          >
-            {STARS.map((star, index) => (
+        {captured ? (
+          <>
+            <img alt="" data-landscape="grove" className="absolute inset-0 size-full object-cover object-[45%_center]" src={forest} />
+            <div className="absolute inset-0 bg-[#08132e]" style={{ opacity: 0.72 * time.night + 0.17 * look.cover }} />
+            <div className="absolute inset-0 bg-linear-to-t from-black/35 via-transparent to-transparent" />
+          </>
+        ) : (
+          <>
+            <div
+              className={cn(
+                "absolute -top-24 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full blur-[120px]",
+                SCENES[scene].glow,
+              )}
+              style={{ opacity: (1 - 0.7 * time.night) * (1 - look.cover) }}
+            />
+            {/* Ciel couvert : un voile gris, que la nuit assombrit ensuite comme le reste. */}
+            {look.cover > 0 && (
               <div
-                key={index}
-                className={cn(
-                  "absolute bg-[#e4e9df]/80",
-                  star.twinkle && "sky-twinkle",
-                )}
-                style={{
-                  left: `${star.x}%`,
-                  top: `${star.y}%`,
-                  width: star.size,
-                  height: star.size,
-                  opacity: 0.5 + (index % 4) * 0.12,
-                  animationDelay: star.twinkle ?? undefined,
-                }}
+                className="absolute inset-0 bg-[#3d434d]"
+                style={{ opacity: 0.6 * look.cover }}
               />
-            ))}
-          </div>
-        )}
+            )}
+            <div
+              className="absolute inset-0 bg-linear-to-b from-[#090e2b] via-[#173561] to-[#cc80a1]"
+              style={{ opacity: 0.96 * time.night }}
+            />
 
-        <div
-          className="absolute -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: `${time.x}%`,
-            top: `${time.y}%`,
-            opacity: 1 - look.cover,
-          }}
-        >
-          {time.body === "sun" ? (
-            <div className="sky-sun grid size-16 place-items-center bg-[#fff6cf]/8">
-              <svg width="36" height="36" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" className="shadow-[0_0_30px_6px_rgb(255_242_184/0.18)]">
-                <path d="M0 0h16v16H0z" fill="#e9c67b" />
-                <path d="M1 1h14v14H1z" fill="#f9e5a4" />
-                <path d="M3 2h9v1H3zM2 3h11v9H2zM3 12h9v1H3z" fill="#fff3c7" />
-                <path d="M5 4h6v7H5zM4 5h1v4H4z" fill="#fff9e5" />
-                <path d="M12 11h2v3h-3v-1h1zM1 10h1v3H1z" fill="#efd68f" />
-              </svg>
-            </div>
-          ) : (
-            <div className="sky-sun grid size-14 place-items-center bg-[#dfe8ff]/5">
+            {time.night > 0 && (
               <div
-                className="relative size-8 bg-[#e3e9f4]"
-                style={{
-                  boxShadow: `0 0 28px 4px rgb(220 230 255 / ${(0.14 * moon.lit) / 8})`,
-                }}
+                ref={starry}
+                className="absolute inset-0"
+                style={{ opacity: time.night * (1 - look.cover) }}
               >
-                <svg className="absolute inset-0 size-full" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
-                  <path d="M0 0h16v1H0zM0 1h1v14H0z" fill="#f2f2e8" />
-                  <path d="M2 2h4v4H2zM10 8h4v5h-5V9h1zM3 10h3v2H3z" fill="#bac7d2" />
-                  <path d="M3 3h2v2H3zM10 10h3v2h-3zM7 5h2v1H7z" fill="#a7b7c6" />
-                  <path d="M2 6h4v1H2zM9 13h5v1H9zM7 2h5v1H7z" fill="#f2f2e8" />
-                  <path d="M15 0h1v16h-1zM1 15h14v1H1z" fill="#cbd6dd" />
-                </svg>
-                {/* Part dans l'ombre, en colonnes entières comme les phases du jeu. */}
-                {moon.lit < 8 && (
+                {STARS.map((star, index) => (
                   <div
-                    className="absolute inset-y-0 bg-[#232a3a]"
+                    key={index}
+                    className={cn(
+                      "absolute bg-[#e4e9df]/80",
+                      star.twinkle && "sky-twinkle",
+                    )}
                     style={{
-                      [moon.side === "right" ? "left" : "right"]: 0,
-                      width: `${((8 - moon.lit) / 8) * 100}%`,
+                      left: `${star.x}%`,
+                      top: `${star.y}%`,
+                      width: star.size,
+                      height: star.size,
+                      opacity: 0.5 + (index % 4) * 0.12,
+                      animationDelay: star.twinkle ?? undefined,
                     }}
                   />
-                )}
+                ))}
               </div>
+            )}
+
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${time.x}%`,
+                top: `${time.y}%`,
+                opacity: 1 - look.cover,
+              }}
+            >
+              {time.body === "sun" ? (
+                <div className="sky-sun grid size-16 place-items-center bg-[#fff6cf]/8">
+                  <svg width="36" height="36" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true" className="shadow-[0_0_30px_6px_rgb(255_242_184/0.18)]">
+                    <path d="M0 0h16v16H0z" fill="#e9c67b" />
+                    <path d="M1 1h14v14H1z" fill="#f9e5a4" />
+                    <path d="M3 2h9v1H3zM2 3h11v9H2zM3 12h9v1H3z" fill="#fff3c7" />
+                    <path d="M5 4h6v7H5zM4 5h1v4H4z" fill="#fff9e5" />
+                    <path d="M12 11h2v3h-3v-1h1zM1 10h1v3H1z" fill="#efd68f" />
+                  </svg>
+                </div>
+              ) : (
+                <div className="sky-sun grid size-14 place-items-center bg-[#dfe8ff]/5">
+                  <div
+                    className="relative size-8 bg-[#e3e9f4]"
+                    style={{
+                      boxShadow: `0 0 28px 4px rgb(220 230 255 / ${(0.14 * moon.lit) / 8})`,
+                    }}
+                  >
+                    <svg className="absolute inset-0 size-full" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+                      <path d="M0 0h16v1H0zM0 1h1v14H0z" fill="#f2f2e8" />
+                      <path d="M2 2h4v4H2zM10 8h4v5h-5V9h1zM3 10h3v2H3z" fill="#bac7d2" />
+                      <path d="M3 3h2v2H3zM10 10h3v2h-3zM7 5h2v1H7z" fill="#a7b7c6" />
+                      <path d="M2 6h4v1H2zM9 13h5v1H9zM7 2h5v1H7z" fill="#f2f2e8" />
+                      <path d="M15 0h1v16h-1zM1 15h14v1H1z" fill="#cbd6dd" />
+                    </svg>
+                    {/* Part dans l'ombre, en colonnes entières comme les phases du jeu. */}
+                    {moon.lit < 8 && (
+                      <div
+                        className="absolute inset-y-0 bg-[#232a3a]"
+                        style={{
+                          [moon.side === "right" ? "left" : "right"]: 0,
+                          width: `${((8 - moon.lit) / 8) * 100}%`,
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+
+          </>
+        )}
 
         {/* La nuit assombrit aussi les oiseaux, les nuages et les joueurs. */}
         <div
           className="absolute inset-0"
           style={
             time.night > 0
-              ? { filter: `brightness(${1 - 0.45 * time.night})` }
+              ? { filter: `brightness(${1 - 0.68 * time.night})` }
               : undefined
           }
         >
@@ -1322,7 +1359,7 @@ export function HomeSky({
                 />
               </div>
             ))}
-          {DRIFTS.map(
+          {!captured && DRIFTS.map(
             (cloud, index) =>
               cloud.level <= cloudLevel && (
                 <div
@@ -1386,13 +1423,10 @@ export function HomeSky({
           />
         )}
 
-        <Landscape
-          scene={scene}
-          night={time.night}
-          cover={look.cover}
-          lit={lit}
-          out={out}
-        />
+      </div>
+      {avatar}
+      <div className="absolute inset-0" style={scaled}>
+        <Landscape scene={scene} dark={time.night >= 0.5} out={out} />
 
         {fireflies &&
           FIREFLIES.map((fly, index) => (

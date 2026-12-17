@@ -1,5 +1,4 @@
 import { ArrowRight, Trophy, Users, Wrench } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
 
 import type { FriendMenuActions } from "@/components/FriendMenu";
 import { FriendRow } from "@/components/FriendRow";
@@ -9,7 +8,6 @@ import { NewsList } from "@/components/NewsList";
 import { RecentActivity } from "@/components/RecentActivity";
 import { type OtherServer } from "@/components/OtherServers";
 import { PlayButton } from "@/components/PlayButton";
-import { BELOW_FEET, nameOverhang, StandingSkin } from "@/components/SkinViewer";
 import { VersionPicker } from "@/components/VersionPicker";
 import { LauncherRewardsCard } from "@/components/LauncherRewardsCard";
 import { VoteCard } from "@/components/VoteCard";
@@ -17,13 +15,10 @@ import { shownStatus } from "@/lib/availability";
 import { secondaryButton } from "@/lib/buttons";
 import { findMode } from "@/lib/friends";
 import { forClover } from "@/lib/instances";
-import { clickBehindSkin } from "@/lib/skin-click";
 import { cn } from "@/lib/utils";
 import type { ChatFriend, InstanceEntry, MinecraftNewsItem, ModeStatus, NewsItem, PlaySession, PlayState, SkinLook } from "@/types";
 
 type Props = {
-  /** Pseudo du compte actif, au-dessus de son skin. */
-  playerName: string;
   look: SkinLook;
   /** Teinte du ciel derrière le personnage, choisie dans Paramètres → Apparence. */
   scene?: Scene;
@@ -88,29 +83,6 @@ type Props = {
   /** Encart « Joue à plusieurs » de la carte des amis : page Classement. */
   onOpenLeaderboard?: () => void;
 };
-
-/** Tailles du personnage, du plus grand au plus petit : quelques paliers seulement, le rendu 3D se recrée à chaque changement. */
-const SKIN_STEPS = [720, 660, 600, 560, 520, 480, 440, 400, 370, 340, 310, 280, 250, 220, 190, 150, 120];
-
-/** Mesure la scène libre, indépendamment des commandes sous le personnage. */
-function useHeroSkin() {
-  const stage = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(240);
-  useLayoutEffect(() => {
-    const node = stage.current;
-    if (!node) return;
-    // Le plus grand qui tienne : pseudo à 8 px sous la pastille d'état, et le vide sous les pieds
-    // derrière « Jouer » (il se tient juste au-dessus).
-    const measure = () => {
-      setHeight(SKIN_STEPS.find((step) => nameOverhang(step) + (1 - BELOW_FEET) * step + 8 <= node.clientHeight) ?? 120);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return () => observer.disconnect();
-  }, []);
-  return { stage, height };
-}
 
 /** Amis en ligne d'abord, puis par pseudo. */
 const byPresence = (a: ChatFriend, b: ChatFriend) => Number(Boolean(shownStatus(b))) - Number(Boolean(shownStatus(a))) || a.name.localeCompare(b.name, "fr");
@@ -186,12 +158,12 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
  * Le joueur d'abord : à gauche, son personnage sous un ciel animé et « Jouer », toute la hauteur ; les
  * modes et les autres serveurs sont dans la dalle ⇆ à côté de « Jouer ». À droite, l'activité et
  * les articles, colonne qui défile si la fenêtre manque de hauteur ; fenêtre large (plein écran),
- * deux colonnes : l'activité et les amis, puis les articles et le vote.
+ * deux colonnes avec les amis sous l'activité.
  */
-export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
-  const skin = useHeroSkin();
+export function HomeScreen({ look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
   const busy = modesBusy ?? play.kind !== "ready";
   const current = instances.find((entry) => entry.id === selectedInstance) ?? instances[0];
+  const installed = instances.find((entry) => entry.installed && entry.minecraft);
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
@@ -202,15 +174,10 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
         </p>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(300px,34%,400px)] gap-2 min-[1600px]:grid-cols-[minmax(0,1fr)_clamp(640px,46%,960px)]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(310px,37%,432px)] gap-2 min-[1600px]:grid-cols-[minmax(0,1fr)_clamp(660px,48%,960px)]">
         <section aria-label="Jouer à Clover Games" className="tile relative flex min-h-0 min-w-0 flex-col overflow-hidden text-white">
-          <HomeSky scene={scene} players={skyPlayers} skyWeather={skyWeather} />
-
-          {/* Les conteneurs laissent passer la souris jusqu'aux mobs ; les contrôles visibles la reprennent. */}
-          <div ref={skin.stage} className="pointer-events-none relative flex min-h-0 flex-1 items-end justify-center px-4 pt-2">
-            <StandingSkin name={playerName} look={look} height={skin.height} animate={animateSkin} onEmptyClick={clickBehindSkin} style={{ marginBottom: -Math.round(skin.height * BELOW_FEET) }} />
-          </div>
-          <div className="pointer-events-none relative flex shrink-0 justify-center px-5 pt-1 pb-5">
+          <HomeSky scene={scene} version={installed?.minecraft} players={skyPlayers} skyWeather={skyWeather} look={look} animateSkin={animateSkin} />
+          <div className="pointer-events-none relative mt-auto flex shrink-0 justify-center px-5 pt-1 pb-5">
             <div className="pointer-events-auto w-full max-w-[300px] min-[1400px]:max-w-[344px]">
               <PlayButton
                 compact
@@ -237,32 +204,15 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
           </div>
         </section>
 
-        {/* Étroite, une colonne : les colonnes intérieures s'effacent (`contents`), la carte des amis aussi. */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-none min-[1600px]:flex-row">
-          <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">
-            <section aria-labelledby="home-activity-title" className="tile flex shrink-0 flex-col gap-3 p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <h2 id="home-activity-title" className="font-display text-xl leading-none">Ton activité</h2>
-                <button type="button" onClick={onOpenActivity} className="flex shrink-0 items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
-                  Tout voir
-                  <ArrowRight className="size-3.5" aria-hidden />
-                </button>
-              </div>
-              {sessions === null ? (
-                <p role="status" className="py-8 text-xs text-muted-foreground">Chargement de ton activité…</p>
-              ) : (
-                <RecentActivity sessions={sessions} />
-              )}
-              {sessions?.length === 0 && <p className="text-[10px] leading-relaxed text-muted-foreground">Lance une partie : elle apparaîtra ici une fois terminée.</p>}
-            </section>
-            <div className="hidden min-h-0 flex-1 flex-col min-[1600px]:flex">
-              <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} friendMenu={friendMenu} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
-            </div>
-          </div>
-          <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">
-            <NewsList news={news} minecraft={minecraftNews} onOpen={onReadNews} onOpenMinecraft={onReadMinecraft} onAll={onOpenNews} className="tile min-h-32 flex-1 p-4" />
-            <VoteCard onVote={onVote} />
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain min-[1600px]:grid min-[1600px]:grid-cols-2 min-[1600px]:grid-rows-[auto_minmax(160px,1fr)_auto]">
+          <NewsList news={news} minecraft={minecraftNews} onOpen={onReadNews} onOpenMinecraft={onReadMinecraft} onAll={onOpenNews} />
+          <RecentActivity sessions={sessions} onOpen={onOpenActivity} />
+          <div className="tile shrink-0 divide-y divide-border min-[1600px]:col-start-1 min-[1600px]:row-start-3">
             <LauncherRewardsCard />
+            <VoteCard onVote={onVote} />
+          </div>
+          <div className="hidden min-h-0 min-w-0 flex-col min-[1600px]:col-start-2 min-[1600px]:row-span-2 min-[1600px]:row-start-2 min-[1600px]:flex">
+            <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} friendMenu={friendMenu} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
           </div>
         </div>
       </div>

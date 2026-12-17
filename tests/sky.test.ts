@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moonPhase, sceneOf, skyAt, sunTimes } from "../src/lib/appearance.ts";
+import { SCENES, moonPhase, sceneOf, skyAt, sunTimes } from "../src/lib/appearance.ts";
 
 /** 22 octobre 2026, à `hours` heures locales. */
 const at = (hours: number) => new Date(2026, 9, 22, 0, Math.round(hours * 60));
@@ -35,6 +35,12 @@ test("phase de la lune : nouvelle, quartiers et pleine lune de 2024", () => {
   assert.deepEqual(moonPhase(new Date(Date.UTC(2024, 3, 15, 19, 13))), { lit: 4, side: "right" });
   assert.equal(moonPhase(new Date(Date.UTC(2024, 8, 18, 2, 34))).lit, 8);
   assert.deepEqual(moonPhase(new Date(Date.UTC(2024, 3, 1, 3, 15))), { lit: 4, side: "left" });
+});
+
+test("le camp est le décor initial et la capture de forêt reste disponible", () => {
+  assert.equal(SCENES[sceneOf()].world, "camp");
+  assert.equal(sceneOf("grove"), "grove");
+  assert.equal(SCENES.grove.world, "overworld");
 });
 
 test("décor : les teintes des versions précédentes vont au décor le plus proche", () => {
