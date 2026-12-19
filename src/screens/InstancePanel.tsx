@@ -1,6 +1,7 @@
 import { Check, ChevronRight, PackageSearch, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { usePageVisible } from "@/components/PageLayer";
 import { InstanceArt } from "@/components/InstanceArt";
 import { ClientModSwitch } from "@/components/ClientModSwitch";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { groupVersions, versionFamily } from "@/lib/game-versions";
-import { KINDS, instanceSummary, ownLoader } from "@/lib/instances";
+import { KINDS, instanceSummary, instanceType, ownLoader, resolveInstanceInput } from "@/lib/instances";
 import { cn } from "@/lib/utils";
 import { versionImage } from "@/lib/version-art";
 import type { AvailableVersion, InstanceEntry, InstanceInput, InstanceKind } from "@/types";
@@ -52,7 +53,7 @@ export function InstancePanel({
   /** Rejette avec le message à afficher. */
   onSave: (id: string | null, input: InstanceInput) => Promise<void>;
   existing?: Existing;
-  /** Version de Minecraft du serveur (manifeste) : le type Clover n'existe que pour elle. */
+  /** Version exacte du manifeste, seule à utiliser le catalogue du serveur. */
   serverVersion?: string | null;
   /**
    * En création : partir d'un modpack (recherche Modrinth ou fichier) plutôt que d'une instance vide,
@@ -61,11 +62,13 @@ export function InstancePanel({
   onImportModpack?: (minecraft: string | null) => void;
   services?: Services;
 }) {
+  const visiblePage = usePageVisible();
   useEffect(() => {
+    if (!visiblePage) return;
     const close = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && onClose();
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
-  }, [onClose]);
+  }, [visiblePage, onClose]);
 
   // Le focus entre dans le panneau à l'ouverture et revient à l'élément qui l'a ouvert à la fermeture.
   const panel = useRef<HTMLElement>(null);
@@ -137,10 +140,15 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
     };
   }, [services]);
 
+  const release = versions.find((entry) => entry.id === input.minecraft)?.release === true;
+  const resolved = resolveInstanceInput(input, release, serverVersion);
+  const managed = resolved?.kind === "clover";
+  const type = instanceType(resolved ?? input);
+
   // Téléchargement annoncé avant la création : client, bibliothèques, ressources et Java manquants.
   useEffect(() => {
     const minecraft = input.minecraft;
-    if (!minecraft || input.kind === "clover") return;
+    if (!minecraft || managed) return;
     let cancelled = false;
     setSize({ minecraft, bytes: null });
     services
@@ -150,7 +158,7 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
     return () => {
       cancelled = true;
     };
-  }, [input.kind, input.minecraft, services]);
+  }, [managed, input.minecraft, services]);
 
   // Loader conseillé (Fabric : le plus récent ; Forge : le recommandé), sauf si celui de l'instance
   // existe encore pour cette version.
@@ -173,29 +181,31 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
 
   const loaderList = loaders?.kind === input.kind && loaders.minecraft === input.minecraft ? loaders.list : null;
   const loaderReady = loaderList?.includes(input.loader ?? "") ?? false;
-  const personal = input.kind !== "clover";
-  const fallbackName = `${KINDS[input.kind].label}${personal && input.minecraft ? ` ${input.minecraft}` : ""}`;
+  const fallbackName = `${KINDS[type].label}${!managed && input.minecraft ? ` ${input.minecraft}` : ""}`;
   const choices = versions.filter((entry) => snapshots || !entry.snapshot || entry.id === input.minecraft);
   const memory = [...new Set([...MEMORY, ...(input.memoryMb ? [input.memoryMb / 1024] : [])])].sort((a, b) => a - b);
-  const ready = !busy && (!personal || Boolean(input.minecraft)) && (!ownLoader(input.kind) || loaderReady);
+  // En édition, attendre les métadonnées avant de risquer de désactiver le mod déjà choisi.
+  const ready = !busy && !!resolved && !!input.minecraft && (!input.cloverMod || versions.length > 0) && (!ownLoader(input.kind) || loaderReady);
   const family = input.minecraft ? versionFamily(input.minecraft) : null;
   const siblings = family ? (existing?.instances ?? []).filter((entry) => entry.minecraft && versionFamily(entry.minecraft) === family) : [];
-  // Clover suit la version du serveur, celle de l'instance Clover Games.
-  const shown = personal ? input.minecraft : (serverVersion ?? input.minecraft);
-  // Clover ne se propose que sur la version du serveur ; ailleurs, on revient à Vanilla.
-  // Une préversion de la même famille ne suffit pas : les mods Clover visent la version sortie.
-  const release = versions.find((entry) => entry.id === input.minecraft)?.release === true;
-  const cloverAllowed = Boolean(release && serverVersion && input.minecraft && versionFamily(input.minecraft) === versionFamily(serverVersion));
-  const kinds = KIND_ORDER.filter((kind) => kind !== "clover" || cloverAllowed);
+  const kinds = KIND_ORDER.filter((kind) => kind !== "clover" || release);
+  const hintFor = (kind: InstanceKind) =>
+    kind === "clover" && (input.minecraft !== serverVersion || (type === "clover" && !managed))
+      ? `Client Clover pour Minecraft ${input.minecraft}, sans les mods du serveur. Les fonctions disponibles dépendent de la version.`
+      : KINDS[kind].hint;
+
   useEffect(() => {
-    if (versions.length && input.minecraft && !cloverAllowed && input.kind === "clover") setInput((current) => ({ ...current, kind: "vanilla" }));
-  }, [input.minecraft, input.kind, cloverAllowed, versions.length]);
+    if (versions.length && !release && input.kind === "clover") {
+      setInput((current) => ({ ...current, kind: "vanilla", cloverMod: false }));
+    }
+  }, [input.kind, release, versions.length]);
 
   const submit = async () => {
+    if (!resolved) return;
     setBusy(true);
     setError(null);
     try {
-      await onSave(draft.id, { ...input, cloverMod: personal && release && !!input.cloverMod, name: input.name.trim() || fallbackName });
+      await onSave(draft.id, { ...resolved, name: input.name.trim() || fallbackName });
     } catch (reason) {
       setError(String(reason));
       setBusy(false);
@@ -212,14 +222,14 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
     >
       {/* Illustration de la version choisie, qui change avec elle. */}
       <header className="relative h-52 shrink-0 overflow-hidden border-b border-border bg-sunken">
-        <VersionArt version={shown} />
+        <VersionArt version={input.minecraft} />
         <div aria-hidden className="absolute inset-0 bg-linear-to-t from-card from-8% via-card/55 via-40% to-transparent to-75%" />
         <button type="button" onClick={onClose} aria-label="Fermer" className="absolute top-3 right-3 grid size-8 place-items-center rounded-lg bg-black/55 text-white/80 transition-colors hover:bg-black/75 hover:text-white">
           <X className="size-4" aria-hidden />
         </button>
         <div className="absolute inset-x-6 bottom-4 flex flex-col items-start gap-2">
-          <span key={shown ?? ""} className="mc-frame bg-black/60 px-2 py-0.5 font-pixel text-[12px] text-white [--mc-radius:6px] motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-left-2 motion-safe:duration-300">
-            {personal ? (input.minecraft ? `Minecraft ${input.minecraft}` : "Minecraft") : `Clover Games${shown ? ` · ${shown}` : ""}`}
+          <span key={input.minecraft ?? ""} className="mc-frame bg-black/60 px-2 py-0.5 font-pixel text-[12px] text-white [--mc-radius:6px] motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-left-2 motion-safe:duration-300">
+            {managed ? `Clover Games · ${input.minecraft}` : input.minecraft ? `Minecraft ${input.minecraft}` : "Minecraft"}
           </span>
           <h2 id="instance-panel-title" className="font-display text-[28px] leading-none text-white mc-text-shadow">{draft.id ? "Modifier l'instance" : "Nouvelle instance"}</h2>
           <p className="text-xs text-white/75">{draft.id ? input.name || fallbackName : "Le jeu se télécharge au premier lancement."}</p>
@@ -287,19 +297,19 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
           <span
             aria-hidden
             className="pointer-events-none absolute inset-y-1 left-1 rounded-md bg-primary/15 ring-1 ring-primary/45 ring-inset transition-transform duration-300 ease-out motion-reduce:transition-none"
-            style={{ width: `calc((100% - 0.5rem) / ${kinds.length})`, transform: `translateX(${Math.max(0, kinds.indexOf(input.kind)) * 100}%)` }}
+            style={{ width: `calc((100% - 0.5rem) / ${kinds.length})`, transform: `translateX(${Math.max(0, kinds.indexOf(type)) * 100}%)` }}
           />
           {kinds.map((kind) => {
-            const { label, hint, Icon } = KINDS[kind];
-            const active = input.kind === kind;
+            const { label, Icon } = KINDS[kind];
+            const active = type === kind;
             return (
               <button
                 key={kind}
                 type="button"
                 role="radio"
                 aria-checked={active}
-                title={hint}
-                onClick={() => patch({ kind, cloverMod: kind !== "clover" && input.cloverMod })}
+                title={hintFor(kind)}
+                onClick={() => !active && patch({ kind, cloverMod: ownLoader(kind) && !!input.cloverMod })}
                 className={cn(
                   "relative flex flex-col items-center gap-1 rounded-md px-1 py-2 text-[11px] font-semibold transition-colors",
                   active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
@@ -311,46 +321,44 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
             );
           })}
         </div>
-        <p key={input.kind} className="text-[11px] leading-snug text-muted-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
-          {KINDS[input.kind].hint}
+        <p key={type} className="text-[11px] leading-snug text-muted-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
+          {hintFor(type)}
         </p>
       </div>
 
-      {personal && (
-        <div className="flex flex-col gap-2">
-          <span className="flex items-center justify-between text-xs font-semibold">
-            Version de Minecraft
-            <label className="flex items-center gap-2 font-normal text-muted-foreground">
-              <Switch checked={snapshots} onCheckedChange={setSnapshots} aria-label="Afficher les snapshots" className="scale-90" />
-              Snapshots
-            </label>
-          </span>
-          <div className="flex items-center">
-            <Select value={input.minecraft ?? ""} onValueChange={(minecraft) => minecraft && patch({ minecraft })} disabled={versions.length === 0}>
-              <SelectTrigger aria-label="Version de Minecraft" className="flex-1">
-                <SelectValue placeholder={error ? "Versions indisponibles" : "Chargement…"} />
-              </SelectTrigger>
-              <SelectContent>
-                {groupVersions(choices, [], true).map((group) => (
-                  <SelectGroup key={group.id}>
-                    <SelectLabel>Minecraft {group.id}</SelectLabel>
-                    {group.versions.map((id) => (
-                      <SelectItem key={id} value={id}>
-                        {id}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          {size?.minecraft === input.minecraft && (
-            <p className="text-[11px] text-muted-foreground" aria-live="polite">
-              {size.bytes === null ? "Calcul du téléchargement…" : size.bytes === 0 ? "Déjà téléchargée : prête à lancer." : `Environ ${formatDownload(size.bytes)} à télécharger au premier lancement.`}
-            </p>
-          )}
+      <div className="flex flex-col gap-2">
+        <span className="flex items-center justify-between text-xs font-semibold">
+          Version de Minecraft
+          <label className="flex items-center gap-2 font-normal text-muted-foreground">
+            <Switch checked={snapshots} onCheckedChange={setSnapshots} aria-label="Afficher les snapshots" className="scale-90" />
+            Snapshots
+          </label>
+        </span>
+        <div className="flex items-center">
+          <Select value={input.minecraft ?? ""} onValueChange={(minecraft) => minecraft && patch({ minecraft })} disabled={versions.length === 0}>
+            <SelectTrigger aria-label="Version de Minecraft" className="flex-1">
+              <SelectValue placeholder={error ? "Versions indisponibles" : "Chargement…"} />
+            </SelectTrigger>
+            <SelectContent>
+              {groupVersions(choices, [], true).map((group) => (
+                <SelectGroup key={group.id}>
+                  <SelectLabel>Minecraft {group.id}</SelectLabel>
+                  {group.versions.map((id) => (
+                    <SelectItem key={id} value={id}>
+                      {id}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      )}
+        {!managed && size?.minecraft === input.minecraft && (
+          <p className="text-[11px] text-muted-foreground" aria-live="polite">
+            {size.bytes === null ? "Calcul du téléchargement…" : size.bytes === 0 ? "Déjà téléchargée : prête à lancer." : `Environ ${formatDownload(size.bytes)} à télécharger au premier lancement.`}
+          </p>
+        )}
+      </div>
 
       {ownLoader(input.kind) && (
         <div className="flex flex-col gap-2">
@@ -384,7 +392,14 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
         />
       </label>
 
-      {personal && release && <ClientModSwitch kind={input.kind} checked={!!input.cloverMod} disabled={busy} onChange={(cloverMod) => patch({ cloverMod })} />}
+      {resolved && !managed && release && (
+        <ClientModSwitch
+          kind={resolved.kind}
+          checked={!!resolved.cloverMod}
+          disabled={busy}
+          onChange={(cloverMod) => patch({ kind: resolved.kind, cloverMod })}
+        />
+      )}
 
       <div className="flex items-start justify-between gap-6 border-t border-border pt-4">
         <label htmlFor="instance-separate" className="flex flex-col gap-0.5 text-sm">
@@ -413,10 +428,10 @@ function Form({ draft, onClose, onSave, existing, serverVersion, onImportModpack
         </Select>
       </div>
 
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-xs text-error">{error}</p>}
       </div>
 
-      <footer className="flex justify-end gap-2 border-t border-border bg-[#17150f] px-6 py-4">
+      <footer className="flex justify-end gap-2 border-t border-border bg-background px-6 py-4">
         <button type="button" onClick={onClose} className={secondaryButton}>
           Annuler
         </button>

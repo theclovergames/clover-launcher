@@ -1,15 +1,14 @@
-import { ArrowUpRight, Ban, Check, CircleAlert, Clock, Play, RotateCcw, Send, UserMinus, UserPlus, UserRoundX, X } from "lucide-react";
+import { Award, Gamepad2, ArrowUpRight, Ban, Check, CircleAlert, Clock, Play, RotateCcw, Send, UserMinus, UserPlus, UserRoundX, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useState } from "react";
 
 import { CharacterColumn } from "@/components/CharacterColumn";
 import { EmptyState } from "@/components/EmptyState";
 import { blockConfirmation } from "@/components/FriendMenu";
-import { LevelBlock, longDate, type Mode, ModeTiles, ModeTilesSkeleton, Playtime, RecentAchievements, Section, Skeleton, useModeTiles } from "@/components/PlayerStats";
+import { LevelBlock, longDate, type Mode, ModeTiles, ModeTilesSkeleton, PlayerRank, Playtime, RecentAchievements, Section, Skeleton, useModeTiles } from "@/components/PlayerStats";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { ago, findMode, joinableMode } from "@/lib/friends";
-import { rankBadge } from "@/lib/ranks";
 import { SITE_URL } from "@/lib/site";
 import { type Confirmation, ConfirmDialog } from "@/screens/Dialogs";
 import type { ChatFriend, OtherPlayer, PlayerLook, Relation, SkinLook } from "@/types";
@@ -292,12 +291,9 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
     <main className="flex min-h-0 flex-1">
       <CharacterColumn
         label={`Personnage de ${shownName}`}
-        name={shownName}
         skinLabel={`Aperçu 3D du skin de ${shownName}`}
         look={skinLook(shownName, look?.name === name ? look.look : undefined)}
         animate={animateSkin}
-        tints={tiles.flatMap((tile) => (tile.art ? [{ id: tile.id, src: tile.art }] : []))}
-        tint={selected?.id ?? null}
         top={
           presence?.online ? (
             <span className="flex items-center gap-2 rounded-lg bg-black/45 px-3 py-1.5 text-xs font-semibold backdrop-blur-sm">
@@ -318,26 +314,11 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
         <LevelBlock data={data} loading={loading} own={false} />
       </CharacterColumn>
 
-      <div className="min-w-0 flex-1 overflow-y-auto px-8 pt-7 pb-10">
+      <div className="min-w-0 flex-1 overflow-y-auto page-body">
         <header className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h1 className="font-display text-[34px] leading-none">{shownName}</h1>
-            {data?.rank ? (
-              rankBadge(data.rank.id) ? (
-                <img src={rankBadge(data.rank.id)!} alt={`Grade ${data.rank.label}`} title={`Grade en jeu : ${data.rank.label}`} draggable={false} className="pixelated h-6 w-auto" />
-              ) : (
-                <span className="rounded-md border border-border bg-secondary px-2 py-0.5 text-xs font-bold">{data.rank.label}</span>
-              )
-            ) : (
-              data?.grade && (
-                <span
-                  className="rounded-md border px-2 py-0.5 text-xs font-bold"
-                  style={{ color: data.grade.color, borderColor: `${data.grade.color}55`, backgroundColor: `${data.grade.color}1f` }}
-                >
-                  {data.grade.label}
-                </span>
-              )
-            )}
+            <h1 className="page-title">{shownName}</h1>
+            <PlayerRank data={data} />
             {relation === "friend" && <span className="rounded-md bg-primary/12 px-2 py-0.5 text-xs font-bold text-primary">Ami</span>}
           </div>
           {presence?.firstSeen && (
@@ -374,7 +355,7 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
         </header>
 
         {error && (
-          <div role="alert" className="mt-6 flex items-center gap-2.5 rounded-lg border border-[#ffb3b0]/25 bg-[#ffb3b0]/[0.07] px-3 py-2 text-sm text-[#ffb3b0]">
+          <div role="alert" className="mt-6 flex items-center gap-2.5 rounded-lg border border-error/25 bg-error/[0.07] px-3 py-2 text-sm text-error">
             <CircleAlert className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1">Profil indisponible. {error}</span>
             <button type="button" onClick={load} className="flex shrink-0 items-center gap-1 font-semibold underline-offset-2 hover:underline">
@@ -387,19 +368,19 @@ export function PlayerScreen({ name, modes, friend, animateSkin, playBusy, onPla
         {newcomer && <p className="mt-6 text-sm text-muted-foreground">{shownName} n'a pas encore de statistiques sur Clover Games.</p>}
 
         {!error && (loading || tiles.length > 0) && (
-          <Section title="Modes de jeu" className="mt-8">
+          <Section icon={Gamepad2} title="Modes de jeu" className="mt-6">
             {loading ? <ModeTilesSkeleton /> : <ModeTiles tiles={tiles} selected={selected} onPick={pick} own={false} />}
           </Section>
         )}
 
         {!error && !newcomer && (
-          <div className="mt-9 grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-x-8 gap-y-9">
+          <div className="mt-7 grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-x-6 gap-y-7">
             {(loading || data?.playtime) && (
-              <Section title="Temps de jeu">{loading ? <Skeleton className="h-[176px]" /> : data?.playtime && <Playtime playtime={data.playtime} modes={modes} selected={selected} />}</Section>
+              <Section icon={Clock} title="Temps de jeu">{loading ? <Skeleton className="h-[176px]" /> : data?.playtime && <Playtime playtime={data.playtime} modes={modes} selected={selected} />}</Section>
             )}
             {(loading || data?.achievements) && (
               <Section
-                title="Succès"
+                icon={Award} title="Succès"
                 aside={
                   data?.achievements && (
                     <span className="text-xs text-muted-foreground">

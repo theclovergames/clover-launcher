@@ -34,6 +34,9 @@ test("l'accès Internet explique la connexion directe, le code d'invitation et p
 
 test("l'éditeur ouvre les fichiers de configuration, pas les jar ni les mondes", () => {
   assert.equal(editorLanguage("server.properties"), "properties");
+  assert.equal(editorLanguage("start.bat"), "batch");
+  assert.equal(editorLanguage("start.cmd"), "batch");
+  assert.equal(editorLanguage("start.sh"), "shell");
   assert.equal(editorLanguage("paper-global.YML"), "yaml");
   assert.equal(editorLanguage("whitelist.json"), "json");
   assert.equal(editorLanguage("latest.log"), "plain");

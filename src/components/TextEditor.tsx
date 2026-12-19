@@ -6,19 +6,20 @@ import { properties } from "@codemirror/legacy-modes/mode/properties";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { EditorState, type Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 
+import { serverEditor } from "@/lib/editor-shortcuts";
 import type { EditorLanguage } from "@/lib/servers";
 
 const LANGUAGES: Record<EditorLanguage, () => Extension> = {
-  properties: () => StreamLanguage.define(properties),
+  properties: () => StreamLanguage.define({ ...properties, languageData: { commentTokens: { line: "#" } } }),
   yaml: () => yaml(),
   json: () => json(),
   toml: () => StreamLanguage.define(toml),
   shell: () => StreamLanguage.define(shell),
+  batch: () => StreamLanguage.define({ ...shell, languageData: { commentTokens: { line: "REM" } } }),
   javascript: () => StreamLanguage.define(javascript),
   plain: () => [],
 };
@@ -61,24 +62,35 @@ const highlight = HighlightStyle.define([
  * Éditeur de code (CodeMirror) : numéros de ligne, coloration, recherche (Ctrl/Cmd+F), annulation,
  * repli des blocs. Ctrl/Cmd+S appelle `onSave`. Les fins de ligne Windows (CRLF) sont conservées.
  */
-export function TextEditor({ initial, language, onChange, onSave }: { initial: string; language: EditorLanguage; onChange: (text: string) => void; onSave: () => void }) {
+export function TextEditor({ initial, language, onChange, onSave, onShortcuts }: {
+  initial: string;
+  language: EditorLanguage;
+  onChange: (text: string) => void;
+  onSave: () => void;
+  onShortcuts: () => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
-  const callbacks = useRef({ onChange, onSave });
-  callbacks.current = { onChange, onSave };
+  const callbacks = useRef({ onChange, onSave, onShortcuts });
+  callbacks.current = { onChange, onSave, onShortcuts };
 
   useEffect(() => {
+    const separator = initial.includes("\r\n") ? "\r\n" : "\n";
     const view = new EditorView({
       parent: host.current!,
       state: EditorState.create({
         doc: initial,
         extensions: [
-          keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (callbacks.current.onSave(), true) }]),
-          basicSetup,
+          serverEditor({
+            onSave: () => callbacks.current.onSave(),
+            onShortcuts: () => callbacks.current.onShortcuts(),
+          }),
           theme,
+          EditorView.contentAttributes.of({ "aria-label": "Contenu du fichier", "aria-description": "Échap puis Tab pour quitter l’éditeur." }),
           syntaxHighlighting(highlight),
           LANGUAGES[language](),
-          EditorState.lineSeparator.of(initial.includes("\r\n") ? "\r\n" : "\n"),
-          EditorView.updateListener.of((update) => update.docChanged && callbacks.current.onChange(update.state.doc.toString())),
+          EditorView.updateListener.of(({ docChanged, state }) => {
+            if (docChanged) callbacks.current.onChange(state.doc.sliceString(0, state.doc.length, separator));
+          }),
         ],
       }),
     });

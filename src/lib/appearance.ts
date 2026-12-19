@@ -1,30 +1,24 @@
-/**
- * Choix d'apparence : couleur principale (boutons, sélections, barres) et décor de l'accueil, dont
- * les ciels reprennent les teintes du bandeau du site (`siteweb/src/components/layout/PageHero.tsx`).
- */
+/** Les boutons et le fond de l’accueil ont chacun leur palette. */
 
 export const ACCENTS = {
-  emerald: { label: "Émeraude", color: "#52a96c" },
-  diamond: { label: "Diamant", color: "#4cc3cf" },
-  lapis: { label: "Lapis", color: "#6b8ff0" },
-  amethyst: { label: "Améthyste", color: "#a68ae6" },
-  cherry: { label: "Cerisier", color: "#e88fbd" },
-  copper: { label: "Cuivre", color: "#e0894f" },
+  emerald: { label: "Émeraude", color: "var(--emerald)" },
+  diamond: { label: "Diamant", color: "var(--diamond)" },
+  lapis: { label: "Lapis", color: "var(--lapis)" },
+  amethyst: { label: "Améthyste", color: "var(--amethyst)" },
+  cherry: { label: "Cerisier", color: "var(--cherry)" },
+  copper: { label: "Cuivre", color: "var(--copper)" },
 } as const;
 
 export type Accent = keyof typeof ACCENTS;
 
-/**
- * Décors de l'accueil. `bg` et `glow` : palette du ciel, reprise des teintes du bandeau du site.
- * `world` : `overworld` suit l'heure, la météo et la température ; le Nether et l'End ont leur propre
- * ciel, sans soleil ni météo, comme en jeu. Le paysage et ses mobs sont dessinés par `SkyScenes`.
- */
+/** Le haut du ciel sert aussi de couleur de repli derrière les textes blancs. */
 export const SCENES = {
-  forest: { label: "Forêt", world: "overworld", bg: "from-[#1d5a35] via-[#2f7d4c] to-[#16452b]", glow: "bg-[#9be38f]/15" },
-  village: { label: "Village", world: "overworld", bg: "from-[#113552] via-[#1d5a80] to-[#0d2a42]", glow: "bg-[#8fd3f5]/15" },
-  desert: { label: "Désert", world: "overworld", bg: "from-[#5e3f0f] via-[#9a6a1c] to-[#4a310b]", glow: "bg-[#f5d27a]/20" },
-  nether: { label: "Nether", world: "nether", bg: "from-[#551818] via-[#853025] to-[#3f1212]", glow: "bg-[#f59a7a]/15" },
-  end: { label: "End", world: "end", bg: "from-[#1c1638] via-[#302760] to-[#130f28]", glow: "bg-[#9d8cf0]/15" },
+  forest: { label: "Forêt", color: "#31574e", horizon: "#a9d8b7", ridge: "#356864", shore: "#102e2a", sun: "#ffedb9" },
+  lagoon: { label: "Lagon", color: "#265d70", horizon: "#93e2e4", ridge: "#27718b", shore: "#0c2e44", sun: "#fff1bd" },
+  slate: { label: "Ardoise", color: "#414b5e", horizon: "#b1c9df", ridge: "#526484", shore: "#1a243a", sun: "#edf7ff" },
+  iris: { label: "Iris", color: "#544978", horizon: "#e5b4db", ridge: "#725e9b", shore: "#221c42", sun: "#ffddd8" },
+  berry: { label: "Baie", color: "#764562", horizon: "#ffa897", ridge: "#a35673", shore: "#371d36", sun: "#ffe6b5" },
+  clay: { label: "Argile", color: "#79503d", horizon: "#ffcb81", ridge: "#a45940", shore: "#391e20", sun: "#fff4b8" },
 } as const;
 
 export type Scene = keyof typeof SCENES;
@@ -89,8 +83,5 @@ export function moonPhase(date: Date) {
 export const reducedMotion = () => document.documentElement.classList.contains("reduce-motion") || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Valeur enregistrée inconnue (réglage d'une version plus récente) : celle par défaut. */
-/** Teintes du ciel des versions précédentes, chacune vers le décor le plus proche. */
-const LEGACY_TONES: Record<string, Scene> = { ocean: "village", iron: "village", gold: "desert", amethyst: "end", obsidian: "end", cherry: "forest" };
-const own = (record: object, key: string) => Object.prototype.hasOwnProperty.call(record, key);
-export const sceneOf = (value = ""): Scene => (own(SCENES, value) ? (value as Scene) : own(LEGACY_TONES, value) ? LEGACY_TONES[value] : "forest");
+export const sceneOf = (value = ""): Scene => Object.prototype.hasOwnProperty.call(SCENES, value) ? value as Scene : "forest";
 export const accent = (value: string | undefined): Accent => (value && value in ACCENTS ? (value as Accent) : "emerald");

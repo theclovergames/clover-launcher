@@ -1,6 +1,7 @@
-import { Copy, FileUp, Plus, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
+import { Clover, Puzzle, Copy, FileUp, Plus, RefreshCw, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 
+import { SectionTitle } from "@/components/Page";
 import { EmptyState } from "@/components/EmptyState";
 import { ModIcon } from "@/components/ModIcon";
 import { SearchField } from "@/components/SearchField";
@@ -200,9 +201,9 @@ function DependencyWarnings({ mods, onRepair }: { mods: PersonalMod[]; onRepair:
 
 /** Fond d'une carte de mod : bouton qui ouvre sa page, ou simple fond s'il n'en a pas. */
 function CardBack({ name, onOpen, className }: { name: string; onOpen?: () => void; className?: string }) {
-  const base = cn("absolute inset-0 rounded-lg border border-border bg-card", className);
+  const base = cn("absolute inset-0 panel", className);
   return onOpen ? (
-    <button type="button" onClick={onOpen} aria-label={`Ouvrir la page de ${name}`} className={cn(base, "transition-colors hover:bg-card-hover")} />
+    <button type="button" onClick={onOpen} aria-label={`Ouvrir la page de ${name}`} className={cn(base, "transition-colors hover:border-primary/60 hover:bg-card-hover")} />
   ) : (
     <span aria-hidden className={base} />
   );
@@ -213,12 +214,12 @@ function Catalogue({ catalogue, visible, minecraftVersion, onToggle, onOpen, onR
   return (
     <section aria-labelledby="mods-catalogue" className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="mods-catalogue" className="flex flex-wrap items-baseline gap-x-3 font-display text-xl">
-          Catalogue Clover
-          <span className="font-sans text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-col gap-1">
+          <SectionTitle id="mods-catalogue" icon={Clover}>Catalogue Clover</SectionTitle>
+          <p className="text-xs text-muted-foreground">
             {on} activé{on > 1 ? "s" : ""} · vérifiés par l'équipe Clover Games, mis à jour avec le serveur
-          </span>
-        </h2>
+          </p>
+        </div>
         {onRestore && (
           <button type="button" className={secondaryButton} onClick={onRestore}>
             <RotateCcw className="size-4" aria-hidden />Reprendre les mods recommandés
@@ -226,7 +227,7 @@ function Catalogue({ catalogue, visible, minecraftVersion, onToggle, onOpen, onR
         )}
       </div>
       {visible.filter((mod) => mod.category === "client").map((mod) => (
-        <div key={mod.id} className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-4 py-3">
+        <div key={mod.id} className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 panel px-4 py-3">
           <strong className="text-sm">{mod.name}</strong>
           <span className="text-xs text-muted-foreground">{mod.version}</span>
           <span className="ml-auto text-xs text-primary">Inclus à chaque lancement</span>
@@ -301,13 +302,13 @@ function Personal({ personal, visible, error, onRetry, minecraftVersion, onToggl
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="mods-personal" className="flex items-baseline gap-3 font-display text-xl">
-          {titled ? "Tes mods" : "Mods"}
-          <span className="font-sans text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-col gap-1">
+          <SectionTitle id="mods-personal" icon={Puzzle}>{titled ? "Tes mods" : "Mods"}</SectionTitle>
+          <p className="text-xs text-muted-foreground">
             {list.length} mod{list.length > 1 ? "s" : ""}
             {blocked > 0 && ` · ${blocked} ne peu${blocked > 1 ? "vent" : "t"} pas être chargé${blocked > 1 ? "s" : ""} en ${minecraftVersion}`}
-          </span>
-        </h2>
+          </p>
+        </div>
         <div className="ml-auto flex gap-2">
           {updates > 0 && updates === visible.filter(hasModUpdate).length && (
             <button
@@ -379,7 +380,7 @@ function Personal({ personal, visible, error, onRetry, minecraftVersion, onToggl
             const state = modState(mod);
             return (
               <li key={mod.id} className="relative flex items-center gap-4 px-4 py-3">
-                <CardBack name={mod.name} onOpen={mod.projectId ? () => onOpen({ list: "personal", id: mod.id }) : undefined} className={cn(state === "unavailable" && "bg-[#17150f]")} />
+                <CardBack name={mod.name} onOpen={mod.projectId ? () => onOpen({ list: "personal", id: mod.id }) : undefined} className={cn(state === "unavailable" && "bg-background")} />
                 <Switch className="relative" id={`personal-${mod.id}`} aria-label={mod.name} checked={state === "enabled"} disabled={state === "unavailable"} onCheckedChange={(checked) => onTogglePersonal(mod.id, checked)} />
                 <ModIcon src={mod.icon} className={cn("pointer-events-none relative", state === "unavailable" && "opacity-60")} />
                 <div className={cn("relative flex min-w-0 flex-1 flex-col gap-0.5", mod.projectId && "pointer-events-none")}>
@@ -414,7 +415,7 @@ function Personal({ personal, visible, error, onRetry, minecraftVersion, onToggl
                   onClick={() => onAsk(removal(mod, onRemovePersonal))}
                   aria-label={`Supprimer ${mod.name}`}
                   title="Supprimer"
-                  className="relative grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive"
+                  className="relative grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-error"
                 >
                   <Trash2 className="size-4" aria-hidden />
                 </button>
@@ -512,7 +513,7 @@ export function ModDetail({
                   }),
                 )
               }
-              className={cn(secondaryButton, "hover:text-destructive")}
+              className={cn(secondaryButton, "hover:text-error")}
             >
               <Trash2 className="size-4" aria-hidden />
               Supprimer
@@ -531,7 +532,7 @@ export function ModDetail({
 
 function PageSwitch({ id, on, disabled, onChange }: { id: string; on: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <label htmlFor={`page-${id}`} className="ml-2 flex items-center gap-2.5 text-[13px] font-semibold">
+    <label htmlFor={`page-${id}`} className="ml-2 flex items-center gap-2.5 py-2 pr-3 text-[13px] font-semibold">
       {on ? "Activé" : "Désactivé"}
       <Switch id={`page-${id}`} checked={on} disabled={disabled} onCheckedChange={onChange} />
     </label>

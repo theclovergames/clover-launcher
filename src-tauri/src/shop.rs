@@ -1,7 +1,7 @@
 //! Boutique du serveur pour la page Boutique, lue sur le site : catalogue public
 //! (`/api/launcher/shop`, mis en cache par le site), fiche d'un produit, puis, avec le jeton du
 //! site, les soldes de crédits et de pièces du joueur, ce qu'il ne peut pas acheter, et les
-//! paiements. Les euros passent par Stripe dans le navigateur (le launcher ne voit jamais une
+//! paiements. Les euros passent par Stripe dans une fenêtre isolée (le launcher ne voit jamais une
 //! carte) ; les crédits (monnaie achetée en euros) et les pièces (gagnées en jeu) se dépensent ici.
 //! Réponses réduites à ce qui s'affiche : textes bornés, adresses en https seulement, identifiants
 //! sûrs pour une adresse.
@@ -40,7 +40,7 @@ const CONTENT_MAX: usize = 200_000;
 const PRICE_MAX: u64 = 10_000_000;
 /// Prix en crédits ou en pièces, borné de même.
 const AMOUNT_MAX: u64 = PRICE_MAX * 1000;
-const STRIPE_CHECKOUT: &str = "https://checkout.stripe.com/";
+mod checkout;
 
 const UNAVAILABLE: &str = "La boutique n'est pas encore disponible dans le launcher.";
 const UNREACHABLE: &str = "Boutique injoignable : vérifie ta connexion.";
@@ -381,22 +381,28 @@ fn purchase(product: &str, gift: Option<&str>) -> Result<Value, String> {
     Ok(serde_json::json!({ "productId": product, "gift": gift }))
 }
 
-/// Page de paiement Stripe créée par le site, à ouvrir dans le navigateur ; rien d'autre n'est
-/// accepté.
-fn checkout_url(body: &str) -> Result<String, String> {
+/// Page de paiement Stripe créée par le site.
+fn checkout_url(body: &str) -> Result<url::Url, String> {
     #[derive(Deserialize)]
     struct Response {
         url: String,
     }
-    let url = decode::<Response>(body)?.url;
-    https(Some(url)).filter(|url| url.starts_with(STRIPE_CHECKOUT)).ok_or_else(|| "Paiement refusé : adresse de paiement inattendue.".to_owned())
+    checkout::parse(&decode::<Response>(body)?.url)
 }
 
 #[tauri::command]
-pub async fn shop_checkout(product: String, gift: Option<String>, current: State<'_, CurrentSession>, tokens: State<'_, SiteTokens>) -> Result<String, String> {
+pub async fn shop_checkout(
+    app: tauri::AppHandle,
+    product: String,
+    gift: Option<String>,
+    browser: Option<bool>,
+    current: State<'_, CurrentSession>,
+    tokens: State<'_, SiteTokens>,
+) -> Result<checkout::Outcome, String> {
+    let _guard = checkout::reserve(&app)?;
     let payload = purchase(&product, gift.as_deref())?;
     let body = signed(&current, &tokens, |http, base| http.post(format!("{base}/api/launcher/shop/checkout")).json(&payload)).await?;
-    checkout_url(&body)
+    checkout::open(&app, checkout_url(&body)?, browser.unwrap_or(false)).await
 }
 
 /// Paiement dans une monnaie du jeu : `path` est la route du site qui la débite.
@@ -469,7 +475,7 @@ mod tests {
         assert!(purchase("vip", Some("")).is_ok_and(|body| body["gift"].is_null()));
         assert!(purchase("vip", Some("Kan name")).is_err());
         assert!(purchase("../vip", None).is_err());
-        assert_eq!(checkout_url(r#"{"schema":1,"url":"https://checkout.stripe.com/c/pay/cs_test_a1"}"#).unwrap(), "https://checkout.stripe.com/c/pay/cs_test_a1");
+        assert_eq!(checkout_url(r#"{"schema":1,"url":"https://checkout.stripe.com/c/pay/cs_test_a1"}"#).unwrap().as_str(), "https://checkout.stripe.com/c/pay/cs_test_a1");
         assert!(checkout_url(r#"{"schema":1,"url":"https://checkout.stripe.com.evil.example/c"}"#).is_err());
         assert!(checkout_url(r#"{"schema":1,"url":"https://evil.example/?https://checkout.stripe.com/"}"#).is_err());
     }

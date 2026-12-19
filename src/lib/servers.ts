@@ -127,11 +127,11 @@ const TEXT_EXTENSIONS: Record<string, EditorLanguage> = {
   yml: "yaml", yaml: "yaml",
   json: "json", json5: "json", mcmeta: "json",
   toml: "toml",
-  sh: "shell", bat: "shell", cmd: "shell",
+  sh: "shell", bat: "batch", cmd: "batch",
   js: "javascript",
   txt: "plain", log: "plain", md: "plain", csv: "plain", snbt: "plain", sk: "plain",
 };
-export type EditorLanguage = "properties" | "yaml" | "json" | "toml" | "shell" | "javascript" | "plain";
+export type EditorLanguage = "properties" | "yaml" | "json" | "toml" | "shell" | "batch" | "javascript" | "plain";
 
 /** Langage de l'éditeur pour ce nom de fichier, `null` s'il ne s'ouvre pas dans le launcher. */
 export function editorLanguage(name: string): EditorLanguage | null {

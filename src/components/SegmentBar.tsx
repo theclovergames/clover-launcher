@@ -42,7 +42,7 @@ export function SegmentBar({ value, className, children, ...props }: ComponentPr
       {box && (
         <span
           aria-hidden
-          className="mc-bevel pointer-events-none absolute top-0 left-0 bg-secondary"
+          className="mc-bevel pointer-events-none absolute top-0 left-0 bg-selection [--mc-radius:8px]"
           // La transition de `mc-bevel` cède la place au glissement entre deux choix.
           style={{ width: box.width, height: box.height, translate: `${box.x}px ${box.y}px`, transition: box.animate ? "translate 220ms ease-out, width 220ms ease-out, height 220ms ease-out" : "none" }}
         />

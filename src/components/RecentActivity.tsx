@@ -1,4 +1,4 @@
-import { TrendingDown, TrendingUp } from "lucide-react";
+import { Clock, Flame, Gamepad2, TrendingDown, TrendingUp } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { formatDuration, recentActivityChart, type RecentActivityRange } from "@/lib/play-history";
@@ -41,7 +41,7 @@ export function RecentActivity({ sessions }: { sessions: PlaySession[] }) {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 short:gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-display text-[26px] leading-none">{total ? formatDuration(total) : "0 min"}</span>
@@ -77,7 +77,7 @@ export function RecentActivity({ sessions }: { sessions: PlaySession[] }) {
       </div>
 
       <div className="flex flex-col gap-1.5 pt-3">
-        <div className="relative h-20 tall:h-28" onMouseLeave={() => setHovered(null)}>
+        <div className="relative h-20 short:h-14 tall:h-24" onMouseLeave={() => setHovered(null)}>
           {/* Haut de l'échelle, discret ; la ligne de base porte les barres. */}
           <span aria-hidden className="absolute inset-x-0 top-0 border-t border-dashed border-border" />
           {weekly && <span aria-hidden className="absolute top-0 left-0 -translate-y-full pb-0.5 text-[10px] leading-none text-muted-foreground">Par semaine</span>}
@@ -106,7 +106,7 @@ export function RecentActivity({ sessions }: { sessions: PlaySession[] }) {
                 className="flex h-full cursor-default items-end justify-center outline-none"
               >
                 <span
-                  className={cn("w-full max-w-8 rounded-t-[4px] transition-[filter,box-shadow]", bar.seconds ? "bg-primary" : "bg-[#24201a]", shownIndex === index && "ring-1 ring-accent brightness-110")}
+                  className={cn("w-full max-w-8 rounded-t-[4px] transition-[filter,box-shadow]", bar.seconds ? "bg-primary" : "bg-secondary", shownIndex === index && "ring-1 ring-accent brightness-110")}
                   style={{ height: height(bar.seconds) }}
                 />
               </button>
@@ -138,15 +138,18 @@ export function RecentActivity({ sessions }: { sessions: PlaySession[] }) {
         </div>
       </div>
 
-      <dl className="grid grid-cols-3 gap-3 border-t border-border pt-3">
+      <dl className="grid grid-cols-3 gap-2 border-t border-border pt-3 short:pt-2">
         {[
-          ["Parties", played ? String(played) : "—"],
-          ["Série en cours", streak ? `${streak} jour${streak > 1 ? "s" : ""}` : "—"],
-          ["Plus longue", longest ? formatDuration(longest) : "—"],
-        ].map(([name, value]) => (
-          <div key={name} className="flex min-w-0 flex-col gap-0.5">
-            <dt className="truncate text-[10px] text-muted-foreground">{name}</dt>
-            <dd className="truncate text-sm font-semibold">{value}</dd>
+          { label: "Parties", icon: Gamepad2, tone: "text-primary", value: played ? String(played) : "—" },
+          { label: "Série", icon: Flame, tone: "text-[color:var(--copper)]", value: streak ? `${streak} jour${streak > 1 ? "s" : ""}` : "—" },
+          { label: "Plus longue", icon: Clock, tone: "text-accent", value: longest ? formatDuration(longest) : "—" },
+        ].map(({ label, icon: Icon, tone, value }) => (
+          <div key={label} className="flex min-w-0 flex-col gap-1">
+            <dt className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <Icon aria-hidden className={cn("size-3.5 shrink-0", tone)} />
+              <span className="truncate">{label}</span>
+            </dt>
+            <dd className="truncate text-sm font-bold">{value}</dd>
           </div>
         ))}
       </dl>

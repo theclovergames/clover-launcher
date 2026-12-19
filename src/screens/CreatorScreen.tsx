@@ -1,5 +1,6 @@
 import { UserRound, UsersRound } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
+import { EmptyState } from "@/components/EmptyState";
 import { ModIcon } from "@/components/ModIcon";
 import { Page } from "@/components/Page";
 import { ProjectResult } from "@/components/ProjectResult";
@@ -46,7 +47,7 @@ export function CreatorScreen({ creator, catalog, filter, onFilter, onOpen, onRe
           <button type="button" onClick={onRetry} className={secondaryButton}>Réessayer</button>
         </div>
       ) : projects.length === 0 ? (
-        <p className="mt-8 text-center text-sm text-muted-foreground">Aucun projet public dans les catégories de Découvrir.</p>
+        <EmptyState className="mt-5" title="Aucun projet public dans les catégories de Découvrir" />
       ) : (
         <>
           <Tabs className="mt-5" label="Types de projets du créateur" items={tabs} value={active} onChange={onFilter} />

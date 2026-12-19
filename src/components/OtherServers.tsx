@@ -48,7 +48,7 @@ export function OtherServers({ servers, onPlay, busy = false, onRename, onError 
               onClick={() => onPlay(server.address)}
               title={server.address}
               aria-label={`Jouer sur ${server.name} (${server.address})`}
-              className="group flex h-7 max-w-40 min-w-0 items-center gap-1.5 rounded-md border border-border bg-card pr-2 pl-1 text-xs font-semibold transition-colors enabled:hover:border-[#e9e3d4]/50 enabled:hover:bg-[#262119] disabled:cursor-default disabled:opacity-60"
+              className="group flex h-7 max-w-40 min-w-0 items-center gap-1.5 rounded-md border border-border bg-card pr-2 pl-1 text-xs font-semibold transition-colors enabled:hover:border-foreground/50 enabled:hover:bg-card-hover disabled:cursor-default disabled:opacity-60"
             >
               {server.icon ? (
                 <span className="relative size-5 shrink-0">

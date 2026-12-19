@@ -22,6 +22,7 @@
 }
 
 .sky-night-mob { position: relative; display: block; border: 0; padding: 0; background: transparent; line-height: 0; pointer-events: auto; cursor: pointer; }
+.sky-night-mob::before { content: ""; position: absolute; bottom: 0; left: 50%; translate: -50%; width: max(100%, 24px); height: max(100%, 24px); }
 .sky-night-mob:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
 .sky-night-mob:disabled { pointer-events: none; }
 .sky-night-body { display: block; transform-origin: 50% 100%; }

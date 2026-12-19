@@ -1,6 +1,7 @@
-import { Check, ChevronDown, FolderInput, FolderOpen, Globe, PackageOpen, PackageSearch, Pin, Plus, Puzzle, Settings2, Trash2 } from "lucide-react";
+import { Check, ChevronDown, FolderInput, FolderOpen, Globe, PackageOpen, PackageSearch, Pin, Plus, Puzzle, RotateCcw, Settings2, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { PageHeader, SectionTitle } from "@/components/Page";
 import { GameButton } from "@/components/GameButton";
 import { InstanceArt } from "@/components/InstanceArt";
 import { type InstanceActions, InstanceMenu } from "@/components/InstanceMenu";
@@ -13,7 +14,8 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { groupVersions, versionFamily, type VersionFamily } from "@/lib/game-versions";
-import { gameActive, instanceSummary } from "@/lib/instances";
+import { filterFamilies, filterInstances, type InstanceFilters, type VersionScope } from "@/lib/search-filters";
+import { gameActive, instanceSummary, KINDS } from "@/lib/instances";
 import { cn } from "@/lib/utils";
 import { versionImage } from "@/lib/version-art";
 import { type Confirmation, ConfirmDialog } from "@/screens/Dialogs";
@@ -80,9 +82,15 @@ const date = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long" })
 const iconButton = cn(secondaryButton, "w-9 px-0");
 const lastPlayed = (entry: InstanceEntry) => (entry.lastPlayed ? `Jouée le ${date.format(new Date(entry.lastPlayed * 1000))}` : "Jamais lancée");
 
+const initialFilters: InstanceFilters = { query: "", type: "all", state: "all", sort: "recent" };
+type VersionFilters = { query: string; scope: VersionScope };
+const initialVersions: VersionFilters = { query: "", scope: "all" };
+
 /** « Jouer » sur l'accueil lance l'instance choisie ici. */
 export function InstancesScreen(props: Props) {
   const { instances, selected, expert, playFor, onView, onCreate, onDelete, opened } = props;
+  const [filters, setFilters] = useState(initialFilters);
+  const [versionFilters, setVersionFilters] = useState(initialVersions);
   const [asking, setAsking] = useState<Confirmation | null>(null);
   const [exporting, setExporting] = useState<InstanceEntry | null>(null);
   const current = instances.find((entry) => entry.id === selected) ?? instances[0];
@@ -155,27 +163,27 @@ export function InstancesScreen(props: Props) {
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-10 pt-8 pb-6">
-        <header className="flex items-end justify-between gap-6">
-          <div className="flex flex-col gap-2">
-            <h1 className="font-display text-[30px] leading-none">Instances</h1>
-            <p className="text-sm text-muted-foreground">Une version de Minecraft avec ses mods, ses mondes et ses réglages.</p>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={props.onImport} className={secondaryButton} title="Instances du launcher officiel, de Modrinth App, Prism, MultiMC ou CurseForge">
-              <FolderInput className="size-4" aria-hidden />
-              Importer
-            </button>
-            <button type="button" onClick={() => props.onSearch("modpack")} className={secondaryButton}>
-              <PackageSearch className="size-4" aria-hidden />
-              Trouver un modpack
-            </button>
-            <button type="button" onClick={() => onCreate()} className={primaryButton}>
-              <Plus className="size-4" aria-hidden />
-              Nouvelle instance
-            </button>
-          </div>
-        </header>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto page-body">
+        <PageHeader
+          title="Instances"
+          subtitle="Une version de Minecraft avec ses mods, ses mondes et ses réglages."
+          actions={
+            <>
+              <button type="button" onClick={props.onImport} className={secondaryButton} title="Instances du launcher officiel, de Modrinth App, Prism, MultiMC ou CurseForge">
+                <FolderInput className="size-4" aria-hidden />
+                Importer
+              </button>
+              <button type="button" onClick={() => props.onSearch("modpack")} className={secondaryButton}>
+                <PackageSearch className="size-4" aria-hidden />
+                Trouver un modpack
+              </button>
+              <button type="button" onClick={() => onCreate()} className={primaryButton}>
+                <Plus className="size-4" aria-hidden />
+                Nouvelle instance
+              </button>
+            </>
+          }
+        />
 
         <Tabs
           label="Vue"
@@ -188,7 +196,9 @@ export function InstancesScreen(props: Props) {
           ]}
         />
 
-        {expert ? <Expert {...actions} /> : <Simple {...actions} />}
+        {expert
+          ? <Expert {...actions} filters={filters} onFilters={setFilters} />
+          : <Simple {...actions} filters={versionFilters} onFilters={setVersionFilters} />}
       </div>
 
       {!expert && current && <LaunchBar {...actions} current={current} />}
@@ -235,7 +245,7 @@ function ExportDialog({ entry, onExport, onClose }: { entry: InstanceEntry | nul
             </li>
           ))}
         </ul>
-        <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4">
+        <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-background px-6 py-4">
           <button type="button" onClick={onClose} className={secondaryButton}>
             Annuler
           </button>
@@ -284,8 +294,9 @@ const recent = (family: string) => /^\d/.test(family) && family.localeCompare("1
  * famille, que la barre du bas lance ; une version sans instance ouvre sa création. Le « + » d'une
  * carte qui a déjà ses instances en crée une autre de la même version.
  */
-function FamilyCard({ family, instances, active, running, playFor, menu, onSelect, onCreate }: Pick<Actions, "instances" | "running" | "playFor" | "menu" | "onSelect" | "onCreate"> & { family: VersionFamily; active: boolean }) {
-  const members = instances.filter((entry) => entry.minecraft && versionFamily(entry.minecraft) === family.id);
+function FamilyCard({ family, active, running, playFor, menu, onSelect, onCreate }: Pick<Actions, "running" | "playFor" | "menu" | "onSelect" | "onCreate"> & { family: VersionFamily & { members: InstanceEntry[] }; active: boolean }) {
+  const { members } = family;
+  const title = family.versions.length === 1 ? family.versions[0] : family.id;
   const clover = members.some((entry) => entry.kind === "clover");
   // La plus récemment jouée de la famille, pour qu'un clic reprenne là où on s'était arrêté.
   const pick = [...members].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0))[0];
@@ -300,7 +311,7 @@ function FamilyCard({ family, instances, active, running, playFor, menu, onSelec
         onClick={() => (pick ? onSelect(pick.id) : onCreate(family.versions[0]))}
         className={cn(
           "group relative flex h-full w-full flex-col overflow-hidden rounded-lg border-2 bg-card text-left transition-colors duration-300 hover:bg-card-hover",
-          active ? "border-primary" : "border-border hover:border-[#e9e3d4]/30",
+          active ? "border-primary" : "border-border hover:border-foreground/30",
         )}
       >
         <span className="relative block aspect-[16/10] overflow-hidden">
@@ -308,22 +319,22 @@ function FamilyCard({ family, instances, active, running, playFor, menu, onSelec
           {family.versions.length > 1 && (
             <span className="absolute bottom-2 left-2 flex items-center gap-1" title={family.versions.join(", ")}>
               {shownVersions.map((version) => (
-                <span key={version} className={cn("rounded px-1.5 py-0.5 font-pixel text-[10px] leading-none", used.has(version) ? "bg-primary text-primary-foreground" : "bg-[#14120f]/85 text-white/90")}>
+                <span key={version} className={cn("rounded px-1.5 py-0.5 font-pixel text-[10px] leading-none", used.has(version) ? "bg-primary text-primary-foreground" : "bg-canvas/85 text-white/90")}>
                   {version}
                 </span>
               ))}
-              {family.versions.length > 2 && <span className="rounded bg-[#14120f]/85 px-1.5 py-0.5 font-pixel text-[10px] leading-none text-white/70">+{family.versions.length - 2}</span>}
+              {family.versions.length > 2 && <span className="rounded bg-canvas/85 px-1.5 py-0.5 font-pixel text-[10px] leading-none text-white/70">+{family.versions.length - 2}</span>}
             </span>
           )}
         </span>
-        {members.some((entry) => running.includes(entry.id)) && <RunningBadge className="absolute top-2 left-2 bg-[#14120f]/85 px-2 py-0.5 text-[10px]" />}
+        {members.some((entry) => running.includes(entry.id)) && <RunningBadge className="absolute top-2 left-2 bg-canvas/85 px-2 py-0.5 text-[10px]" />}
         {active && (
           <span className="absolute top-2 right-2 grid size-7 place-items-center rounded-md bg-primary text-primary-foreground motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-50 motion-safe:duration-300">
             <Check className="size-4" strokeWidth={3} aria-hidden />
           </span>
         )}
         <span className={cn("flex h-8 items-end justify-between gap-2 px-3.5", pick && "pr-12")}>
-          <span className="font-pixel text-lg leading-none">{family.id}</span>
+          <span title={title} className="truncate font-pixel text-lg leading-none">{title}</span>
           {clover ? (
             <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold text-primary">Serveur</span>
           ) : (
@@ -346,8 +357,8 @@ function FamilyCard({ family, instances, active, running, playFor, menu, onSelec
         <button
           type="button"
           onClick={() => onCreate(family.versions[0])}
-          title={`Nouvelle instance en ${family.id}`}
-          aria-label={`Nouvelle instance en ${family.id}`}
+          title={`Nouvelle instance en ${title}`}
+          aria-label={`Nouvelle instance en ${title}`}
           className="absolute right-2.5 bottom-2.5 grid size-8 place-items-center rounded-md border border-border bg-sunken text-accent transition-colors hover:border-accent/60 hover:bg-card-hover"
         >
           <Plus className="size-4" strokeWidth={2.5} aria-hidden />
@@ -370,8 +381,9 @@ function FamilyCard({ family, instances, active, running, playFor, menu, onSelec
  * repliées, celles de la 1.15 à la 1.0 et celles d'avant (Bêta, Alpha), chacune dans sa grille.
  * Elles s'ouvrent d'office quand l'instance choisie y est.
  */
-function Simple(props: Actions) {
-  const { instances, current, viewing, services = api } = props;
+function Simple(props: Actions & { filters: VersionFilters; onFilters: (next: VersionFilters) => void }) {
+  const { instances, current, viewing, services = api, filters, onFilters } = props;
+  const filtered = !!filters.query.trim() || filters.scope !== "all";
   const [versions, setVersions] = useState<AvailableVersion[]>([]);
   const [failed, setFailed] = useState(false);
   const [older, setOlder] = useState(false);
@@ -396,7 +408,8 @@ function Simple(props: Actions) {
     };
   }, [services]);
 
-  const families = groupVersions(versions, instances.flatMap((entry) => (entry.minecraft ? [entry.minecraft] : [])), snapshots);
+  const allFamilies = groupVersions(versions, instances.flatMap((entry) => (entry.minecraft ? [entry.minecraft] : [])), snapshots);
+  const families = filterFamilies(allFamilies, instances, filters.query, filters.scope);
   const activeFamily = viewing ? versionFamily(viewing) : current?.minecraft && versionFamily(current.minecraft);
   const sections = [
     { title: "De la 1.15 à la 1.0", families: families.filter((family) => /^\d/.test(family.id) && !recent(family.id)) },
@@ -404,27 +417,46 @@ function Simple(props: Actions) {
   ].filter((section) => section.families.length > 0);
   const olderCount = sections.reduce((sum, section) => sum + section.families.length, 0);
   const olderOpen = older || sections.some((section) => section.families.some((family) => family.id === activeFamily));
-  const grid = (list: VersionFamily[], label: string) => (
+  const grid = (list: typeof families, label: string) => (
     <ul aria-label={label} className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
       {list.map((family) => (
-        <FamilyCard key={family.id} {...props} family={family} active={family.id === activeFamily} />
+        <FamilyCard key={family.id} {...props} family={family} active={viewing ? family.versions.includes(viewing) : family.members.some((entry) => entry.id === current?.id)} />
       ))}
     </ul>
   );
 
   return (
     <>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <p className="text-sm text-muted-foreground">
-          {failed ? "Liste des versions indisponible : seules tes instances sont affichées." : "Choisis la version à lancer. Le « + » d'une carte crée une autre instance de cette version."}
-        </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <SearchField
+          className="min-w-40 flex-1"
+          label="Rechercher une version ou une instance"
+          value={filters.query}
+          onChange={(event) => onFilters({ ...filters, query: event.target.value })}
+          placeholder="Version, nom ou type d’instance…"
+        />
+        <Select value={filters.scope} onValueChange={(scope: VersionScope) => onFilters({ ...filters, scope })}>
+          <SelectTrigger aria-label="Présence d’une instance" className="w-48"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Toutes les versions</SelectItem>
+            <SelectItem value="with">Avec instance</SelectItem>
+            <SelectItem value="without">Sans instance</SelectItem>
+          </SelectContent>
+        </Select>
+        {filtered && <ResetFilters onClick={() => onFilters(initialVersions)} />}
         <label className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground" title="Versions en test de Mojang : snapshots, préversions et candidates">
           <Switch checked={snapshots} onCheckedChange={showSnapshots} aria-label="Afficher les snapshots" className="scale-90" />
           Snapshots
         </label>
       </div>
-      <div className="mt-5">{grid(families.filter((family) => recent(family.id)), "Versions récentes de Minecraft")}</div>
-      {olderCount > 0 && (
+      {failed && <p role="status" className="mt-3 text-xs text-muted-foreground">Liste des versions indisponible. Seules tes instances sont affichées.</p>}
+      {filtered && (
+        <p role="status" className="mt-3 text-xs text-muted-foreground">
+          {families.length === 0 ? "Aucune version ne correspond à ta recherche." : countResults(families.reduce((sum, family) => sum + family.versions.length, 0), "version")}
+        </p>
+      )}
+      <div className="mt-4">{filtered ? grid(families, "Versions trouvées") : grid(families.filter((family) => recent(family.id)), "Versions récentes de Minecraft")}</div>
+      {!filtered && olderCount > 0 && (
         <div className="mt-8 flex flex-col gap-5">
           <button
             type="button"
@@ -439,7 +471,7 @@ function Simple(props: Actions) {
           {olderOpen &&
             sections.map((section) => (
               <section key={section.title} aria-label={section.title} className="flex flex-col gap-3">
-                <h3 className="text-xs font-semibold text-muted-foreground">{section.title}</h3>
+                <SectionTitle>{section.title}</SectionTitle>
                 {grid(section.families, section.title)}
               </section>
             ))}
@@ -465,7 +497,7 @@ function LaunchBar({ instances, current, playFor, running, onSelect, onPlay, onS
     { label: "Réglages", Icon: Settings2, onClick: () => onEdit(current) },
   ];
   return (
-    <aside aria-label="Instance choisie" className="@container flex shrink-0 items-center gap-4 border-t border-border bg-sunken px-10 py-4">
+    <aside aria-label="Instance choisie" className="@container flex shrink-0 items-center gap-4 border-t border-border bg-sunken px-(--page-x) py-4">
       <span key={`${current.id}-art`} className="relative shrink-0 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-300">
         <InstanceArt entry={current} className="size-14 rounded-lg" badge="absolute -right-1.5 -bottom-1.5 size-6 rounded-md border-2 border-sunken" />
       </span>
@@ -509,30 +541,54 @@ function LaunchBar({ instances, current, playFor, running, onSelect, onPlay, onS
   );
 }
 
-/** Toutes les instances, avec recherche et tri. */
-function Expert({ instances, selected, playFor, running, menu, onOpen, onPlay, onStop, onEdit, onOpenFolder, onAskDelete }: Actions) {
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<"name" | "recent">("recent");
-  const shown = instances
-    .filter((entry) => `${entry.name} ${instanceSummary(entry)}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort(sort === "recent" ? (a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0) : (a, b) => a.name.localeCompare(b.name, "fr"))
-    // Épinglées en haut, dans l'ordre choisi.
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+function countResults(count: number, noun: string) {
+  return `${count} ${noun}${count > 1 ? "s" : ""}`;
+}
 
+function ResetFilters({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className={cn(iconButton, "size-10")} aria-label="Réinitialiser la recherche" title="Réinitialiser la recherche" onClick={onClick}>
+      <RotateCcw className="size-4" aria-hidden />
+    </button>
+  );
+}
+
+/** Toutes les instances, avec recherche et tri. */
+function Expert({ instances, selected, playFor, running, menu, onOpen, onPlay, onStop, onEdit, onOpenFolder, onAskDelete, filters, onFilters }: Actions & { filters: InstanceFilters; onFilters: (next: InstanceFilters) => void }) {
+  const shown = filterInstances(instances, filters, running);
+  const filtered = !!filters.query.trim() || filters.type !== "all" || filters.state !== "all";
   return (
     <>
-      <div className="mt-5 flex items-center gap-3">
-        <SearchField className="flex-1" label="Rechercher une instance" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nom, version…" />
-        <Select value={sort} onValueChange={(value) => value && setSort(value as typeof sort)}>
-          <SelectTrigger aria-label="Trier" className="w-44">
-            <SelectValue />
-          </SelectTrigger>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <SearchField className="min-w-40 flex-1" label="Rechercher une instance" value={filters.query} onChange={(event) => onFilters({ ...filters, query: event.target.value })} placeholder="Nom, version ou chargeur…" />
+        <Select value={filters.type} onValueChange={(type: InstanceFilters["type"]) => onFilters({ ...filters, type })}>
+          <SelectTrigger aria-label="Type d’instance" className="w-36"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Tous les types</SelectItem>
+            {Object.entries(KINDS).map(([id, kind]) => <SelectItem key={id} value={id}>{kind.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filters.state} onValueChange={(state: InstanceFilters["state"]) => onFilters({ ...filters, state })}>
+          <SelectTrigger aria-label="État de l’instance" className="w-40"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Tous les états</SelectItem>
+            <SelectItem value="installed">Installées</SelectItem>
+            <SelectItem value="missing">À télécharger</SelectItem>
+            <SelectItem value="running">En jeu</SelectItem>
+            <SelectItem value="pinned">Épinglées</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={filters.sort} onValueChange={(sort: InstanceFilters["sort"]) => onFilters({ ...filters, sort })}>
+          <SelectTrigger aria-label="Trier" className="w-44"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="recent">Dernière partie</SelectItem>
             <SelectItem value="name">Nom</SelectItem>
+            <SelectItem value="version">Version de jeu</SelectItem>
           </SelectContent>
         </Select>
+        {(filtered || filters.sort !== "recent") && <ResetFilters onClick={() => onFilters(initialFilters)} />}
       </div>
+      {filtered && shown.length > 0 && <p role="status" className="mt-3 text-xs text-muted-foreground">{countResults(shown.length, "instance")}</p>}
 
       <ul aria-label="Instances" className="mt-4 flex flex-col gap-2.5">
         {shown.map((entry) => {
@@ -574,7 +630,7 @@ function Expert({ instances, selected, playFor, running, menu, onOpen, onPlay, o
                   <Settings2 className="size-4" aria-hidden />
                 </button>
                 {entry.id !== "clover" && (
-                  <button type="button" title="Supprimer" aria-label={`Supprimer ${entry.name}`} onClick={() => onAskDelete(entry)} disabled={locked} className={cn(iconButton, "hover:text-destructive")}>
+                  <button type="button" title="Supprimer" aria-label={`Supprimer ${entry.name}`} onClick={() => onAskDelete(entry)} disabled={locked} className={cn(iconButton, "hover:text-error")}>
                     <Trash2 className="size-4" aria-hidden />
                   </button>
                 )}
@@ -584,8 +640,8 @@ function Expert({ instances, selected, playFor, running, menu, onOpen, onPlay, o
             </InstanceMenu>
           );
         })}
-        {shown.length === 0 && <p className="py-12 text-center text-sm text-muted-foreground">Aucune instance ne correspond à ta recherche.</p>}
       </ul>
+      {shown.length === 0 && <p role="status" className="py-12 text-center text-sm text-muted-foreground">Aucune instance ne correspond à ta recherche.</p>}
     </>
   );
 }

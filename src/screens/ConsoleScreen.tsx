@@ -1,6 +1,8 @@
-import { ArrowDown, Check, Copy, Eraser, FolderOpen, Search } from "lucide-react";
+import { ArrowDown, Check, Copy, Eraser, FolderOpen } from "lucide-react";
 import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { PageHeader } from "@/components/Page";
+import { SearchField } from "@/components/SearchField";
 import { ShareLogButton } from "@/components/ShareLogButton";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
@@ -30,7 +32,7 @@ function fileLabel(file: GameLogFile): string {
 const fileKey = (file: GameLogFile) => `${file.folder}/${file.name}`;
 
 const LEVELS: { id: LogLevel; label: string; tone: string }[] = [
-  { id: "info", label: "Infos", tone: "text-[#cfc8b8]" },
+  { id: "info", label: "Infos", tone: "text-muted-foreground" },
   { id: "warn", label: "Avertissements", tone: "text-accent" },
   { id: "error", label: "Erreurs", tone: "text-error" },
 ];
@@ -140,11 +142,11 @@ export function ConsoleScreen({
   };
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col px-10 pt-8 pb-8">
-      <header className="flex items-end justify-between gap-4">
-        <div className="flex flex-col gap-2">
-          <h1 className="font-display text-[30px] leading-none">Console</h1>
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+    <main className="flex min-h-0 flex-1 flex-col page-body">
+      <PageHeader
+        title="Console"
+        subtitle={
+          <span className="flex items-center gap-2">
             {reading ? (
               loadError ?? (archived?.key === source ? `${fileLabel(file)} : ${file.name}` : "Lecture du journal…")
             ) : running ? (
@@ -157,34 +159,36 @@ export function ConsoleScreen({
             ) : (
               "La sortie du jeu s'affichera ici pendant la partie."
             )}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={copy} disabled={shown.length === 0} className={secondaryButton}>
-            {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-            {copied ? "Copié" : "Copier"}
-          </button>
-          <ShareLogButton log={() => formatLog(entries)} disabled={entries.length === 0} />
-          <button
-            type="button"
-            onClick={() => {
-              setFollow(true);
-              onClear();
-            }}
-            disabled={reading || entries.length === 0}
-            className={secondaryButton}
-          >
-            <Eraser className="size-4" aria-hidden />
-            Effacer
-          </button>
-          <button type="button" onClick={onOpenLogs} className={secondaryButton}>
-            <FolderOpen className="size-4" aria-hidden />
-            Ouvrir les journaux
-          </button>
-        </div>
-      </header>
+          </span>
+        }
+        actions={
+          <>
+            <button type="button" onClick={copy} disabled={shown.length === 0} className={secondaryButton}>
+              {copied ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+              {copied ? "Copié" : "Copier"}
+            </button>
+            <ShareLogButton log={() => formatLog(entries)} disabled={entries.length === 0} />
+            <button
+              type="button"
+              onClick={() => {
+                setFollow(true);
+                onClear();
+              }}
+              disabled={reading || entries.length === 0}
+              className={secondaryButton}
+            >
+              <Eraser className="size-4" aria-hidden />
+              Effacer
+            </button>
+            <button type="button" onClick={onOpenLogs} className={secondaryButton}>
+              <FolderOpen className="size-4" aria-hidden />
+              Ouvrir les journaux
+            </button>
+          </>
+        }
+      />
 
-      <div className="mt-5 flex items-center gap-3">
+      <div className="mt-5 flex flex-wrap items-center gap-2">
         <Select
           value={instance}
           onValueChange={(next) => {
@@ -193,7 +197,7 @@ export function ConsoleScreen({
             setFollow(true);
           }}
         >
-          <SelectTrigger aria-label="Instance" className="h-9 w-44">
+          <SelectTrigger aria-label="Instance" className="h-10 w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -214,7 +218,7 @@ export function ConsoleScreen({
             setFollow(next === LIVE);
           }}
         >
-          <SelectTrigger aria-label="Journal affiché" className="h-9 w-64">
+          <SelectTrigger aria-label="Journal affiché" className="h-10 w-60">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -231,18 +235,14 @@ export function ConsoleScreen({
             )}
           </SelectContent>
         </Select>
-        <label className="relative block flex-1">
-          <span className="sr-only">Rechercher dans la console</span>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Rechercher (mod, erreur, fil…)"
-            className="h-9 w-full rounded-md border border-border bg-sunken pr-3 pl-9 text-sm text-foreground outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent"
-          />
-        </label>
-        <div role="group" aria-label="Niveaux affichés" className={segmentBar}>
+        <SearchField
+          className="flex-1 basis-52"
+          label="Rechercher dans la console"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Rechercher…"
+        />
+        <div role="group" aria-label="Niveaux affichés" className={cn(segmentBar, "ml-auto")}>
           {LEVELS.map((level) => {
             const on = levels.has(level.id);
             return (
@@ -271,7 +271,7 @@ export function ConsoleScreen({
             const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
             setFollow(scrollHeight - scrollTop - clientHeight < FOLLOW_SLACK);
           }}
-          className="h-full overflow-auto rounded-md border border-border bg-[#0c0b09] px-3 py-2 font-mono text-[11.5px] leading-[1.55] select-text"
+          className="h-full overflow-auto rounded-md border border-border bg-sunken px-3 py-2 font-mono text-[11.5px] leading-[1.55] select-text"
         >
           {shown.length === 0 ? (
             <p className="py-6 text-center font-sans text-[13px] text-muted-foreground">

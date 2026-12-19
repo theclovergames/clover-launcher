@@ -23,12 +23,12 @@ export function ProjectResult({ hit, onOpen, onOpenAuthor, types, actions, error
         type="button"
         onClick={onOpen}
         aria-label={`Ouvrir la page de ${hit.title}`}
-        className="absolute inset-0 rounded-lg border border-border bg-card transition-colors hover:bg-card-hover"
+        className="absolute inset-0 panel transition-colors hover:border-primary/60 hover:bg-card-hover focus-visible:-outline-offset-2"
       />
       <ModIcon src={hit.iconUrl} className="pointer-events-none relative size-14" />
       <div className="pointer-events-none relative flex min-w-0 flex-1 flex-col gap-1.5">
-        <p className="flex items-baseline gap-2 text-[15px] leading-5 font-semibold">
-          <span className="truncate">{hit.title}</span>
+        <p className="flex items-baseline gap-2 text-base leading-5 font-bold">
+          <span className="truncate" title={hit.title}>{hit.title}</span>
           {onOpenAuthor ? (
             <button type="button" onClick={onOpenAuthor} title={hit.author} className="pointer-events-auto max-w-[40%] shrink-0 truncate rounded-sm text-xs font-medium text-primary underline-offset-2 hover:underline">
               {byline}

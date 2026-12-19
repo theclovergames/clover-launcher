@@ -4,7 +4,8 @@ import { CONTEXT, ConversationMenuItems, type FriendMenuActions, RightClickMenu 
 import { StatusDot } from "@/components/StatusMenu";
 import { AVAILABILITIES, shownStatus } from "@/lib/availability";
 import { iconButton } from "@/lib/buttons";
-import { headUrl, presence } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
+import { presence } from "@/lib/friends";
 import { cn } from "@/lib/utils";
 import type { ChatFriend, ModeStatus } from "@/types";
 
@@ -29,7 +30,7 @@ export function FriendRow({ friend, mode, playBusy, onJoin, onJoinHosting, onWri
     <RightClickMenu label={`Actions pour ${friend.name}`} menu={menu && <ConversationMenuItems parts={CONTEXT} actions={{ onOpen: onWrite, openLabel: "Écrire", onProfile: onOpen, join, ...menu }} />}>
       <li className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-white/[0.03]">
         <span className="relative shrink-0">
-          <img src={headUrl(friend.name)} alt="" width={36} height={36} className={cn("pixelated size-9 rounded-[4px]", !shown && "opacity-60 grayscale-[35%]")} />
+          <NetworkHead name={friend.name} size={36} className={!shown ? "opacity-60 grayscale-[35%]" : undefined} />
           <StatusDot availability={shown} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -41,7 +42,7 @@ export function FriendRow({ friend, mode, playBusy, onJoin, onJoinHosting, onWri
             ) : (
               <span className="truncate text-[13px] font-bold">{friend.name}</span>
             )}
-            {friend.favorite && <Star className="size-3 shrink-0 fill-[#e8bc5c] text-[#e8bc5c]" aria-label="Favori" />}
+            {friend.favorite && <Star className="size-3 shrink-0 fill-accent text-accent" aria-label="Favori" />}
           </span>
           <span className={cn("truncate text-[11px]", shown ? AVAILABILITIES[shown].text : "text-muted-foreground")}>
             {where}

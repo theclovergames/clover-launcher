@@ -10,7 +10,9 @@ import {
   Gem,
   Gift,
   Heart,
+  KeyRound,
   Layers,
+  LayoutGrid,
   Lock,
   type LucideIcon,
   Megaphone,
@@ -31,23 +33,24 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
+import { PageHeader, SectionTitle } from "@/components/Page";
 import { EmptyState } from "@/components/EmptyState";
 import { Skeleton } from "@/components/PlayerStats";
 import { Tabs } from "@/components/Tabs";
 import { api } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
-import { headUrl } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
 import { shortWhen } from "@/lib/messages";
 import type { OpenProduct } from "@/lib/routes";
 import { openLink, safeHtml } from "@/lib/safe-html";
-import { bySection, comparison, featuredProduct, formatCoins, formatCredits, formatEuros, gamePrices, goalPercent, isGiftName, kindLabel, priceLabel, priceLabels } from "@/lib/shop";
-import { SITE_URL } from "@/lib/site";
+import { bySection, comparison, formatCoins, formatCredits, formatEuros, gamePrices, goalPercent, isGiftName, kindLabel, priceLabel, priceLabels } from "@/lib/shop";
+import { SITE_URL, VOTE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { type Confirmation, ConfirmDialog } from "@/screens/Dialogs";
 import type { ShopAccount, ShopBadge, ShopCatalog, ShopCategory, ShopFeature, ShopProduct } from "@/types";
 
 /** Icônes proposées pour une catégorie par l'administration du site (`shop-ui.ts`), par leur nom. */
-const ICONS: Record<string, LucideIcon> = { Bolt, Box, Crown, Flame, Gem, Gift, Heart, Layers, Package, Rocket, Shield, Sparkles, Star, Sword, Tag, Trophy, Zap };
+const ICONS: Record<string, LucideIcon> = { Bolt, Box, Crown, Flame, Gem, Gift, Heart, KeyRound, Layers, Package, Rocket, Shield, Sparkles, Star, Sword, Tag, Trophy, Zap };
 
 /** Couleurs des catégories du site, par clé. */
 const COLORS: Record<string, string> = {
@@ -62,10 +65,10 @@ const COLORS: Record<string, string> = {
 };
 
 const BADGES: Record<ShopBadge, { label: string; color: string }> = {
-  popular: { label: "Populaire", color: "#f59e0b" },
+  popular: { label: "Populaire", color: "var(--accent)" },
   "best-offer": { label: "Best-seller", color: "var(--primary)" },
-  new: { label: "Nouveau", color: "#3b82f6" },
-  sale: { label: "Promo", color: "#ef4444" },
+  new: { label: "Nouveau", color: "var(--lapis)" },
+  sale: { label: "Promo", color: "var(--error)" },
 };
 
 type Services = Pick<typeof api, "shopCatalog" | "shopProduct" | "shopCheckout" | "shopPayCredits" | "shopPayPieces">;
@@ -82,7 +85,7 @@ type Props = {
   account: ShopAccount | null;
   accountError: string | null;
   onRefreshAccount: () => void;
-  /** Slug de la catégorie ouverte ; la première sinon. */
+  /** Slug de la catégorie ouverte ; toutes sinon. */
   category?: string;
   /** Fiche ouverte. */
   product?: OpenProduct;
@@ -100,7 +103,7 @@ const iconOf = (category: ShopCategory | undefined) => (category?.icon && ICONS[
 function BadgeTag({ badge, className }: { badge: ShopBadge; className?: string }) {
   const { label, color } = BADGES[badge];
   return (
-    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase", className)} style={{ color, backgroundColor: `color-mix(in srgb, ${color} 18%, transparent)` }}>
+    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase", className)} style={{ color, backgroundColor: `color-mix(in srgb, ${color} 12%, var(--sunken))` }}>
       {label}
     </span>
   );
@@ -113,7 +116,7 @@ function ProductArt({ product, category, className, iconClass }: { product: Shop
   return (
     <div className={cn("relative grid place-items-center overflow-hidden", className)} style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 22%, transparent), transparent 75%)` }}>
       {product.imageUrl ? (
-        <img src={product.imageUrl} alt="" loading="lazy" draggable={false} className="max-h-[78%] max-w-[78%] object-contain drop-shadow-[0_8px_18px_rgb(0_0_0/0.45)]" />
+        <img src={product.imageUrl} alt="" loading="lazy" draggable={false} className="absolute h-[84%] w-[84%] object-contain drop-shadow-[0_8px_18px_rgb(0_0_0/0.45)]" />
       ) : (
         <Icon className={cn("size-12", iconClass)} style={{ color }} aria-hidden />
       )}
@@ -123,11 +126,29 @@ function ProductArt({ product, category, className, iconClass }: { product: Shop
 
 /** Prix principal (euros, sinon crédits, sinon pièces) et les autres moyens de paiement. */
 function Price({ product, catalog, large }: { product: ShopProduct; catalog: ShopCatalog; large?: boolean }) {
-  const [main, ...others] = priceLabels(product, catalog);
+  const main = priceLabels(product, catalog)[0];
+  const prices = gamePrices(product, catalog);
+  const alternatives = (["credits", "pieces"] as const).flatMap((currency) => {
+    const amount = prices[currency];
+    return amount === null ? [] : [{ currency, amount }];
+  }).slice(product.euro ? 0 : 1);
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <span className={cn("font-display leading-none tabular-nums", large ? "text-[30px]" : "text-lg")}>{main}</span>
-      {others.length > 0 && <span className="text-xs text-muted-foreground tabular-nums">ou {others.join(" ou ")}</span>}
+    <div className="flex flex-col gap-1.5 tabular-nums">
+      <span className={cn("font-display leading-none", large ? "text-[30px]" : "text-lg")}>{main}</span>
+      {alternatives.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>ou</span>
+          {alternatives.map(({ currency, amount }) => {
+            const { format, Icon } = CURRENCIES[currency];
+            return (
+              <span key={currency} title={format(amount)} className="flex items-center gap-1 whitespace-nowrap">
+                <Icon className={cn("size-3.5", currency === "credits" ? "text-[var(--lapis)]" : "text-accent")} aria-hidden />
+                {large ? format(amount) : <><span aria-hidden>{amount.toLocaleString("fr-FR")}</span><span className="sr-only">{format(amount)}</span></>}
+              </span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -138,50 +159,24 @@ function ProductCard({ product, catalog, blocked, onOpen }: { product: ShopProdu
     <button
       type="button"
       onClick={onOpen}
-      className="group flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card text-left transition-[border-color,transform] hover:border-white/20 motion-safe:hover:-translate-y-0.5"
+      className="group flex min-w-0 flex-col overflow-hidden panel text-left transition-[border-color,transform] hover:border-primary/60 motion-safe:hover:-translate-y-0.5"
     >
-      <div className="relative">
-        <ProductArt product={product} category={category} className="h-36" />
-        {product.badge && <BadgeTag badge={product.badge} className="absolute top-2 left-2" />}
+      <div className="relative w-full">
+        <ProductArt product={product} category={category} className="h-32" />
+        {product.badge && !blocked && <BadgeTag badge={product.badge} className="absolute top-2 left-2" />}
         {blocked && (
           <span title={blocked} className="absolute top-2 right-2 flex items-center gap-1 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold text-white/85">
             <Lock className="size-3" aria-hidden />
-            {blocked.length > 26 ? "Indisponible" : blocked}
+            {blocked.length > 26 ? "Achat pour soi bloqué" : blocked}
           </span>
         )}
       </div>
-      <div className="flex flex-1 flex-col gap-1.5 p-3.5">
-        <p className="truncate font-bold">{product.name}</p>
-        {product.description && <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">{product.description}</p>}
+      <div className="flex w-full min-w-0 flex-1 flex-col gap-1.5 p-3.5">
+        <p className="font-bold wrap-anywhere">{product.name}</p>
         <div className="mt-auto pt-2">
           <Price product={product} catalog={catalog} />
         </div>
       </div>
-    </button>
-  );
-}
-
-/** Le produit mis en avant, en grand, comme en tête de la boutique du site. */
-function Featured({ product, catalog, onOpen }: { product: ShopProduct; catalog: ShopCatalog; onOpen: () => void }) {
-  const category = catalog.categories.find((entry) => entry.slug === product.category);
-  return (
-    <button type="button" onClick={onOpen} className="group grid min-h-44 grid-cols-[minmax(0,1fr)_220px] overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-white/20">
-      <div className="flex min-w-0 flex-col justify-center gap-2 px-6 py-5">
-        <span className="flex items-center gap-2 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
-          <Sparkles className="size-3.5 text-accent" aria-hidden />À la une
-          {product.badge && <BadgeTag badge={product.badge} />}
-        </span>
-        <p className="font-display text-[28px] leading-none">{product.name}</p>
-        {product.description && <p className="line-clamp-2 max-w-xl text-sm text-muted-foreground">{product.description}</p>}
-        <div className="mt-1 flex items-center gap-4">
-          <Price product={product} catalog={catalog} />
-          <span className="flex items-center gap-1 text-xs font-semibold text-primary group-hover:underline">
-            Voir le produit
-            <ArrowUpRight className="size-3.5" aria-hidden />
-          </span>
-        </div>
-      </div>
-      <ProductArt product={product} category={category} iconClass="size-20" />
     </button>
   );
 }
@@ -197,7 +192,7 @@ function Comparison({ products, catalog, onOpen }: { products: ShopProduct[]; ca
   if (!table) return null;
   return (
     <section aria-label="Comparer" className="flex flex-col gap-3">
-      <h2 className="font-display text-xl leading-none">Comparer</h2>
+      <SectionTitle icon={Layers}>Comparer</SectionTitle>
       <div className="overflow-x-auto rounded-lg border border-border">
         <table className="w-full border-collapse text-[13px]">
           <thead className="bg-sunken">
@@ -237,11 +232,8 @@ function Comparison({ products, catalog, onOpen }: { products: ShopProduct[]; ca
 
 function Panel({ title, Icon, children }: { title: string; Icon: LucideIcon; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
-      <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-muted-foreground uppercase">
-        <Icon className="size-3.5" aria-hidden />
-        {title}
-      </h2>
+    <section className="flex flex-col gap-3 panel p-4">
+      <SectionTitle icon={Icon}>{title}</SectionTitle>
       {children}
     </section>
   );
@@ -255,7 +247,7 @@ function Community({ catalog, onOpenPlayer }: { catalog: ShopCatalog; onOpenPlay
     <>
       {goal && (
         <Panel title="Objectif du mois" Icon={Target}>
-          <p className="text-sm font-semibold">{goal.label}</p>
+          {goal.label !== "Objectif du mois" && <p className="text-sm font-semibold">{goal.label}</p>}
           <div className="h-2.5 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={goalPercent(goal)} aria-label={goal.label}>
             <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${goalPercent(goal)}%` }} />
           </div>
@@ -270,7 +262,7 @@ function Community({ catalog, onOpenPlayer }: { catalog: ShopCatalog; onOpenPlay
       {topBuyer && (
         <Panel title="Meilleur soutien du mois" Icon={Crown}>
           <button type="button" onClick={() => onOpenPlayer(topBuyer.name)} className="group flex items-center gap-3 text-left">
-            <img src={headUrl(topBuyer.name)} alt="" width={36} height={36} draggable={false} className="pixelated size-9 rounded-[4px]" />
+            <NetworkHead name={topBuyer.name} size={36} />
             <span className="font-bold group-hover:underline">{topBuyer.name}</span>
           </button>
         </Panel>
@@ -283,7 +275,7 @@ function Community({ catalog, onOpenPlayer }: { catalog: ShopCatalog; onOpenPlay
               return (
                 <li key={`${order.name}-${order.at}-${index}`} className="flex items-center gap-2.5 text-[13px]">
                   <button type="button" onClick={() => onOpenPlayer(order.name)} title={`Voir le profil de ${order.name}`} className="shrink-0">
-                    <img src={headUrl(order.name, 32)} alt="" width={28} height={28} loading="lazy" draggable={false} className="pixelated size-7 rounded-[4px]" />
+                    <NetworkHead name={order.name} size={28} loading="lazy" />
                   </button>
                   <span className="min-w-0 flex-1 leading-tight">
                     <span className="block truncate font-bold">{order.name}</span>
@@ -314,8 +306,8 @@ function Balance({ currency, account, error }: { currency: Currency; account: Sh
   );
 }
 
-/** Achat d'un produit : pour soi ou en cadeau, en euros (Stripe, dans le navigateur), en crédits ou en pièces. */
-function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: ShopAccount | null; accountError: string | null; services: Services; onOpenLink: (url: string) => void; onNotice: (message: string) => void; onPaid: () => void }) {
+/** Achat d'un produit : pour soi ou en cadeau, en euros (Stripe Checkout), en crédits ou en pièces. */
+function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: ShopAccount | null; accountError: string | null; services: Services; onNotice: (message: string) => void; onPaid: () => void }) {
   const { product, catalog, account, services } = props;
   const [target, setTarget] = useState<"me" | "gift">("me");
   const [gift, setGift] = useState("");
@@ -337,13 +329,20 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
   const recipient = forGift ? giftName : null;
   const whom = forGift ? `pour ${giftName}` : "pour toi";
 
-  const payEuros = async () => {
+  const payEuros = async (browser = false) => {
+    if (!ready) return;
     setBusy("euro");
     setError(null);
     try {
-      const url = await services.shopCheckout(product.id, recipient);
-      props.onOpenLink(url);
-      props.onNotice("Paiement ouvert dans ton navigateur. L'achat arrive en jeu dès que Stripe le confirme.");
+      const outcome = await services.shopCheckout(product.id, recipient, browser);
+      if (outcome === "browser") {
+        props.onNotice("Paiement ouvert dans ton navigateur.");
+      } else if (outcome === "cancelled") {
+        props.onNotice("Paiement annulé.");
+      } else {
+        props.onPaid();
+        props.onNotice(outcome === "returned" ? "Retour de Stripe. La livraison aura lieu après confirmation du paiement." : "Fenêtre de paiement fermée.");
+      }
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -379,7 +378,7 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
   };
 
   return (
-    <section aria-label="Acheter" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
+    <section aria-label="Acheter" className="flex flex-col gap-4 panel p-5">
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-semibold text-muted-foreground">{kindLabel(product)}</span>
         <Price product={product} catalog={catalog} large />
@@ -389,6 +388,7 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
         label="Destinataire"
         value={target}
         onChange={(value) => {
+          if (busy) return;
           setTarget(value);
           setError(null);
         }}
@@ -401,6 +401,7 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-semibold">Pseudo du joueur</span>
           <input
+            disabled={!!busy}
             value={gift}
             onChange={(event) => setGift(event.target.value)}
             maxLength={16}
@@ -424,7 +425,7 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
         {product.euro && (
           <button type="button" onClick={() => void payEuros()} disabled={!ready} className={cn(primaryButton, "h-10")}>
             {busy === "euro" ? <Spinner className="size-4" aria-hidden /> : <CreditCard className="size-4" aria-hidden />}
-            Payer {priceLabel(product)}
+            {busy === "euro" ? "Paiement en cours…" : `Payer ${priceLabel(product)}`}
           </button>
         )}
         {payable.map((option, index) => {
@@ -458,7 +459,14 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
             );
           })
         )}
-        {product.euro && <span>Paiement par carte sécurisé par Stripe, dans ton navigateur : le launcher ne voit jamais ta carte.</span>}
+        {product.euro && (
+          <div className="mt-1 flex flex-col items-start gap-2 text-xs">
+            <span className="flex items-center gap-1.5"><Lock className="size-3.5 shrink-0" aria-hidden />Stripe sécurise le paiement dans Clover.</span>
+            <button type="button" disabled={!ready} onClick={() => void payEuros(true)} className="flex items-center gap-1 font-semibold text-primary enabled:hover:underline disabled:opacity-50">
+              Payer dans mon navigateur <ArrowUpRight className="size-3.5" aria-hidden />
+            </button>
+          </div>
+        )}
       </div>
       <ConfirmDialog ask={confirm} onClose={() => setConfirm(null)} />
     </section>
@@ -468,21 +476,29 @@ function Purchase(props: { product: ShopProduct; catalog: ShopCatalog; account: 
 /** Fiche d'un produit : image, avantages, texte complet du site, et l'achat. */
 function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: ShopAccount | null; accountError: string | null; services: Services; onOpenLink: (url: string) => void; onNotice: (message: string) => void; onPaid: () => void }) {
   const { open, catalog, services } = props;
-  const summary = catalog.products.find((entry) => entry.id === open.id);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [detail, setDetail] = useState<ShopProduct | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     services
       .shopProduct(open.id)
       .then((product) => live && setDetail(product))
-      .catch(() => live && setDetail(summary ?? null));
+      .catch(() => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [open.id, services, summary]);
-  const product = detail ?? summary;
+  }, [open.id, services, attempt]);
+  const product = detail;
   const html = useMemo(() => (detail?.content ? safeHtml(detail.content) : ""), [detail]);
 
+  if (failed) {
+    return (
+      <EmptyState className="mt-6" title="Fiche indisponible" hint="Impossible de vérifier le prix et la disponibilité de cet article."
+        action={<button type="button" className={secondaryButton} onClick={() => { setFailed(false); setAttempt((value) => value + 1); }}>Réessayer</button>}
+      />
+    );
+  }
   if (!product) {
     return detail === undefined ? (
       <div className="flex flex-col gap-4">
@@ -497,7 +513,7 @@ function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: 
   const category = catalog.categories.find((entry) => entry.slug === product.category);
   const included = product.features.filter((feature) => feature.value !== false);
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className="grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_330px]">
       <div className="flex min-w-0 flex-col gap-5">
         <div className="relative">
           <ProductArt product={product} category={category} className="h-56 rounded-xl border border-border" iconClass="size-20" />
@@ -505,11 +521,11 @@ function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: 
         </div>
         <header className="flex flex-col gap-2">
           {category && <span className="text-xs font-semibold text-muted-foreground">{category.name}</span>}
-          <h1 className="font-display text-[34px] leading-none">{product.name}</h1>
+          <h1 className="page-title">{product.name}</h1>
           {product.description && <p className="text-sm whitespace-pre-line text-muted-foreground">{product.description}</p>}
         </header>
         {included.length > 0 && (
-          <section aria-label="Avantages" className="grid gap-x-6 gap-y-2 rounded-lg border border-border bg-card p-4 sm:grid-cols-2">
+          <section aria-label="Avantages" className="grid gap-x-6 gap-y-2 panel p-4 sm:grid-cols-2">
             {included.map((feature) => (
               <p key={feature.label} className="flex items-center gap-2 text-[13px]">
                 <Check className="size-4 shrink-0 text-primary" aria-hidden />
@@ -531,7 +547,7 @@ function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: 
           />
         )}
       </div>
-      <div className="lg:sticky lg:top-0">
+      <div className="md:sticky md:top-0">
         <Purchase
           key={product.id}
           product={product}
@@ -539,7 +555,6 @@ function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: 
           account={props.account}
           accountError={props.accountError}
           services={services}
-          onOpenLink={props.onOpenLink}
           onNotice={props.onNotice}
           onPaid={props.onPaid}
         />
@@ -548,13 +563,7 @@ function ProductPage(props: { open: OpenProduct; catalog: ShopCatalog; account: 
   );
 }
 
-/**
- * Boutique du serveur, la même que clovergames.fr/shop : produit à la une, catégories, cartes et
- * tableau comparatif, objectif du mois et derniers achats ; la fiche d'un produit permet de
- * l'acheter pour soi ou de l'offrir. Les euros se paient par Stripe dans le navigateur, les crédits
- * et les pièces directement ici. Les soldes, partagés avec la barre du compte, se relisent après un
- * achat et quand la fenêtre revient au premier plan (après un paiement dans le navigateur).
- */
+/** Catalogue du site et achat pour soi ou en cadeau. Les soldes sont partagés avec la barre du compte. */
 export function ShopScreen({ account, accountError, onRefreshAccount, category: categorySlug, product: open, onCategory, onOpenProduct, onOpenPlayer, onOpenLink, onNotice, services = api }: Props) {
   const [catalog, setCatalog] = useState<ShopCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -596,7 +605,7 @@ export function ShopScreen({ account, accountError, onRefreshAccount, category: 
 
   if (open) {
     return (
-      <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-7 pb-10">
+      <main className="min-h-0 flex-1 overflow-y-auto page-body">
         {catalog ? (
           <ProductPage
             key={open.id}
@@ -617,27 +626,29 @@ export function ShopScreen({ account, accountError, onRefreshAccount, category: 
   }
 
   const categories = catalog?.categories ?? [];
-  const current = categories.find((entry) => entry.slug === categorySlug) ?? categories[0];
-  const products = catalog && current ? catalog.products.filter((product) => product.category === current.slug) : [];
-  const featured = catalog ? featuredProduct(catalog.products) : null;
+  const current = categories.find((entry) => entry.slug === categorySlug);
+  const groups = (current ? [current] : categories).map((category) => ({
+    category,
+    products: catalog?.products.filter((product) => product.category === category.slug) ?? [],
+  }));
   const showCommunity = catalog !== null && (catalog.goal !== null || catalog.topBuyer !== null || catalog.recent.length > 0);
 
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-7 pb-10">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="font-display text-[34px] leading-none">Boutique</h1>
-          <p className="text-sm text-muted-foreground">Grades et avantages du serveur, les mêmes que sur clovergames.fr.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {catalog?.credits?.enabled && <Balance currency="credits" account={account} error={accountError} />}
-          {catalog?.pieces?.enabled && <Balance currency="pieces" account={account} error={accountError} />}
-          <button type="button" onClick={() => onOpenLink(`${SITE_URL}/shop`)} className={secondaryButton}>
-            Voir sur le site
-            <ArrowUpRight className="size-4" aria-hidden />
-          </button>
-        </div>
-      </header>
+    <main className="min-h-0 flex-1 overflow-y-auto page-body">
+      <PageHeader
+        title="Boutique"
+        subtitle="Pour toi ou à offrir à un autre joueur."
+        actions={
+          <>
+            {catalog?.credits?.enabled && <Balance currency="credits" account={account} error={accountError} />}
+            {catalog?.pieces?.enabled && <Balance currency="pieces" account={account} error={accountError} />}
+            <button type="button" onClick={() => onOpenLink(`${SITE_URL}/shop`)} className={secondaryButton}>
+              Voir sur le site
+              <ArrowUpRight className="size-4" aria-hidden />
+            </button>
+          </>
+        }
+      />
 
       {!catalog ? (
         <div className="mt-6 flex flex-col gap-4">
@@ -649,7 +660,7 @@ export function ShopScreen({ account, accountError, onRefreshAccount, category: 
             <Skeleton className="h-60" />
           </div>
         </div>
-      ) : catalog.products.length === 0 || !current ? (
+      ) : catalog.products.length === 0 || !categories.length ? (
         <EmptyState className="mt-8" title="La boutique est vide pour le moment" hint="Les produits apparaîtront ici dès qu'ils seront en vente sur le site." />
       ) : (
         <>
@@ -665,31 +676,56 @@ export function ShopScreen({ account, accountError, onRefreshAccount, category: 
               )}
             </p>
           )}
-          <div className={cn("mt-6 grid items-start gap-6", showCommunity && "xl:grid-cols-[minmax(0,1fr)_280px]")}>
-            <div className="flex min-w-0 flex-col gap-6">
-              {featured && <Featured product={featured} catalog={catalog} onOpen={() => openProduct(featured)} />}
-              <div className="flex flex-col gap-2">
-                <Tabs label="Catégories" value={current.slug} onChange={onCategory} items={categories.map((entry) => ({ id: entry.slug, label: entry.name, Icon: iconOf(entry) }))} />
-                {current.description && <p className="text-[13px] text-muted-foreground">{current.description}</p>}
-              </div>
-              {products.length === 0 ? (
-                <EmptyState title="Rien dans cette catégorie" hint="Choisis une autre catégorie." />
-              ) : (
-                bySection(products).map((group) => (
-                  <section key={group.section ?? ""} aria-label={group.section ?? current.name} className="flex flex-col gap-3">
-                    {group.section && <h2 className="font-display text-xl leading-none">{group.section}</h2>}
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4">
+          <div className="mt-5 flex flex-col gap-6">
+            <Tabs
+              label="Catégories"
+              value={current?.slug ?? ""}
+              onChange={onCategory}
+              items={[
+                { id: "", label: "Tout", Icon: LayoutGrid, count: catalog.products.length },
+                ...categories.map((entry) => ({ id: entry.slug, label: entry.name, Icon: iconOf(entry) })),
+              ]}
+            />
+            {groups.map(({ category, products }) => (
+              <section key={category.slug} aria-label={category.name} className="@container flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <SectionTitle icon={iconOf(category)}>{category.name}</SectionTitle>
+                  {current && category.slug !== "cles" && category.description ? (
+                    <p className="text-[13px] text-muted-foreground">{category.description}</p>
+                  ) : !current && comparison(products) && (
+                    <button type="button" onClick={() => onCategory(category.slug)} className="flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline">
+                      <Layers className="size-3.5" aria-hidden /> Comparer
+                    </button>
+                  )}
+                </div>
+                {products.length === 0 && <EmptyState title="Rien dans cette catégorie" hint="Choisis une autre catégorie." />}
+                {bySection(products).map((group) => (
+                  <div key={group.section ?? ""} className="flex flex-col gap-3">
+                    {group.section && group.section !== category.name && <SectionTitle>{group.section}</SectionTitle>}
+                    <div className="grid grid-cols-2 gap-3 @[740px]:grid-cols-4">
                       {group.products.map((product) => (
                         <ProductCard key={product.id} product={product} catalog={catalog} blocked={account?.blocked[product.id]} onOpen={() => openProduct(product)} />
                       ))}
                     </div>
-                  </section>
-                ))
-              )}
-              <Comparison products={products} catalog={catalog} onOpen={openProduct} />
-            </div>
+                  </div>
+                ))}
+                {category.slug === "cles" && category.description && (
+                  <div className="flex flex-wrap items-center gap-3 panel px-4 py-3">
+                    <img src={`${SITE_URL}/shop/cle-vote.webp`} loading="lazy" alt="" className="size-14 object-contain" />
+                    <div className="min-w-40 flex-1">
+                      <p className="text-sm font-bold">{category.description}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">Retrouve tes clés en jeu avec <code className="select-text text-foreground">/gadget keys</code>.</p>
+                    </div>
+                    <button type="button" className={secondaryButton} onClick={() => onOpenLink(VOTE_URL)}>
+                      Voter <ArrowUpRight className="size-3.5" aria-hidden />
+                    </button>
+                  </div>
+                )}
+                {current && <Comparison products={products} catalog={catalog} onOpen={openProduct} />}
+              </section>
+            ))}
             {showCommunity && (
-              <aside aria-label="Communauté" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+              <aside aria-label="Communauté" className="grid items-start gap-4 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
                 <Community catalog={catalog} onOpenPlayer={onOpenPlayer} />
               </aside>
             )}

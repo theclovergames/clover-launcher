@@ -16,7 +16,7 @@ export function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        "mc-slot flex h-10 min-w-0 items-center justify-between gap-2 px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50 data-[placeholder]:text-muted-foreground [&>span:first-child]:truncate",
+        "flex h-10 min-w-0 items-center justify-between gap-2 rounded-lg border border-border bg-sunken px-3 text-[13px] font-medium outline-none hover:border-muted-foreground/60 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50 data-[placeholder]:text-muted-foreground [&>span:first-child]:truncate",
         className,
       )}
       {...props}

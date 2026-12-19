@@ -66,11 +66,30 @@ export function back(stack: Route[]): Route[] {
 
 export const canGoBack = (stack: Route[]) => stack.length > 1 || parent(stack[0]) !== null;
 
-/** Le bouton Console s'ouvre au-dessus de la page actuelle et revient à cette page au second clic. */
-export function toggleConsole(stack: Route[]): Route[] {
-  if (stack[stack.length - 1].tab !== "console") return [...stack, route("console")];
+/** Les deux panneaux de la barre de titre gardent les écrans qu'ils recouvrent montés. */
+export function screenLayers(stack: Route[]) {
+  let index = stack.length - 1;
+  let settings = false;
+  let console = false;
+  while (index >= 0) {
+    const { tab } = stack[index];
+    if (tab === "settings") settings = true;
+    else if (tab === "console") console = true;
+    else break;
+    index--;
+  }
+  return { page: stack[index] ?? route("home"), settings, console };
+}
+
+/** Un second clic ferme le panneau. Revenir au panneau juste en dessous évite de l'empiler deux fois. */
+function togglePanel(stack: Route[], tab: "console" | "settings"): Route[] {
+  const layers = screenLayers(stack);
+  if (!layers[tab]) return [...stack, route(tab)];
   return stack.length > 1 ? back(stack) : [route("home")];
 }
+
+export const toggleConsole = (stack: Route[]) => togglePanel(stack, "console");
+export const toggleSettings = (stack: Route[]) => togglePanel(stack, "settings");
 
 /** Noms affichés dans le fil d'Ariane. */
 export type Names = {

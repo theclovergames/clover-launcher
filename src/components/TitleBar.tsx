@@ -32,6 +32,8 @@ const windowButton =
  */
 export function TitleBar({ session, account, notifications, playing = false, nativeWindowControls, maximized, onMinimize, onToggleMaximize, onClose }: Props) {
   const consoleOpen = session?.tab === "console";
+  const settingsOpen = session?.tab === "settings";
+  const settingsLabel = settingsOpen ? "Fermer les paramètres" : "Paramètres";
   return (
     <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-6", nativeWindowControls ? "pr-4 pl-24" : "pl-5")}>
       {/* Avec une session, le logo coiffe la navigation (`SideNav`). */}
@@ -57,11 +59,11 @@ export function TitleBar({ session, account, notifications, playing = false, nat
           {notifications}
           <button
             type="button"
-            aria-label="Paramètres"
-            title="Paramètres"
-            aria-current={session.tab === "settings" ? "page" : undefined}
+            aria-label={settingsLabel}
+            title={settingsLabel}
+            aria-current={settingsOpen ? "page" : undefined}
             onClick={session.onSettings}
-            className={cn(iconButton, session.tab === "settings" && "text-accent hover:text-accent")}
+            className={cn(iconButton, settingsOpen && "text-accent hover:text-accent")}
           >
             <Settings className="size-[18px]" aria-hidden />
           </button>

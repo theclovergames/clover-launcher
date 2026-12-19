@@ -1,6 +1,7 @@
-import { Square, X } from "lucide-react";
+import { Download, Play, Square, X } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { cn } from "@/lib/utils";
 import type { InstallPhase, PlayState } from "@/types";
 
 const PHASES: Record<InstallPhase, string> = {
@@ -21,57 +22,62 @@ type Props = {
   onStop?: (force: boolean) => void;
   /** Sous « Jouer » : l'instance qui sera lancée et sa version, par exemple « Clover Games · 26.2 ». */
   version: string;
-  /** Petite dalle à droite de « Jouer » : le choix de l'instance. */
-  picker?: ReactNode;
-  /** Taille réduite, dans le panneau de l'accueil. */
-  compact?: boolean;
+  solo?: boolean;
+  /** Menu des modes, serveurs et instances à droite de l’action principale. */
+  picker: ReactNode;
 };
 
-/**
- * Le gros bouton « Jouer », l'instance lancée écrite dessous, puis la petite dalle du choix de
- * l'instance. Pendant la partie, la dalle rouge ferme le jeu. Dessous, l'avancement du lancement.
- */
-export function PlayButton({ state, onPlay, onOpenConsole, onStop, version, picker, compact = false }: Props) {
+function playAction({ state, onPlay, onStop, version }: Props, ratio: number) {
+  switch (state.kind) {
+    case "ready":
+      return { label: "Jouer", Icon: Play, title: version, onClick: state.busy ? undefined : onPlay };
+    case "installing":
+      return { label: state.progress ? `${Math.floor(ratio * 100)} %` : "Préparation", Icon: Download, title: version };
+    case "running":
+      if (!onStop) return { label: "En jeu", Icon: Play, title: version };
+      if (state.closing === "slow") {
+        return { label: "Forcer", Icon: X, title: "Un monde solo ouvert peut perdre ses dernières minutes.", onClick: () => onStop(true) };
+      }
+      return {
+        label: "Fermer",
+        Icon: Square,
+        title: "Ferme Minecraft comme par la croix de sa fenêtre : le monde ouvert est sauvegardé.",
+        onClick: state.closing === "asked" ? undefined : () => onStop(false),
+      };
+  }
+}
+
+/** Les deux boutons partagent le même relief, mais restent indépendants au clavier. */
+export function PlayButton(props: Props) {
+  const { state, onOpenConsole, onStop, version, solo, picker } = props;
   const progress = state.kind === "installing" ? state.progress : undefined;
-  const ratio = progress && progress.total > 0 ? progress.done / progress.total : 0;
-  const size = compact ? "h-16 min-w-0 flex-1" : "h-[84px] w-[260px]";
-  const title = `font-display leading-none tracking-wide uppercase ${compact ? "text-[32px]" : "text-[38px]"}`;
+  const ratio = progress && progress.total > 0 ? Math.min(1, Math.max(0, progress.done / progress.total)) : 0;
+  const { label, Icon, title, onClick } = playAction(props, ratio);
 
   return (
-    <div className={`flex flex-col items-center gap-2.5${compact ? " w-full min-w-0" : ""}`}>
-      <div className={`flex items-stretch gap-3${compact ? " w-full min-w-0" : ""}`}>
-        {state.kind === "running" && onStop ? (
-          // Partie ouverte : la dalle devient rouge et ferme le jeu, comme le bouton d'arrêt de LabyMod.
-          <button
-            type="button"
-            className={`play-slab play-slab-stop overflow-hidden ${size}`}
-            disabled={state.closing === "asked"}
-            onClick={() => onStop(state.closing === "slow")}
-            title={state.closing === "slow" ? "Un monde solo ouvert peut perdre ses dernières minutes." : "Ferme Minecraft comme par la croix de sa fenêtre : le monde ouvert est sauvegardé."}
-          >
-            <span className="relative flex size-full place-self-stretch">
-              <span className="grid w-14 shrink-0 place-items-center bg-black/20" aria-hidden>
-                {state.closing === "slow" ? <X className="size-6" strokeWidth={3} /> : <Square className="size-5 fill-current" />}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 px-3">
-                <span className={`${title} [text-shadow:0_2px_0_rgb(0_0_0/0.25)]`}>{state.closing === "slow" ? "Forcer" : "Fermer"}</span>
-                <span className="max-w-full truncate text-[11px] leading-none font-bold opacity-85">{version}</span>
-              </span>
+    <div className="flex w-full min-w-0 flex-col items-center gap-2.5">
+      <div className={cn("play-slab", state.kind === "running" && onStop && "play-slab-stop")}>
+        <button
+          type="button"
+          className="relative flex min-w-0 flex-1 items-center justify-center gap-3.5 overflow-hidden px-3"
+          disabled={!onClick}
+          onClick={onClick}
+          title={solo && state.kind === "ready" ? `${version} · Ne rejoint pas automatiquement Clover Games` : title}
+        >
+          {progress && <span className="play-slab-fill" style={{ transform: `scaleX(${ratio})` }} aria-hidden />}
+          <Icon
+            className={cn("relative size-6 shrink-0", (Icon === Play || Icon === Square) && "fill-current")}
+            strokeWidth={2.5}
+            aria-hidden
+          />
+          <span className="relative flex min-w-0 flex-col items-start gap-0.5">
+            <span className="flex items-center gap-2">
+              <span className={cn("font-display", state.kind === "installing" && !progress ? "text-[21px]" : "text-[30px]", "leading-none")}>{label}</span>
+              {solo && <span className="rounded-md bg-black/10 px-1.5 py-0.5 text-[11px] leading-tight font-bold">Solo</span>}
             </span>
-          </button>
-        ) : (
-          <button type="button" className={`play-slab overflow-hidden px-4 ${size}`} disabled={state.kind !== "ready" || state.busy} onClick={onPlay}>
-            {state.kind === "installing" && <span className="play-slab-fill" style={{ transform: `scaleX(${ratio})` }} aria-hidden />}
-            <span className="relative flex max-w-full flex-col items-center gap-1.5">
-              <span className={`${title} [text-shadow:0_2px_0_rgb(255_255_255/0.35)]`}>
-                {state.kind === "ready" && "Jouer"}
-                {state.kind === "installing" && (progress ? `${Math.floor(ratio * 100)} %` : "Préparation")}
-                {state.kind === "running" && "En jeu"}
-              </span>
-              <span className="max-w-full truncate text-[11px] leading-none font-bold opacity-75">{version}</span>
-            </span>
-          </button>
-        )}
+            {version && <span className="max-w-full truncate text-xs leading-tight font-bold">{version}</span>}
+          </span>
+        </button>
         {picker}
       </div>
 
@@ -91,7 +97,7 @@ export function PlayButton({ state, onPlay, onOpenConsole, onStop, version, pick
             </button>
           </>
         )}
-        {state.kind === "ready" && state.error && <span className="text-[#ffb3b0]">{state.error}</span>}
+        {state.kind === "ready" && state.error && <span className="text-error">{state.error}</span>}
       </p>
     </div>
   );

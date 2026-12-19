@@ -1,7 +1,8 @@
-import { Check, Plus, Search, Users } from "lucide-react";
+import { Check, CircleAlert, Plus, RotateCcw, Users } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { SearchField } from "@/components/SearchField";
 import { CapeFront } from "@/components/SkinFront";
 import { SkinPose } from "@/components/SkinPose";
 import { Tabs } from "@/components/Tabs";
@@ -41,7 +42,7 @@ const ORDERS: { id: SkinOrder; label: string }[] = [
 /** Une page de laby.net ; moins de 36 skins : plus rien à charger. */
 const PAGE_SIZE = 36;
 
-const selectedFrame = "outline-[3px] outline-offset-2 outline-[#e9e3d4] [outline-style:solid]";
+const selectedFrame = "outline-[3px] outline-offset-2 outline-foreground [outline-style:solid]";
 const isPlayerName = (value: string) => /^[A-Za-z0-9_]{3,16}$/.test(value);
 
 export function SkinGallery({ trial, onTrial, onSave, owned, activeCapeId, view, onView }: Props) {
@@ -68,13 +69,26 @@ function AvailabilityBadge({ label, tone }: { label: string; tone: "open" | "eve
       className={cn(
         "flex w-fit items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold",
         tone === "open" && "bg-primary/15 text-primary",
-        tone === "event" && "bg-[#d9a441]/15 text-[#e8bc5c]",
+        tone === "event" && "bg-accent/15 text-accent",
         tone === "closed" && "bg-white/[0.06] text-muted-foreground",
       )}
     >
-      <span aria-hidden className={cn("size-1.5 rounded-full", tone === "open" ? "bg-primary" : tone === "event" ? "bg-[#d9a441]" : "bg-muted-foreground")} />
+      <span aria-hidden className={cn("size-1.5 rounded-full", tone === "open" ? "bg-primary" : tone === "event" ? "bg-accent" : "bg-muted-foreground")} />
       {label}
     </span>
+  );
+}
+
+function GalleryError({ message, retry, loading }: { message: string; retry: () => void; loading?: boolean }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-error/25 bg-error/[0.07] px-3 py-2 text-sm text-error">
+      <CircleAlert className="size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1 wrap-anywhere">{message}</span>
+      <button type="button" onClick={retry} disabled={loading} className="flex items-center gap-1 font-semibold hover:underline disabled:opacity-60">
+        <RotateCcw className="size-3.5" aria-hidden />
+        Réessayer
+      </button>
+    </div>
   );
 }
 
@@ -111,7 +125,7 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
         more: page.length === PAGE_SIZE,
       }));
     } catch (reason) {
-      if (latest.current === key) setResults({ key, error: String(reason) });
+      if (latest.current === key) setResults({ key, error: typeof reason === "string" ? reason : "Impossible de charger les skins pour le moment." });
     } finally {
       if (latest.current === key) setLoading(false);
     }
@@ -141,11 +155,10 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
 
   return (
     <>
-      <label className="relative block max-w-[520px]">
-        <span className="sr-only">Rechercher un skin ou un pseudo</span>
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <input
-          type="search"
+      <div className="flex flex-wrap gap-2">
+        <SearchField
+          label="Rechercher un skin ou un pseudo"
+          className="flex-1 basis-56"
           value={query}
           maxLength={64}
           onChange={(event) => {
@@ -153,22 +166,20 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
             setTag(null);
           }}
           placeholder="Rechercher un skin ou un pseudo…"
-          className="h-10 w-full rounded-md border border-border bg-sunken pr-3 pl-9 text-sm text-foreground outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent"
         />
-      </label>
-
-      <Select value={order} onValueChange={(value) => value && setOrder(value as SkinOrder)}>
-        <SelectTrigger aria-label="Trier par" className="h-9 w-52 text-[13px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {ORDERS.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        <Select value={order} onValueChange={(value) => value && setOrder(value as SkinOrder)}>
+          <SelectTrigger aria-label="Trier par" className="h-10 w-48 text-[13px]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ORDERS.map((item) => (
+              <SelectItem key={item.id} value={item.id}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
       {tags.length > 0 && (
         <ul aria-label="Étiquettes" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1.5">
@@ -199,7 +210,7 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
       )}
 
       {player && (
-        <section aria-label={`Joueur ${player.name}`} className="flex max-w-[520px] items-center gap-4 rounded-lg border border-border bg-card p-3">
+        <section aria-label={`Joueur ${player.name}`} className="flex max-w-[520px] items-center gap-4 panel p-3">
           {player.texture ? <SkinPose texture={player.texture} model={player.model} className="w-16 shrink-0" /> : <span className="w-16 shrink-0" aria-hidden />}
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Joueur</p>
@@ -219,9 +230,7 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
       )}
 
       {results && "error" in results ? (
-        <p role="alert" className="text-sm text-[#ffb3b0]">
-          {results.error}
-        </p>
+        <GalleryError message={results.error} retry={() => void run(input, order, 0)} loading={loading} />
       ) : (
         <>
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-3" aria-busy={loading}>
@@ -233,7 +242,7 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
                   aria-label={`Essayer ce skin, porté par ${shortCount(skin.uses)} joueurs`}
                   onClick={() => onTrial({ kind: "skin", name: skinName, texture: skin.texture, model: skin.model, cape: null })}
                   className={cn(
-                    "absolute inset-0 overflow-hidden rounded-lg border border-border bg-card transition-colors hover:bg-card-hover",
+                    "absolute inset-0 overflow-hidden panel transition-colors hover:bg-card-hover",
                     tried(skin.texture) && selectedFrame,
                   )}
                 >
@@ -242,7 +251,7 @@ function SkinsView({ trial, onTrial, onSave }: Pick<Props, "trial" | "onTrial" |
                     model={skin.model}
                     className="w-full drop-shadow-[0_6px_6px_rgb(0_0_0/0.45)] transition-transform duration-200 group-hover:scale-105"
                   />
-                  <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-semibold text-[#cfc8b8]">
+                  <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
                     <Users className="size-3.5" aria-hidden />
                     {shortCount(skin.uses)}
                   </span>
@@ -287,9 +296,12 @@ function CapesView({ trial, onTrial, owned, activeCapeId }: Pick<Props, "trial" 
   const [wearers, setWearers] = useState<{ id: string; data: CapeWearers | null; error?: string } | null>(null);
   const selected = trial?.kind === "cape" ? trial.cape : null;
 
-  useEffect(() => {
-    api.discoverCapes().then(setCapes).catch((reason) => setError(String(reason)));
+  const loadCapes = useCallback(() => {
+    setError(null);
+    api.discoverCapes().then(setCapes).catch((reason) => setError(typeof reason === "string" ? reason : "Impossible de charger les capes pour le moment."));
   }, []);
+
+  useEffect(loadCapes, [loadCapes]);
 
   useEffect(() => {
     if (!selected?.labyId) return setWearers(null);
@@ -313,11 +325,7 @@ function CapesView({ trial, onTrial, owned, activeCapeId }: Pick<Props, "trial" 
   };
 
   if (error) {
-    return (
-      <p role="alert" className="text-sm text-[#ffb3b0]">
-        {error}
-      </p>
-    );
+    return <GalleryError message={error} retry={loadCapes} />;
   }
   if (!capes) return <Spinner className="size-5 text-muted-foreground" aria-label="Chargement" />;
 
@@ -326,7 +334,7 @@ function CapesView({ trial, onTrial, owned, activeCapeId }: Pick<Props, "trial" 
   return (
     <>
       {selected && text && (
-        <section aria-label={text.name} className="flex max-w-[640px] flex-col gap-3 rounded-lg border border-border bg-card p-4">
+        <section aria-label={text.name} className="flex max-w-[640px] flex-col gap-3 panel p-4">
           <div className="flex items-start gap-4">
             <CapeFront texture={selected.texture} scale={5} className="mc-slot shrink-0" />
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -378,7 +386,7 @@ function CapesView({ trial, onTrial, owned, activeCapeId }: Pick<Props, "trial" 
           Encore disponible
         </span>
         <span className="flex items-center gap-1.5">
-          <span aria-hidden className="size-2 rounded-full bg-[#d9a441]" />
+          <span aria-hidden className="size-2 rounded-full bg-accent" />
           Seulement sur place
         </span>
         <span>Les autres ne s'obtiennent plus, ou sont réservées.</span>
@@ -406,7 +414,7 @@ function CapesView({ trial, onTrial, owned, activeCapeId }: Pick<Props, "trial" 
                 {!mine && (obtainable === "open" || obtainable === "event") && (
                   <span
                     title={obtainable === "open" ? "Encore disponible" : "Seulement sur place"}
-                    className={cn("absolute top-2 left-2 size-2 rounded-full", obtainable === "open" ? "bg-primary" : "bg-[#d9a441]")}
+                    className={cn("absolute top-2 left-2 size-2 rounded-full", obtainable === "open" ? "bg-primary" : "bg-accent")}
                   />
                 )}
                 <CapeFront texture={cape.texture} scale={4} />

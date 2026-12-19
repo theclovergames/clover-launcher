@@ -96,6 +96,7 @@ export const api = {
   setTrayState: (available: boolean, canPlay: boolean) => invoke<void>("set_tray_state", { available, canPlay }),
   setUnreadBadge: (count: number) => invoke<void>("set_unread_badge", { count }),
   listInstances: () => invoke<InstanceEntry[]>("list_instances"),
+  sceneryTextures: (version: string) => invoke<Record<string, string> | null>("scenery_textures", { version }),
   listServers: () => invoke<ServerEntry[]>("list_servers"),
   /** Installe le serveur et son Java : peut durer le temps d'un téléchargement. */
   createServer: (input: ServerInput) => invoke<string>("create_server", { input }),
@@ -279,8 +280,9 @@ export const api = {
   /** Fiche complète d'un produit ; `null` s'il n'est plus en vente. */
   shopProduct: (id: string) => invoke<ShopProduct | null>("shop_product", { id }),
   shopAccount: () => invoke<ShopAccount>("shop_account"),
-  /** Adresse de la page de paiement Stripe, à ouvrir dans le navigateur ; `gift` : pseudo du joueur à qui l'offrir. */
-  shopCheckout: (product: string, gift: string | null) => invoke<string>("shop_checkout", { product, gift }),
+  /** Stripe reste dans sa fenêtre, sauf demande explicite du joueur. */
+  shopCheckout: (product: string, gift: string | null, browser = false) =>
+    invoke<"returned" | "cancelled" | "closed" | "browser">("shop_checkout", { product, gift, browser }),
   shopPayCredits: (product: string, gift: string | null) => invoke<ShopPaid>("shop_pay_credits", { product, gift }),
   shopPayPieces: (product: string, gift: string | null) => invoke<ShopPaid>("shop_pay_pieces", { product, gift }),
   /** Demande d'ami par pseudo ; `accepted` si ce joueur avait déjà demandé. */

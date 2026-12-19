@@ -1,5 +1,7 @@
 import { type PlayerObject, PlayerAnimation } from "skinview3d";
 
+import { previewPose, type PreviewKind } from "../lib/skin-preview.ts";
+
 /**
  * Humeurs du personnage, selon le temps passé sans toucher au launcher (souris, clavier) :
  * en attente, puis impatient, puis endormi. Le moindre geste le réveille. Par-dessus,
@@ -460,6 +462,7 @@ export class MoodAnimation extends PlayerAnimation {
   private gazePitch = 0;
   /** Pivot du corps quand le regard dépasse le cou. */
   private turn = 0;
+  private presenting = false;
   private sleepListener: ((asleep: boolean) => void) | null = null;
 
   /** `greet` : salue dès l'apparition (première ouverture de l'aperçu). */
@@ -476,6 +479,45 @@ export class MoodAnimation extends PlayerAnimation {
     const kind = pool[Math.floor(Math.random() * pool.length)];
     this.lastGreeting = kind;
     this.greeting = { kind, at };
+  }
+
+  /** Le geste est superposé à la pose courante, dans la boucle de skinview3d. */
+  present(kind: PreviewKind, turn: (progress: number) => void) {
+    this.greeting = null;
+    this.presenting = true;
+    const id = this.addAnimation((player, elapsed) => {
+      const pose = previewPose(kind, elapsed);
+      turn(pose.turn);
+      if (pose.done) {
+        stop();
+        return;
+      }
+
+      const { skin, cape, elytra } = player;
+      const amount = pose.gesture;
+      const spread = (kind === "skin" ? 0.44 : 0.17) * amount;
+      skin.leftArm.rotation.z += spread;
+      skin.rightArm.rotation.z -= spread;
+      if (kind === "skin") {
+        // Un regard vers la tenue, bras ouverts pour montrer les manches.
+        skin.head.rotation.x += 0.32 * amount;
+        skin.leftArm.rotation.x -= 0.22 * amount;
+        skin.rightArm.rotation.x -= 0.22 * amount;
+      } else if (kind === "cape") {
+        cape.rotation.x += 0.48 * amount;
+        skin.head.rotation.y += 0.36 * amount;
+      } else if (kind === "elytra") {
+        // Ouverture limitée à la largeur de l'aperçu, bien plus étroit que la scène de vol.
+        elytra.leftWing.rotation.z += 0.15 * amount;
+        elytra.leftWing.rotation.x -= 0.18 * amount;
+        elytra.updateRightWing();
+      }
+    });
+    const stop = () => {
+      this.removeAnimation(id);
+      this.presenting = false;
+    };
+    return stop;
   }
 
   /** Réaction au coup, selon l'endroit frappé ; interrompt le bonjour. */
@@ -539,7 +581,7 @@ export class MoodAnimation extends PlayerAnimation {
    * fatigué, il retourne à ses gestes et ne le suit plus que s'il passe tout près.
    */
   private look(pose: Pose, delta: number): Pose {
-    const target = this.gaze?.() ?? null;
+    const target = this.presenting ? null : this.gaze?.() ?? null;
     // Endormi, il ne suit plus rien, même tout près ; au réveil, il finit son geste avant.
     const waking = this.greeting !== null && this.greeting.kind !== "wave" && this.greeting.kind !== "nod";
     const watching = target !== null && !waking && (this.mood === "idle" || (target.near && this.mood !== "tired"));
@@ -604,7 +646,7 @@ export class MoodAnimation extends PlayerAnimation {
     }
 
     const { skin, cape } = player;
-    // Tout le personnage, cape comprise : son parent (`playerWrapper` de skinview3d), que rien d'autre ne tourne.
+    // Le corps et la cape suivent le regard. Sur l’accueil, le glissement s’ajoute après cette pose.
     if (player.parent) player.parent.rotation.y = this.turn;
     // Tourner puis incliner, comme un cou : l'inclinaison reste verticale quand la tête est tournée.
     skin.head.rotation.set(pose.headX, pose.headY, 0, "YXZ");

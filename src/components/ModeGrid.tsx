@@ -41,7 +41,7 @@ export function ModeGrid({ modes, onPlay, busy = false, columns }: Props) {
               aria-label={soon ? `${mode.name}, en développement, pas encore joignable` : `Jouer à ${mode.name}${status ? `, ${status}` : ""}`}
               className={cn(
                 "group @container relative flex h-full w-full flex-col items-stretch gap-1.5 overflow-hidden rounded-lg border border-border bg-card px-1 pt-1 pb-2 text-left transition-colors",
-                "enabled:hover:border-[#e9e3d4]/50 disabled:cursor-default",
+                "enabled:hover:border-foreground/50 disabled:cursor-default",
                 "motion-safe:enabled:hover:[&_.mode-art]:-translate-y-0.5 motion-safe:enabled:hover:[&_.mode-art]:scale-[1.04]",
                 (offline || soon) && "opacity-60",
               )}
@@ -80,7 +80,7 @@ export function ModeGrid({ modes, onPlay, busy = false, columns }: Props) {
                   <span className="hidden @[7rem]:inline">En développement</span>
                 </span>
               ) : mode.players === undefined ? null : offline ? (
-                <span className="relative flex items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-destructive">
+                <span className="relative flex items-center justify-center gap-1.5 text-[11px] whitespace-nowrap text-error">
                   <span aria-hidden className="hidden size-1.5 shrink-0 rounded-full bg-destructive @[5.5rem]:block" />
                   Hors ligne
                 </span>
