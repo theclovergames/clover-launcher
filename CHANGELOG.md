@@ -3,6 +3,41 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.12.0 (20 décembre 2026)
+
+### Accueil et navigation
+
+- Le paysage de l’accueil suit l’heure et la météo. Tu peux choisir parmi six thèmes et
+  faire tourner ton personnage sans déplacer le décor.
+- Les actualités passent sous le bouton **Jouer**. À droite, tu retrouves ton activité, tes amis,
+  le vote et les récompenses.
+- Le menu latéral se replie pour gagner de la place. Un second clic sur les paramètres te ramène
+  à la page que tu consultais.
+
+### Profil, skins et classement
+
+- Le profil affiche ton grade en toutes lettres, ta progression et tes statistiques de jeu.
+- Quand tu essaies une cape ou des élytres, ton personnage se retourne. Tu peux aussi faire
+  glisser ton avatar hors de la fenêtre du launcher.
+- Le podium prend moins de place. **Ma place** te ramène à ta ligne dans le classement.
+
+### Actualités et boutique
+
+- Le filtre **Clover Games** rassemble les articles et les changelogs. Tu peux chercher une
+  mise à jour par produit ou par version, puis naviguer dans l’article à l’aide du sommaire.
+- La boutique propose le paiement par carte avec Stripe dans le launcher. Tu peux aussi
+  terminer le paiement dans ton navigateur.
+
+### Instances et serveurs
+
+- Le type **Clover** est disponible pour toutes les versions stables de Minecraft. Sur une
+  autre version que celle du serveur, ton instance conserve la version choisie.
+- La recherche des instances et des mods propose de nouveaux filtres. Les mods de Modrinth
+  et de CurseForge sont réunis dans le même onglet.
+- L’éditeur de fichiers des serveurs reprend les raccourcis de VS Code pour rechercher,
+  remplacer et modifier plusieurs lignes à la fois.
+- Sur Discord, le survol du trèfle affiche le nom et la version du launcher.
+
 ## 0.11.0 (16 décembre 2026)
 
 ### Nouveautés
