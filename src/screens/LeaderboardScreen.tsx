@@ -27,12 +27,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { IdleAnimation, SkinViewer } from "skinview3d";
 
 import { EmptyState } from "@/components/EmptyState";
+import { PageHeader, SectionTitle } from "@/components/Page";
 import { Skeleton } from "@/components/PlayerStats";
 import { SearchField } from "@/components/SearchField";
 import { Tabs } from "@/components/Tabs";
 import { api } from "@/lib/api";
 import { secondaryButton } from "@/lib/buttons";
-import { headUrl } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
 import { columnsOf, formatValue, isMe, rankRows, type Sort } from "@/lib/leaderboard";
 import { SITE_URL } from "@/lib/site";
 import { cn, fold } from "@/lib/utils";
@@ -56,90 +57,115 @@ const COLORS: Record<string, string> = {
   slate: "#94a3b8",
 };
 
-type PodiumRank = 1 | 2 | 3;
+type PodiumRank = keyof typeof PODIUM;
 
-/**
- * Marches du podium, comme sur le site : blocs d'or, de fer et de cuivre en relief, dont la hauteur
- * dessine la silhouette du podium (le premier au centre et plus haut). `text` : couleur du score.
- */
-// `mira:` : style Moderne, métal en teinte légère et chiffre de sa couleur au lieu du bloc plein.
-const PODIUM: Record<PodiumRank, { block: string; face: string; height: string; text: string }> = {
-  1: { block: "bg-[#D9A441] mira:bg-[#D9A441]/20", face: "text-[#5A3D0A] mira:text-[#E8BC5C]", height: "h-28", text: "text-amber-300" },
-  2: { block: "bg-[#C9CDD2] mira:bg-[#C9CDD2]/15", face: "text-[#3F454C] mira:text-[#DDE1E6]", height: "h-20", text: "text-slate-200" },
-  3: { block: "bg-[#C0703A] mira:bg-[#C0703A]/20", face: "text-[#4A2410] mira:text-[#E0894F]", height: "h-14", text: "text-orange-300" },
+/** Les trois métaux servent de repères communs au podium et au tableau. */
+const PODIUM = {
+  1: { badge: "bg-accent text-accent-foreground", step: "border-accent bg-[#382d1d] pb-6", score: "text-amber-200" },
+  2: { badge: "bg-slate-200 text-slate-800", step: "border-slate-200 bg-[#252d38] pb-4", score: "text-slate-200" },
+  3: { badge: "bg-orange-300 text-orange-950", step: "border-orange-300 bg-[#39261f] pb-2", score: "text-orange-200" },
 };
 
-/**
- * Joueur debout sur sa marche, en 3D comme sur le site mais figé : ni rotation ni zoom, il respire
- * seulement (aucun mouvement si le système en demande moins). Skin et cape de Mojang, sinon le skin
- * de minotar. Le clic va au bouton du joueur.
- */
-function PodiumSkin({ name, width, height }: { name: string; width: number; height: number }) {
+/** Le portrait reste visible si WebGL ou les textures ne sont pas disponibles. */
+function PodiumSkin({ name, rank }: { name: string; rank: PodiumRank }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!canvas.current) return;
     let alive = true;
-    const viewer = new SkinViewer({ canvas: canvas.current, width, height, skin: `https://minotar.net/skin/${encodeURIComponent(name)}`, zoom: 0.9 });
-    viewer.autoRotate = false;
-    viewer.background = null;
+    let viewer: SkinViewer;
+    try {
+      viewer = new SkinViewer({ canvas: canvas.current, width: 112, height: 160, zoom: 0.96 });
+    } catch {
+      return;
+    }
+    viewer.controls.enabled = false;
     viewer.globalLight.intensity = 3;
     viewer.cameraLight.intensity = 0.7;
-    viewer.controls.enabled = false;
+    viewer.playerObject.rotation.y = rank === 2 ? 0.32 : rank === 3 ? -0.32 : 0;
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) viewer.animation = new IdleAnimation();
-    api
-      .playerLook(name)
-      .then((look) => {
-        if (!alive || !look) return;
-        if (look.texture) void viewer.loadSkin(look.texture, { model: look.model === "slim" ? "slim" : "default" });
-        if (look.cape) void viewer.loadCape(look.cape);
-      })
-      .catch(() => {});
+
+    async function load() {
+      const look = await api.playerLook(name).catch(() => null);
+      if (!alive) return;
+      if (look?.texture) {
+        try {
+          await viewer.loadSkin(look.texture, { model: look.model === "slim" ? "slim" : "default" });
+          if (!alive) return;
+          setReady(true);
+          if (look.cape) void viewer.loadCape(look.cape).catch(() => {});
+          return;
+        } catch {
+          // Essayer la texture publique si celle du profil est illisible.
+        }
+      }
+      if (!alive) return;
+      await viewer.loadSkin(`https://minotar.net/skin/${encodeURIComponent(name)}`);
+      if (alive) setReady(true);
+    }
+    void load().catch(() => {});
     return () => {
       alive = false;
       viewer.dispose();
     };
-  }, [name, width, height]);
-  return <canvas ref={canvas} aria-hidden className="pointer-events-none block" />;
+  }, [name, rank]);
+  return (
+    <span className={cn("pointer-events-none relative grid w-28 place-items-center", rank === 1 ? "h-40 short:h-32" : "h-32 short:h-28")}>
+      {!ready && <NetworkHead name={name} size={64} className="shadow-lg" />}
+      <canvas ref={canvas} aria-hidden className={cn("absolute inset-0 mx-auto block !h-full !w-auto drop-shadow-lg", !ready && "invisible")} />
+    </span>
+  );
 }
 
-/** Les trois premiers sur le podium ; tout l'emplacement ouvre le profil du joueur. */
-function Podium({ board, entries, me, onOpen }: { board: LeaderboardBoard; entries: { row: LeaderboardRow; rank: number }[]; me: { uuid: string; name: string }; onOpen: (name: string) => void }) {
+function Podium({
+  board,
+  entries,
+  me,
+  onOpen,
+}: {
+  board: LeaderboardBoard;
+  entries: { row: LeaderboardRow; rank: number }[];
+  me: { uuid: string; name: string };
+  onOpen: (name: string) => void;
+}) {
   const key = columnsOf(board).find((stat) => stat.key === board.sortKey)!;
   return (
-    // Lu dans l'ordre ; affiché avec le premier au centre, le deuxième à gauche, le troisième à droite.
-    <ol aria-label="Podium" className={cn("mx-auto grid max-w-3xl items-end gap-2", entries.length >= 3 ? "grid-cols-3" : entries.length === 2 ? "grid-cols-2" : "grid-cols-1")}>
-      {entries.map(({ row, rank }) => {
-        const meta = PODIUM[rank as PodiumRank];
-        const champion = rank === 1;
-        const value = formatValue(row.values[board.sortKey], key.format);
-        return (
-          <li key={row.name} className={cn("min-w-0", rank === 1 ? "order-2" : rank === 2 ? "order-1" : "order-3")}>
-            <button
-              type="button"
-              onClick={() => onOpen(row.name)}
-              aria-label={`${rank}${champion ? "er" : "e"} : ${row.name}, ${value} ${key.label.toLowerCase()}`}
-              className="group flex w-full flex-col items-center text-center outline-none"
-            >
-              <span className="transition-transform duration-300 motion-safe:group-hover:-translate-y-1">
-                <PodiumSkin name={row.name} width={champion ? 160 : 120} height={champion ? 220 : 160} />
-              </span>
-              <span className={cn("mt-1 flex max-w-full items-center gap-1.5 px-2 font-black transition-colors group-hover:text-primary group-focus-visible:underline", champion ? "text-xl" : "text-base")}>
-                <span className="truncate">{row.name}</span>
-                {isMe(row, me) && <span className="shrink-0 rounded border border-primary/30 bg-primary/10 px-1.5 text-[9px] leading-[16px] font-bold text-primary">Toi</span>}
-              </span>
-              <span className={cn("font-pixel leading-tight", meta.text, champion ? "text-2xl" : "text-lg")}>
-                {value}
-                <span className="ml-1.5 font-sans text-[10px] font-bold tracking-[0.15em] text-muted-foreground uppercase">{key.label}</span>
-              </span>
-              {/* Marche */}
-              <span aria-hidden className={cn("mc-bevel mt-3 flex w-full items-start justify-center pt-2", meta.block, meta.height)}>
-                <span className={cn("text-3xl font-black", meta.face)}>{rank}</span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
+    <section aria-label={`Podium ${board.name}`} className="mt-5 short:mt-4">
+      <ol aria-label="Podium" className="mx-auto flex max-w-[800px] items-end justify-center gap-2 px-[6%]">
+        {entries.map(({ row, rank }) => {
+          const meta = PODIUM[rank as PodiumRank];
+          const value = formatValue(row.values[board.sortKey], key.format);
+          return (
+            <li key={row.name} className={cn("min-w-0 max-w-64 flex-1", rank === 1 ? "order-2" : rank === 2 ? "order-1" : "order-3")}>
+              <button
+                type="button"
+                onClick={() => onOpen(row.name)}
+                aria-label={`${rank}${rank === 1 ? "er" : "e"} : ${row.name}, ${value} ${key.label.toLowerCase()}`}
+                title={row.name}
+                className="group flex w-full flex-col items-center rounded-t-lg text-center"
+              >
+                <PodiumSkin key={rank} name={row.name} rank={rank as PodiumRank} />
+                <span
+                  className={cn(
+                    "relative -mt-2 flex w-full flex-col items-center gap-1 rounded-t-lg border-t-4 px-2 pt-2 shadow-lg group-hover:brightness-125",
+                    meta.step,
+                  )}
+                >
+                  <span className="flex max-w-full items-center gap-2 text-sm font-bold text-white">
+                    <RankLabel rank={rank} podium />
+                    <span className="truncate">{row.name}</span>
+                    {isMe(row, me) && <span className="text-[10px] text-white/80">Toi</span>}
+                  </span>
+                  <span className={cn("max-w-full truncate text-xs font-semibold", meta.score)}>
+                    {value} {key.label.toLowerCase()}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
   );
 }
 
@@ -148,7 +174,9 @@ function RankLabel({ rank, podium }: { rank: number; podium: boolean }) {
   if (podium && rank <= 3) {
     const meta = PODIUM[rank as PodiumRank];
     return (
-      <span className={cn("mc-bevel inline-flex size-7 items-center justify-center text-sm font-black tabular-nums [--mc-radius:4px] mira:[--mc-radius:999px]", meta.block, meta.face)}>
+      <span
+        className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-md text-[13px] font-black tabular-nums mira:rounded-full", meta.badge)}
+      >
         <span className="sr-only">Rang </span>
         {rank}
       </span>
@@ -164,7 +192,10 @@ function SortHeader({ stat, sort, onSort }: { stat: LeaderboardStat; sort: Sort;
       <button
         type="button"
         onClick={() => onSort(stat.key)}
-        className={cn("ml-auto flex items-center gap-1 whitespace-nowrap transition-colors hover:text-foreground", active ? "text-foreground" : "text-muted-foreground")}
+        className={cn(
+          "ml-auto flex items-center gap-1 whitespace-nowrap transition-colors hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
       >
         {stat.label}
         {active && (sort.ascending ? <ArrowUp className="size-3.5" aria-hidden /> : <ArrowDown className="size-3.5" aria-hidden />)}
@@ -178,14 +209,24 @@ function SortHeader({ stat, sort, onSort }: { stat: LeaderboardStat; sort: Sort;
  * trois premiers sur un podium, puis les 100 premiers par pages de 25, triables par colonne. Un
  * pseudo ouvre le profil du joueur ; « Ma place » mène à la ligne du compte actif.
  */
-export function LeaderboardScreen({ me, onOpenPlayer, onOpenLink, services = api }: { me: { uuid: string; name: string }; onOpenPlayer: (name: string) => void; onOpenLink: (url: string) => void; services?: Pick<typeof api, "leaderboard"> }) {
+export function LeaderboardScreen({
+  me,
+  onOpenPlayer,
+  onOpenLink,
+  services = api,
+}: {
+  me: { uuid: string; name: string };
+  onOpenPlayer: (name: string) => void;
+  onOpenLink: (url: string) => void;
+  services?: Pick<typeof api, "leaderboard">;
+}) {
   const [boards, setBoards] = useState<LeaderboardBoard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [boardId, setBoardId] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort | null>(null);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
-  const [focused, setFocused] = useState<string | null>(null);
+  const table = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
     setError(null);
@@ -212,7 +253,6 @@ export function LeaderboardScreen({ me, onOpenPlayer, onOpenLink, services = api
     setBoardId(id);
     setSort(null);
     setPage(0);
-    setFocused(null);
   };
   const sortBy = (key: string) => {
     if (!activeSort) return;
@@ -223,8 +263,18 @@ export function LeaderboardScreen({ me, onOpenPlayer, onOpenLink, services = api
     if (!mine) return;
     setQuery("");
     setPage(Math.floor((mine.rank - 1) / PAGE_SIZE));
-    setFocused(mine.row.name);
-    window.setTimeout(() => document.getElementById("leaderboard-me")?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+    requestAnimationFrame(() => {
+      const button = table.current?.querySelector<HTMLButtonElement>("#leaderboard-me button");
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "center" });
+    });
+  };
+  const changePage = (index: number) => {
+    setPage(index);
+    requestAnimationFrame(() => {
+      table.current?.focus({ preventScroll: true });
+      table.current?.scrollIntoView({ block: "start" });
+    });
   };
 
   if (error && !boards) {
@@ -248,34 +298,39 @@ export function LeaderboardScreen({ me, onOpenPlayer, onOpenLink, services = api
   const columns = board ? columnsOf(board) : [];
   const accent = (board?.color && COLORS[board.color]) || COLORS.primary;
   return (
-    <main className="min-h-0 flex-1 overflow-y-auto px-8 pt-7 pb-10">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="font-display text-[34px] leading-none">Classement</h1>
-          <p className="text-sm text-muted-foreground">Les 100 meilleurs joueurs de chaque classement, comme sur clovergames.fr.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchField
-            label="Chercher un joueur"
-            placeholder="Chercher un joueur"
-            value={query}
-            maxLength={16}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(0);
-            }}
-            className="w-56"
-          />
-          <button type="button" onClick={showMine} disabled={!mine} title={mine ? undefined : "Tu n'es pas dans les 100 premiers de ce classement"} className={secondaryButton}>
-            <LocateFixed className="size-4" aria-hidden />
-            {mine ? `Ma place : ${mine.rank}${mine.rank === 1 ? "er" : "e"}` : "Hors du top 100"}
-          </button>
-        </div>
-      </header>
+    <main className="page-body min-h-0 min-w-0 flex-1 overflow-y-auto">
+      <PageHeader
+        title="Classement"
+        actions={
+          <>
+            <SearchField
+              label="Chercher un joueur"
+              placeholder="Chercher un joueur"
+              value={query}
+              maxLength={16}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+              }}
+              className="w-56"
+            />
+            <button
+              type="button"
+              onClick={showMine}
+              disabled={!mine}
+              title={!mine && board ? "Tu n'es pas dans les 100 premiers de ce classement" : undefined}
+              className={cn(secondaryButton, "h-10")}
+            >
+              <LocateFixed className="size-4" aria-hidden />
+              {mine ? `Ma place : ${mine.rank}${mine.rank === 1 ? "er" : "e"}` : board ? "Hors du top 100" : "Ma place"}
+            </button>
+          </>
+        }
+      />
 
       {!boards ? (
         <div className="mt-6 flex flex-col gap-4">
-          <Skeleton className="h-10 w-96" />
+          <Skeleton className="h-10 w-full max-w-96" />
           <Skeleton className="h-[220px]" />
           <Skeleton className="h-[320px]" />
         </div>
@@ -285,89 +340,134 @@ export function LeaderboardScreen({ me, onOpenPlayer, onOpenLink, services = api
         <>
           <Tabs
             label="Classements"
-            className="mt-6"
+            className="mt-5 short:mt-4"
             value={board.id}
             onChange={openBoard}
             items={boards.map((entry) => ({ id: entry.id, label: entry.name, Icon: (entry.icon && ICONS[entry.icon]) || Trophy }))}
           />
 
-          {podium.length > 0 && (
-            <section aria-label={`Podium ${board.name}`} className="mt-6 w-full">
-              <Podium board={board} entries={podium} me={me} onOpen={onOpenPlayer} />
-            </section>
-          )}
+          {podium.length > 0 && <Podium board={board} entries={podium} me={me} onOpen={onOpenPlayer} />}
 
           {shown.length === 0 ? (
-            <EmptyState className="mt-6" title={wanted ? "Aucun joueur trouvé" : "Personne n'est encore classé"} hint={wanted ? `Aucun pseudo ne contient « ${query.trim()} » dans les 100 premiers.` : undefined} />
+            <EmptyState
+              className="mt-6"
+              title={wanted ? "Aucun joueur trouvé" : "Personne n'est encore classé"}
+              hint={wanted ? `Aucun pseudo ne contient « ${query.trim()} » dans les 100 premiers.` : undefined}
+              action={wanted && <button type="button" className={secondaryButton} onClick={() => setQuery("")}>Effacer la recherche</button>}
+            />
           ) : (
-            <div className="mt-6 overflow-hidden rounded-lg border border-border">
-              <table className="w-full border-collapse text-[13px]">
-                <caption className="sr-only">
-                  Classement {board.name}, page {current + 1} sur {pages}
-                </caption>
-                <thead className="bg-sunken text-xs">
-                  <tr>
-                    <th scope="col" className="w-14 px-3 py-2 text-left font-semibold text-muted-foreground">
-                      #
-                    </th>
-                    <th scope="col" className="px-3 py-2 text-left font-semibold text-muted-foreground">
-                      Joueur
-                    </th>
-                    {columns.map((stat) => (
-                      <SortHeader key={stat.key} stat={stat} sort={activeSort!} onSort={sortBy} />
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map(({ row, rank }) => {
-                    const self = isMe(row, me);
-                    return (
-                      <tr
-                        key={`${row.uuid ?? ""}${row.name}`}
-                        id={self ? "leaderboard-me" : undefined}
-                        className={cn("border-t border-border transition-colors hover:bg-white/[0.03]", self && "bg-primary/[0.08]", focused === row.name && "outline-2 -outline-offset-2 outline-primary/60")}
-                      >
-                        <td className="px-3 py-1.5">
-                          <RankLabel rank={rank} podium={defaultOrder} />
-                        </td>
-                        <td className="px-3 py-1.5">
-                          <button type="button" onClick={() => onOpenPlayer(row.name)} title={`Voir le profil de ${row.name}`} className="group flex min-w-0 items-center gap-2.5 text-left">
-                            <img src={headUrl(row.name, 32)} alt="" width={28} height={28} loading="lazy" draggable={false} className="pixelated size-7 shrink-0 rounded-[4px]" />
-                            <span className="truncate font-bold underline-offset-2 group-hover:underline">{row.name}</span>
-                            {self && <span className="shrink-0 rounded bg-primary/15 px-1.5 py-px text-[10px] font-bold text-primary">Toi</span>}
-                          </button>
-                        </td>
-                        {columns.map((stat) => (
-                          <td
-                            key={stat.key}
-                            className={cn("px-3 py-2 text-right tabular-nums", stat.key === activeSort?.key ? "font-bold" : "text-muted-foreground")}
-                            style={stat.key === activeSort?.key ? { color: accent } : undefined}
-                          >
-                            {formatValue(row.values[stat.key], stat.format)}
+            <>
+              <div className="mt-5 mb-3 flex flex-wrap items-center justify-between gap-2 short:mt-4">
+                <SectionTitle icon={Trophy}>
+                  {wanted ? (shown.length === 1 ? "1 joueur trouvé" : `${shown.length} joueurs trouvés`) : `Top ${ranked.length} · ${board.name}`}
+                </SectionTitle>
+                {!defaultOrder && (
+                  <button
+                    type="button"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                    onClick={() => {
+                      setSort(null);
+                      setPage(0);
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" aria-hidden />
+                    Tri par défaut
+                  </button>
+                )}
+              </div>
+              <div ref={table} tabIndex={-1} className="panel scroll-mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-[13px]">
+                  <caption className="sr-only">
+                    Classement {board.name}, page {current + 1} sur {pages}
+                  </caption>
+                  <thead className="bg-sunken text-xs">
+                    <tr>
+                      <th scope="col" className="w-14 px-3 py-2.5 text-center font-semibold text-muted-foreground">
+                        #
+                      </th>
+                      <th scope="col" className="px-3 py-2 text-left font-semibold text-muted-foreground">
+                        Joueur
+                      </th>
+                      {columns.map((stat) => (
+                        <SortHeader key={stat.key} stat={stat} sort={activeSort!} onSort={sortBy} />
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map(({ row, rank }) => {
+                      const self = isMe(row, me);
+                      return (
+                        <tr
+                          key={`${row.uuid ?? ""}${row.name}`}
+                          id={self ? "leaderboard-me" : undefined}
+                          className={cn(
+                            "border-t border-border transition-colors hover:bg-white/[0.03]",
+                            self && "bg-primary/10 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-primary/60",
+                          )}
+                        >
+                          <td className="px-3 py-2 text-center">
+                            <RankLabel rank={rank} podium={defaultOrder} />
                           </td>
-                        ))}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <td className="px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenPlayer(row.name)}
+                              title={`Voir le profil de ${row.name}`}
+                              className="group flex min-w-0 items-center gap-2.5 text-left"
+                            >
+                              <NetworkHead name={row.name} size={28} loading="lazy" />
+                              <span className="truncate font-bold underline-offset-2 group-hover:underline">{row.name}</span>
+                              {self && <span className="shrink-0 rounded bg-primary/15 px-1.5 py-px text-[10px] font-bold text-primary">Toi</span>}
+                            </button>
+                          </td>
+                          {columns.map((stat) => (
+                            <td
+                              key={stat.key}
+                              className={cn("px-3 py-2 text-right tabular-nums", stat.key === activeSort?.key ? "font-bold" : "text-muted-foreground")}
+                              style={stat.key === activeSort?.key ? { color: accent } : undefined}
+                            >
+                              {formatValue(row.values[stat.key], stat.format)}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           <footer className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <button type="button" onClick={() => onOpenLink(`${SITE_URL}/leaderboard`)} className="flex items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+            <button
+              type="button"
+              onClick={() => onOpenLink(`${SITE_URL}/leaderboard`)}
+              className="flex items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+            >
               Voir sur le site
               <ArrowUpRight className="size-3.5" aria-hidden />
             </button>
             {pages > 1 && (
               <nav aria-label="Pages du classement" className="flex items-center gap-2 text-xs">
-                <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} aria-label="Page précédente" className={cn(secondaryButton, "h-8 px-2")}>
+                <button
+                  type="button"
+                  onClick={() => changePage(current - 1)}
+                  disabled={current === 0}
+                  aria-label="Page précédente"
+                  className={cn(secondaryButton, "h-8 px-2")}
+                >
                   <ChevronLeft className="size-4" aria-hidden />
                 </button>
                 <span className="tabular-nums text-muted-foreground">
                   Page {current + 1} sur {pages}
                 </span>
-                <button type="button" onClick={() => setPage(current + 1)} disabled={current >= pages - 1} aria-label="Page suivante" className={cn(secondaryButton, "h-8 px-2")}>
+                <button
+                  type="button"
+                  onClick={() => changePage(current + 1)}
+                  disabled={current >= pages - 1}
+                  aria-label="Page suivante"
+                  className={cn(secondaryButton, "h-8 px-2")}
+                >
                   <ChevronRight className="size-4" aria-hidden />
                 </button>
               </nav>

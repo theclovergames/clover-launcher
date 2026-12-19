@@ -1,18 +1,19 @@
-import { Boxes, Check, ExternalLink, FileUp, Globe, Layers, Palette, Play, Puzzle, SlidersHorizontal, Sun, X } from "lucide-react";
+import { Boxes, Check, ExternalLink, FileUp, Globe, Layers, Palette, Play, Puzzle, Sun } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { usePageVisible } from "@/components/PageLayer";
 import { acceptsMods, InstancePicker } from "@/components/InstancePicker";
 import { ModpackVersionSelect } from "@/components/ModpackVersionSelect";
 import { Page } from "@/components/Page";
 import { ProjectResult } from "@/components/ProjectResult";
+import { DiscoverFilters } from "@/components/DiscoverFilters";
 import { SearchField } from "@/components/SearchField";
 import { SearchPagination } from "@/components/SearchPagination";
 import { Tabs } from "@/components/Tabs";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { countBadge, primaryButton, secondaryButton } from "@/lib/buttons";
-import { CATEGORIES, CONTENT_KINDS, type ContentKind, installKey, KIND_ORDER, kindAllowed, LOADER_FILTERS, needsLoader, sortsFor } from "@/lib/content-kinds";
+import { primaryButton, secondaryButton } from "@/lib/buttons";
+import { CONTENT_KINDS, type ContentKind, contentTab, type ContentTab, installKey, KIND_ORDER, kindAllowed, needsLoader } from "@/lib/content-kinds";
 import { projectCreator } from "@/lib/creators";
 import { MODPACK_LOADERS, modpackOptions, opensWorldsDirectly } from "@/lib/game-versions";
 import { modLoader } from "@/lib/instances";
@@ -22,15 +23,12 @@ import { cn, formatSize } from "@/lib/utils";
 import { type Confirmation, ConfirmDialog, ModpackDialog, type ModpackRequest } from "@/screens/Dialogs";
 import { CreatorScreen, type CreatorCatalog } from "@/screens/CreatorScreen";
 import { ModPage } from "@/screens/ModPage";
-import type { ContentEntry, CreatorProject, CreatorRef, ImportedModpack, InstanceEntry, ModpackSelection, ModpackVersion, ModrinthHit, ModrinthPage, ModrinthProject, SearchFilters, SearchSort } from "@/types";
+import type { ContentEntry, CreatorProject, CreatorRef, ImportedModpack, InstanceEntry, ModpackSelection, ModpackVersion, ModrinthHit, ModrinthPage, ModrinthProject, SearchFilters } from "@/types";
 
 const NO_FILTERS: SearchFilters = { sort: "relevance", categories: [] };
-/** Onglet des modpacks sans filtre de chargeur. */
-const ALL_LOADERS = "all";
 
-const ICONS: Record<ContentKind, ComponentType<{ className?: string }>> = {
+const ICONS: Record<ContentTab, ComponentType<{ className?: string }>> = {
   mod: Puzzle,
-  "curseforge-mod": Puzzle,
   shader: Sun,
   resourcepack: Palette,
   datapack: Layers,
@@ -88,6 +86,7 @@ type Results = { key: string; page: number; hits: ModrinthHit[]; total: number }
 export function DiscoverScreen(props: Props) {
   const { route, onRoute, instances, defaultTarget, installed, search, onInstall, installing, contentRevision, modpackVersions, worlds, progress, load, loadCreator, onPlayWorld, onOpenLink } = props;
   const kind = route.project?.kind ?? route.kind;
+  const tab = contentTab(kind);
   const page = route.page ?? 1;
   const creator = route.creator;
   const browsingCreator = Boolean(creator && !route.project);
@@ -101,9 +100,11 @@ export function DiscoverScreen(props: Props) {
   const minecraft = instance?.minecraft ?? "";
   const allowed = kindAllowed(kind, instance);
 
-  const [queries, setQueries] = useState<Partial<Record<ContentKind, string>>>({});
+  // Le texte suit l’onglet. Chaque catalogue garde ses propres tris et catégories.
+  const [modSource, setModSource] = useState<"mod" | "curseforge-mod">(route.kind === "curseforge-mod" ? route.kind : "mod");
+  const [queries, setQueries] = useState<Partial<Record<ContentTab, string>>>({});
   const [filtersByKind, setFiltersByKind] = useState<Partial<Record<ContentKind, SearchFilters>>>({});
-  const query = queries[kind] ?? "";
+  const query = queries[tab] ?? "";
   const filters = filtersByKind[kind] ?? NO_FILTERS;
   const goToPage = (next: number) => {
     if (next === page) return;
@@ -141,7 +142,7 @@ export function DiscoverScreen(props: Props) {
   const seen = useRef(new Map<string, ModrinthHit>());
   const resultsList = useRef<HTMLDivElement>(null);
   const world = kind === "datapack" ? (route.world && worldList?.some((other) => other.name === route.world) ? route.world : (worldList?.[0]?.name ?? null)) : null;
-  const searchKey = JSON.stringify([id, kind, query, searchFilters]);
+  const searchKey = JSON.stringify([id, kind, minecraft, instance?.kind, query.trim(), searchFilters]);
   const resultSet = results?.key === searchKey ? results : null;
   const current = resultSet?.page === page ? resultSet : null;
   const lastPage = Math.max(1, Math.ceil((resultSet?.total ?? 0) / DISCOVER_PAGE_SIZE));
@@ -183,11 +184,12 @@ export function DiscoverScreen(props: Props) {
     if (resultsList.current) resultsList.current.scrollTop = 0;
   }, [page, searchKey]);
 
+  const visiblePage = usePageVisible();
   useEffect(() => {
-    if (!creator && !route.project && current && page > lastPage) {
+    if (visiblePage && !creator && !route.project && current && page > lastPage) {
       onRoute({ ...route, page: lastPage === 1 ? undefined : lastPage });
     }
-  }, [creator, current, lastPage, onRoute, page, route]);
+  }, [visiblePage, creator, current, lastPage, onRoute, page, route]);
 
   const openedPack = kind === "modpack" && !externalProject ? route.project?.id : undefined;
   useEffect(() => {
@@ -418,15 +420,17 @@ export function DiscoverScreen(props: Props) {
   const noWorld = kind === "datapack" && worldList !== null && worldList.length === 0;
 
   return (
-    <Page title="Découvrir" subtitle="Mods, shaders, packs, mondes et modpacks à installer en un clic." actions={picker} fixed>
+    <Page title="Découvrir" subtitle={<span className="compact-height:hidden">Mods, shaders, packs, mondes et modpacks à installer en un clic.</span>} actions={picker} fixed className="overflow-y-auto">
       <Tabs
         label="Type de contenu"
-        className="mt-5"
-        value={kind}
-        onChange={(next) => props.onRoute({ tab: "discover", kind: next, target: route.target, minecraft: route.minecraft })}
+        className="mt-5 compact-height:mt-3 max-[1120px]:[&_button]:px-2 max-[1120px]:[&_button]:text-xs max-[1120px]:[&_button>svg]:hidden max-[900px]:[&_button]:flex-[1_0_21%]"
+        value={tab}
+        onChange={(next) => {
+          if (next !== tab) onRoute({ tab: "discover", kind: next === "mod" ? modSource : next, target: route.target, minecraft: route.minecraft });
+        }}
         items={KIND_ORDER.map((other) => ({ id: other, label: CONTENT_KINDS[other].label, Icon: ICONS[other] }))}
       />
-      <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{text.hint(minecraft)}</p>
+      <p className="mt-4 text-xs leading-relaxed text-muted-foreground compact-height:mt-2">{text.hint(minecraft)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <SearchField
           className="flex-1"
@@ -436,11 +440,29 @@ export function DiscoverScreen(props: Props) {
           disabled={!allowed}
           onChange={(event) => {
             const value = event.target.value;
-            setQueries((all) => ({ ...all, [kind]: value }));
+            setQueries((all) => ({ ...all, [tab]: value }));
             goToPage(1);
           }}
           placeholder={text.placeholder}
         />
+        {tab === "mod" && (
+          <Select
+            value={kind}
+            onValueChange={(value) => {
+              if (value !== "mod" && value !== "curseforge-mod") return;
+              setModSource(value);
+              onRoute({ ...route, kind: value, page: undefined });
+            }}
+          >
+            <SelectTrigger aria-label="Source des mods" className="w-40 shrink-0">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="mod">Modrinth</SelectItem>
+              <SelectItem value="curseforge-mod">CurseForge</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         {kind === "modpack" && (
           <button type="button" onClick={() => void importFile()} disabled={imported?.busy} className={cn(secondaryButton, "h-10 shrink-0")}>
             {imported?.busy ? <Spinner className="size-4" aria-hidden /> : <FileUp className="size-4" aria-hidden />}
@@ -463,13 +485,20 @@ export function DiscoverScreen(props: Props) {
         )}
       </div>
       {allowed && (
-        <Filters
+        <DiscoverFilters
           kind={kind}
           filters={filters}
           onChange={setFilters}
-          instanceLoader={(kind === "mod" || kind === "curseforge-mod") && instance ? modLoader(instance.kind) : null}
+          instanceLoader={tab === "mod" && instance ? modLoader(instance.kind) : null}
           minecraft={packMinecraft}
-          onClearMinecraft={() => onRoute({ ...route, minecraft: undefined, page: undefined })}
+          instances={instances}
+          total={current?.total}
+          onVersion={(minecraft) => onRoute({ ...route, minecraft, page: undefined })}
+          onReset={() => {
+            setFiltersByKind((current) => ({ ...current, [kind]: NO_FILTERS }));
+            setSearchError(null);
+            onRoute({ ...route, minecraft: kind === "modpack" ? undefined : route.minecraft, page: undefined });
+          }}
         />
       )}
 
@@ -499,7 +528,7 @@ export function DiscoverScreen(props: Props) {
       )}
       {noWorld && <p className="mt-3 text-xs text-error">Aucun monde dans {instance?.name ?? "cette instance"} : crée-en un en jeu, puis reviens ajouter des datapacks.</p>}
 
-      <div ref={resultsList} className="mt-5 -mx-2 min-h-0 flex-1 overflow-y-auto px-2" aria-busy={loading}>
+      <div ref={resultsList} className="mt-4 -mx-2 min-h-32 flex-1 overflow-y-auto px-2" aria-busy={loading}>
         {!allowed ? (
           <p className="px-3 py-10 text-center text-sm text-muted-foreground">
             {instance?.name ?? "Cette instance"} se lance sans mods. Choisis une autre instance pour y ajouter des {text.label.toLowerCase()}.
@@ -521,7 +550,7 @@ export function DiscoverScreen(props: Props) {
             Recherche…
           </p>
         ) : current.hits.length === 0 ? (
-          <p className="px-3 py-10 text-center text-sm text-muted-foreground">Aucun résultat{kind === "modpack" ? "" : ` pour Minecraft ${minecraft}`}.</p>
+          <p className="px-3 py-10 text-center text-sm text-muted-foreground">Aucun résultat{kind === "modpack" && !packMinecraft ? "" : ` pour Minecraft ${packMinecraft ?? minecraft}`}.</p>
         ) : (
           <ul className="flex flex-col gap-3 pb-2">
             {current.hits.map((hit) => {
@@ -544,111 +573,5 @@ export function DiscoverScreen(props: Props) {
       {allowed && lastPage > 1 && page <= lastPage && <SearchPagination page={page} total={lastPage} onChange={goToPage} />}
       {dialogs}
     </Page>
-  );
-}
-
-/**
- * Tri, chargeur (modpacks) et catégories de la recherche. Le chargeur est une catégorie Modrinth
- * comme les autres, choisi dans ses onglets ; pour les mods, c'est celui de l'instance visée.
- * `minecraft` : version voulue pour un modpack, retirable comme une catégorie.
- */
-function Filters({ kind, filters, onChange, instanceLoader, minecraft, onClearMinecraft }: { kind: ContentKind; filters: SearchFilters; onChange: (patch: Partial<SearchFilters>) => void; instanceLoader: string | null; minecraft?: string; onClearMinecraft: () => void }) {
-  const groups = CATEGORIES[kind];
-  const loaders = LOADER_FILTERS[kind] ?? [];
-  const isLoader = (category: string) => loaders.some(([id]) => id === category);
-  const loader = filters.categories.find(isLoader) ?? ALL_LOADERS;
-  const others = filters.categories.filter((category) => !isLoader(category));
-  const label = (category: string) => groups.flatMap((group) => group.items).find(([id]) => id === category)?.[1] ?? category;
-  const toggle = (category: string) =>
-    onChange({ categories: filters.categories.includes(category) ? filters.categories.filter((other) => other !== category) : [...filters.categories, category] });
-  const chooseLoader = (value: string) => onChange({ categories: value === ALL_LOADERS ? others : [...others, value] });
-
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Select value={filters.sort} onValueChange={(value) => value && onChange({ sort: value as SearchSort })}>
-        <SelectTrigger aria-label="Trier par" className="h-8 w-44 text-[13px]">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {sortsFor(kind).map(([id, name]) => (
-            <SelectItem key={id} value={id}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {loaders.length > 0 && (
-        <Tabs
-          label="Chargeur de mods"
-          className="self-center"
-          value={loader}
-          onChange={chooseLoader}
-          items={[{ id: ALL_LOADERS, label: "Tous" }, ...loaders.map(([id, label]) => ({ id, label }))]}
-        />
-      )}
-      {instanceLoader && (
-        <span className="flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground" title="Seuls les mods de ce chargeur s'installent dans l'instance visée : change d'instance avec « Pour ».">
-          Chargeur : <span className="font-semibold text-foreground">{instanceLoader}</span>
-        </span>
-      )}
-      {groups.length > 0 && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" className={cn(secondaryButton, "h-8")}>
-              <SlidersHorizontal className="size-3.5" aria-hidden />
-              Catégories
-              {others.length > 0 && <span className={cn(countBadge, "bg-accent text-accent-foreground")}>{others.length}</span>}
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" className="max-h-[min(420px,70vh)] w-80 overflow-y-auto">
-            {groups.map((group) => (
-              <div key={group.title} className="flex flex-col gap-1.5">
-                <p className="text-xs font-semibold text-muted-foreground">{group.title}</p>
-                <ul className="flex flex-wrap gap-1.5">
-                  {group.items.map(([id, name]) => {
-                    const on = filters.categories.includes(id);
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          aria-pressed={on}
-                          onClick={() => toggle(id)}
-                          className={cn("rounded-md px-2 py-1 text-xs font-semibold transition-colors", on ? "bg-primary text-primary-foreground" : "bg-secondary hover:text-primary")}
-                        >
-                          {name}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </PopoverContent>
-        </Popover>
-      )}
-      {minecraft && (
-        <button
-          type="button"
-          onClick={onClearMinecraft}
-          aria-label={`Retirer le filtre Minecraft ${minecraft}`}
-          className="flex items-center gap-1 rounded-md bg-primary/15 px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/25"
-        >
-          Minecraft {minecraft}
-          <X className="size-3" aria-hidden />
-        </button>
-      )}
-      {others.map((category) => (
-        <button
-          key={category}
-          type="button"
-          onClick={() => toggle(category)}
-          aria-label={`Retirer le filtre ${label(category)}`}
-          className="flex items-center gap-1 rounded-md bg-primary/15 px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/25"
-        >
-          {label(category)}
-          <X className="size-3" aria-hidden />
-        </button>
-      ))}
-    </div>
   );
 }

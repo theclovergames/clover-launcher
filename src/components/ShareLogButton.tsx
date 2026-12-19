@@ -47,7 +47,7 @@ export function ShareLogButton({ log, disabled, services = api }: { log: () => s
                 </DialogDescription>
               </DialogHeader>
               <p className="truncate rounded-md border border-border bg-sunken px-3 py-2 font-mono text-xs select-text">{step.url}</p>
-              <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4">
+              <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-background px-6 py-4">
                 <button type="button" onClick={() => void openUrl(step.url)} className={secondaryButton}>
                   <ExternalLink className="size-4" aria-hidden />
                   Ouvrir
@@ -66,8 +66,8 @@ export function ShareLogButton({ log, disabled, services = api }: { log: () => s
                   figure ; ton jeton de connexion en est retiré.
                 </DialogDescription>
               </DialogHeader>
-              {step?.kind === "error" && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-destructive">{step.message}</p>}
-              <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4">
+              {step?.kind === "error" && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[13px] text-error">{step.message}</p>}
+              <DialogFooter className="-mx-6 -mb-6 rounded-b-[6px] border-border bg-background px-6 py-4">
                 <button type="button" onClick={() => setStep(null)} disabled={step?.kind === "sending"} className={secondaryButton}>
                   Annuler
                 </button>

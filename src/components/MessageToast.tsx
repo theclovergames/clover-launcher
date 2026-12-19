@@ -1,6 +1,6 @@
 import { Send } from "lucide-react";
 
-import { headUrl } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
 
 /**
  * Nouveau message ou demande d'ami, launcher au premier plan : la tête de l'ami, qui écrit et
@@ -12,7 +12,7 @@ export function MessageToast({ name, title, text, onOpen, onDismiss }: { name: s
     <div role="status" className="mc-frame flex w-[340px] items-center gap-3 bg-card py-2.5 pr-3 pl-3 text-[13px] shadow-[0_12px_32px_rgb(0_0_0/0.5)]">
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         <span className="relative shrink-0">
-          <img src={headUrl(name)} alt="" width={36} height={36} draggable={false} className="pixelated size-9 rounded-[4px]" />
+          <NetworkHead name={name} size={36} />
           <Send aria-hidden className="absolute -right-1.5 -bottom-1.5 size-4 rounded-full bg-primary p-0.5 text-primary-foreground" />
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">

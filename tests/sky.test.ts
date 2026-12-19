@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moonPhase, sceneOf, skyAt, sunTimes } from "../src/lib/appearance.ts";
+import { SCENES, moonPhase, sceneOf, skyAt, sunTimes } from "../src/lib/appearance.ts";
 
 /** 22 octobre 2026, à `hours` heures locales. */
 const at = (hours: number) => new Date(2026, 9, 22, 0, Math.round(hours * 60));
@@ -37,12 +37,20 @@ test("phase de la lune : nouvelle, quartiers et pleine lune de 2024", () => {
   assert.deepEqual(moonPhase(new Date(Date.UTC(2024, 3, 1, 3, 15))), { lit: 4, side: "left" });
 });
 
-test("décor : les teintes des versions précédentes vont au décor le plus proche", () => {
-  assert.equal(sceneOf("desert"), "desert");
-  assert.equal(sceneOf("obsidian"), "end");
-  assert.equal(sceneOf("ocean"), "village");
-  assert.equal(sceneOf("gold"), "desert");
-  assert.equal(sceneOf("inconnu"), "forest");
-  assert.equal(sceneOf("toString"), "forest");
-  assert.equal(sceneOf(undefined), "forest");
+test("les six thèmes du paysage conservent leurs clés et leurs palettes distinctes", () => {
+  const themes = Object.entries(SCENES);
+  assert.equal(themes.length, 6);
+  assert.equal(new Set(themes.map(([, theme]) => theme.color)).size, themes.length);
+  for (const [id, theme] of themes) {
+    assert.equal(sceneOf(id), id);
+    for (const color of [theme.color, theme.horizon, theme.ridge, theme.shore, theme.sun]) {
+      assert.match(color, /^#[0-9a-f]{6}$/i);
+    }
+  }
+});
+
+test("une ancienne scène ou une valeur inconnue revient au fond Forêt", () => {
+  for (const previous of [undefined, "forest", "grove", "desert", "village", "nether", "end", "ocean", "obsidian", "toString", "__proto__"]) {
+    assert.equal(sceneOf(previous), "forest");
+  }
 });

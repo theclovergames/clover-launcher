@@ -1,5 +1,5 @@
 import cloverIcon from "@/assets/brand/clover-icon.webp";
-import { KINDS } from "@/lib/instances";
+import { instanceType, KINDS } from "@/lib/instances";
 import { cn } from "@/lib/utils";
 import { versionImage } from "@/lib/version-art";
 import type { InstanceEntry } from "@/types";
@@ -8,7 +8,7 @@ import type { InstanceEntry } from "@/types";
 export { cloverIcon };
 
 type Props = {
-  entry: Pick<InstanceEntry, "kind" | "minecraft" | "icon">;
+  entry: Pick<InstanceEntry, "kind" | "minecraft" | "icon" | "cloverMod">;
   /** Taille, arrondi et bordure de l'image. */
   className: string;
   /** Taille, place, arrondi et bordure de la pastille du type, posée en coin. */
@@ -26,7 +26,7 @@ export function InstanceArt({ entry, className, badge, icon = "size-3.5" }: Prop
   if (entry.kind === "clover") {
     return <img src={cloverIcon} alt="" draggable={false} className={cn("bg-black object-cover", className)} />;
   }
-  const { Icon } = KINDS[entry.kind];
+  const { Icon } = KINDS[instanceType(entry)];
   return (
     <>
       <img src={entry.icon ?? versionImage(entry.minecraft ?? "")} alt="" className={cn("object-cover", className)} />

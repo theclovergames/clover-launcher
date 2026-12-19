@@ -15,7 +15,7 @@ const SPARKLES = [
   { bottom: "36%", left: "20%", delay: "-1.1s" },
 ];
 
-/** Choix du joueur, sinon dépliée si la fenêtre a la hauteur de la loger avec les actualités. */
+/** Choix du joueur, sinon dépliée si la fenêtre a la hauteur de la loger avec les amis. */
 function storedFolded() {
   try {
     const value = localStorage.getItem(FOLDED_KEY);
@@ -29,7 +29,7 @@ function storedFolded() {
 const free = <span className="text-accent">Gratuit</span>;
 
 /**
- * Le vote, sous les actualités : gratuit, il fait monter les paliers de récompenses du joueur.
+ * Le vote, sous les amis : gratuit, il fait monter les paliers de récompenses du joueur.
  * Dépliée : l'urne du serveur et « Voter » ; repliée, une ligne et le bouton seul.
  */
 export function VoteCard({ onVote }: { onVote: () => void }) {

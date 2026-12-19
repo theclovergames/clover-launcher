@@ -88,7 +88,7 @@ export function OnboardingShell({ step, steps = ALL_STEPS, children, footer }: {
         </ol>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-        <div className="flex items-center justify-between gap-3 rounded-b-[6px] border-t border-border bg-[#17150f] px-6 py-3">{footer}</div>
+        <div className="flex items-center justify-between gap-3 rounded-b-[6px] border-t border-border bg-background px-6 py-3">{footer}</div>
       </div>
     </main>
   );
@@ -141,7 +141,7 @@ export function OnboardingAccounts({ standalone = false, steps, accounts, accoun
         {!empty && (
           <ul className="flex flex-col gap-2">
             {accounts.map(({ profile, skin, active }) => (
-              <li key={profile.uuid} className="flex items-center gap-3 rounded-lg border border-border bg-[#17150f] px-3 py-2.5">
+              <li key={profile.uuid} className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
                 <PlayerHead skin={skin} size={32} />
                 <span className="flex-1 text-sm font-semibold">{profile.name}</span>
                 {active ? (
@@ -154,7 +154,7 @@ export function OnboardingAccounts({ standalone = false, steps, accounts, accoun
                     Utiliser ce compte
                   </button>
                 )}
-                {!accountLock && <button type="button" onClick={() => onRemove(profile.uuid)} className="text-xs font-semibold text-muted-foreground hover:text-destructive">
+                {!accountLock && <button type="button" onClick={() => onRemove(profile.uuid)} className="text-xs font-semibold text-muted-foreground hover:text-error">
                   Retirer
                 </button>}
               </li>
@@ -304,7 +304,7 @@ export function OnboardingImport(props: ImportProps) {
                 className="flex animate-in flex-col gap-1.5 duration-300 fill-mode-both fade-in-0 slide-in-from-bottom-2"
                 style={{ animationDelay: `${group * 70}ms` }}
               >
-                <h2 className="text-[11px] font-bold tracking-[0.12em] text-muted-foreground uppercase">{launcher}</h2>
+                <h2 className="font-display text-lg leading-tight">{launcher}</h2>
                 <ul className="flex flex-col gap-1.5">
                   {instances
                     .filter((instance) => instance.launcher === launcher)
@@ -319,7 +319,7 @@ export function OnboardingImport(props: ImportProps) {
                             onClick={() => props.onSelect(instance.id)}
                             className={cn(
                               "flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors",
-                              active ? "border-accent bg-accent/10" : "border-border bg-[#17150f] hover:bg-secondary",
+                              active ? "border-accent bg-accent/10" : "border-border bg-background hover:bg-secondary",
                             )}
                           >
                             <InstallationArt instance={instance} className="size-8 rounded-md" />
@@ -345,7 +345,7 @@ export function OnboardingImport(props: ImportProps) {
             ))}
           </div>
 
-          <div className="min-w-0 animate-in rounded-lg border border-border bg-[#17150f] p-4 duration-300 fill-mode-both fade-in-0 slide-in-from-bottom-2" style={{ animationDelay: "120ms" }}>
+          <div className="min-w-0 animate-in rounded-lg border border-border bg-background p-4 duration-300 fill-mode-both fade-in-0 slide-in-from-bottom-2" style={{ animationDelay: "120ms" }}>
             {selected ? (
               // Changer d'installation remplace le panneau par un fondu.
               <div key={selected.id} className="animate-in duration-200 fade-in-0">
@@ -407,7 +407,7 @@ function ImportSearch({ scan }: { scan: ImportScan }) {
           return (
             <li key={`${entry.launcher}/${entry.name}`} className="grid animate-import-row">
               <div className="min-h-0 overflow-hidden">
-                <div className="mb-1.5 flex items-center gap-3 rounded-lg border border-border bg-[#17150f] px-3 py-2">
+                <div className="mb-1.5 flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2">
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate text-sm font-semibold">{entry.name}</span>
                     <span className="truncate text-[11px] text-muted-foreground">
@@ -432,7 +432,7 @@ function ImportSearch({ scan }: { scan: ImportScan }) {
         )}
       </ul>
 
-      <div className="relative flex min-w-0 flex-col gap-5 overflow-hidden rounded-lg border border-border bg-[#17150f] p-4">
+      <div className="relative flex min-w-0 flex-col gap-5 overflow-hidden rounded-lg border border-border bg-background p-4">
         <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[30%] animate-import-scanline bg-linear-to-b from-transparent via-primary/8 to-transparent" />
 
         <ol className="relative grid grid-cols-4 gap-2" aria-label="Launchers cherchés">
@@ -674,9 +674,9 @@ type DoneProps = {
 function SummaryRow({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
     <li className="flex gap-4 border-b border-border py-3 last:border-b-0">
-      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-secondary text-accent">{icon}</span>
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary">{icon}</span>
       <div className="flex min-w-0 flex-col gap-1">
-        <h2 className="text-sm font-bold">{title}</h2>
+        <h2 className="font-display text-lg leading-tight">{title}</h2>
         <div className="text-[13px] leading-relaxed text-muted-foreground">{children}</div>
       </div>
     </li>
@@ -714,7 +714,7 @@ export function OnboardingDone({ steps = ALL_STEPS, accounts, imports, machine, 
             {machine.summary}. <span className="font-pixel text-[12px] text-foreground">{machine.memoryGb}</span> Go de mémoire pour le jeu. Modifiable dans les paramètres.
           </SummaryRow>
         </ul>
-        <div className="mt-2 flex items-start gap-3 rounded-lg border border-border bg-[#17150f] px-4 py-3.5">
+        <div className="mt-2 flex items-start gap-3 rounded-lg border border-border bg-background px-4 py-3.5">
           <Switch id="onboarding-crash" checked={crashReports} onCheckedChange={onCrashReports} className="mt-0.5" />
           <label htmlFor="onboarding-crash" className="flex flex-col gap-0.5 text-sm">
             <span className="font-semibold">Envoyer les rapports de plantage à l'équipe Clover Games</span>

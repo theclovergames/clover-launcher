@@ -1,15 +1,18 @@
-import { ArrowRight, Trophy, Users, Wrench } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { ChartNoAxesColumn, ArrowRight, Palette, Shirt, Trophy, UserPlus, Users, Wrench } from "lucide-react";
 
+import { SceneChoices } from "@/components/SceneChoices";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SCENES, type Scene } from "@/lib/appearance";
+import { SectionTitle } from "@/components/Page";
 import type { FriendMenuActions } from "@/components/FriendMenu";
 import { FriendRow } from "@/components/FriendRow";
+import { HomeIdentity } from "@/components/HomeIdentity";
+import { LiveLandscape } from "@/components/LiveLandscape";
 import { HomeSky } from "@/components/HomeSky";
-import type { Scene } from "@/lib/appearance";
 import { NewsList } from "@/components/NewsList";
 import { RecentActivity } from "@/components/RecentActivity";
 import { type OtherServer } from "@/components/OtherServers";
 import { PlayButton } from "@/components/PlayButton";
-import { BELOW_FEET, nameOverhang, StandingSkin } from "@/components/SkinViewer";
 import { VersionPicker } from "@/components/VersionPicker";
 import { LauncherRewardsCard } from "@/components/LauncherRewardsCard";
 import { VoteCard } from "@/components/VoteCard";
@@ -17,20 +20,19 @@ import { shownStatus } from "@/lib/availability";
 import { secondaryButton } from "@/lib/buttons";
 import { findMode } from "@/lib/friends";
 import { forClover } from "@/lib/instances";
-import { clickBehindSkin } from "@/lib/skin-click";
 import { cn } from "@/lib/utils";
-import type { ChatFriend, InstanceEntry, MinecraftNewsItem, ModeStatus, NewsItem, PlaySession, PlayState, SkinLook } from "@/types";
+import type { ChatFriend, InstanceEntry, MinecraftNewsItem, ModeStatus, NewsItem, PlaySession, PlayState, PlayerStats, SkinLook } from "@/types";
 
 type Props = {
-  /** Pseudo du compte actif, au-dessus de son skin. */
+  profileId?: string;
+  loadStats?: () => Promise<PlayerStats>;
+  onSkins?: () => void;
+  scene: Scene;
+  skyWeather: boolean;
+  onScene: (scene: Scene) => void;
+  /** Pseudo du compte actif. */
   playerName: string;
   look: SkinLook;
-  /** Teinte du ciel derrière le personnage, choisie dans Paramètres → Apparence. */
-  scene?: Scene;
-  /** Météo réelle dans le ciel (Paramètres → Apparence). */
-  skyWeather?: boolean;
-  /** Pseudos des vrais joueurs qui passent en élytres dans le ciel : amis, puis haut du classement. */
-  skyPlayers?: string[];
   /** Pendant la partie : lien vers la console sous « Jouer ». */
   onOpenConsole: () => void;
   play: PlayState;
@@ -73,7 +75,7 @@ type Props = {
   onReadMinecraft?: (item: MinecraftNewsItem) => void;
   /** Page de vote du site, dans le navigateur. */
   onVote: () => void;
-  /** Amis du compte (ceux des Messages) ; `null` avant la première relève. Carte des fenêtres larges. */
+  /** Amis du compte (ceux des Messages) ; `null` avant la première relève. */
   friends?: ChatFriend[] | null;
   /** Ouvre la conversation avec un ami. */
   onWrite?: (friend: string) => void;
@@ -89,36 +91,15 @@ type Props = {
   onOpenLeaderboard?: () => void;
 };
 
-/** Tailles du personnage, du plus grand au plus petit : quelques paliers seulement, le rendu 3D se recrée à chaque changement. */
-const SKIN_STEPS = [720, 660, 600, 560, 520, 480, 440, 400, 370, 340, 310, 280, 250, 220, 190, 150, 120];
-
-/** Mesure la scène libre, indépendamment des commandes sous le personnage. */
-function useHeroSkin() {
-  const stage = useRef<HTMLDivElement>(null);
-  const [height, setHeight] = useState(240);
-  useLayoutEffect(() => {
-    const node = stage.current;
-    if (!node) return;
-    // Le plus grand qui tienne : pseudo à 8 px sous la pastille d'état, et le vide sous les pieds
-    // derrière « Jouer » (il se tient juste au-dessus).
-    const measure = () => {
-      setHeight(SKIN_STEPS.find((step) => nameOverhang(step) + (1 - BELOW_FEET) * step + 8 <= node.clientHeight) ?? 120);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    measure();
-    return () => observer.disconnect();
-  }, []);
-  return { stage, height };
-}
+const stageAction = "grid size-10 place-items-center rounded-lg border border-white/15 bg-black/15 text-white transition-colors hover:bg-black/30 data-[state=open]:bg-black/35";
 
 /** Amis en ligne d'abord, puis par pseudo. */
 const byPresence = (a: ChatFriend, b: ChatFriend) => Number(Boolean(shownStatus(b))) - Number(Boolean(shownStatus(a))) || a.name.localeCompare(b.name, "fr");
 
-/** Comment ajouter des amis, en bas de leur carte : seul s'il n'y en a pas, sous une liste courte. */
-function FriendsInvite({ onOpen, className }: { onOpen?: () => void; className?: string }) {
+/** Aide affichée quand la liste est vide. */
+function FriendsInvite({ onOpen }: { onOpen?: () => void }) {
   return (
-    <div className={cn("mc-slot flex shrink-0 flex-col items-start gap-2 p-3 [--mc-radius:8px]", className)}>
+    <div className="flex shrink-0 flex-col items-start gap-2">
       <p className="font-display text-base leading-none">Joue à plusieurs</p>
       <p className="text-xs leading-relaxed text-muted-foreground">Ajoute des joueurs depuis le Classement, les Messages ou leur profil, ou en jeu avec /amis.</p>
       {onOpen && (
@@ -131,18 +112,21 @@ function FriendsInvite({ onOpen, className }: { onOpen?: () => void; className?:
   );
 }
 
-/** Amis, sous l'activité quand la fenêtre est large : où ils sont, les rejoindre, leur écrire. */
+/** Amis, sous l’activité : où ils sont, les rejoindre, leur écrire. */
 function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: { friends: ChatFriend[] | null; modes: ModeStatus[]; busy: boolean; onPlay: (mode: string) => void; onJoinFriend?: (code: string) => void; onWrite?: (friend: string) => void; onOpenPlayer?: (name: string) => void; friendMenu?: (friend: ChatFriend) => FriendMenuActions | undefined; onOpenFriends?: () => void; onOpenLeaderboard?: () => void }) {
   const online = friends?.filter((friend) => shownStatus(friend)).length ?? 0;
   return (
-    <section aria-labelledby="home-friends-title" className="tile flex min-h-40 flex-1 flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 id="home-friends-title" className="font-display text-xl leading-none">Amis</h2>
+    <section
+      aria-labelledby="home-friends-title"
+      className={cn("tile flex flex-1 flex-col gap-2 p-4 short:py-3", friends?.length === 0 ? "min-h-min" : "min-h-44 short:min-h-40")}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <SectionTitle id="home-friends-title" icon={Users}>Amis</SectionTitle>
         <span className="flex items-center gap-3">
           {friends && friends.length > 0 && (
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Users className="size-3.5" aria-hidden />
-              {online > 0 ? `${online} en ligne sur ${friends.length}` : `${friends.length} ami${friends.length > 1 ? "s" : ""}`}
+              <span className={cn("size-1.5 rounded-full", online ? "bg-primary" : "bg-muted-foreground")} aria-hidden />
+              {online > 0 ? `${online} en ligne` : `${friends.length} ami${friends.length > 1 ? "s" : ""}`}
             </span>
           )}
           {onOpenFriends && (
@@ -158,8 +142,7 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
       ) : friends.length === 0 ? (
         <FriendsInvite onOpen={onOpenLeaderboard} />
       ) : (
-        // L'encart suit la liste dans le défilement : en bas de la carte si elle est courte, après le dernier ami sinon.
-        <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+        <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
           <ul className="flex flex-col">
             {[...friends].sort(byPresence).map((friend) => (
               <FriendRow
@@ -175,21 +158,20 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
               />
             ))}
           </ul>
-          <FriendsInvite onOpen={onOpenLeaderboard} className="mx-2 mt-auto" />
+          {onOpenLeaderboard && (
+            <button type="button" onClick={onOpenLeaderboard} className="mx-2 mt-auto flex shrink-0 items-center justify-center gap-2 rounded-md py-1 text-xs font-semibold text-muted-foreground transition-colors hover:bg-card hover:text-foreground">
+              <UserPlus className="size-4" aria-hidden />
+              Trouver des amis
+            </button>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-/**
- * Le joueur d'abord : à gauche, son personnage sous un ciel animé et « Jouer », toute la hauteur ; les
- * modes et les autres serveurs sont dans la dalle ⇆ à côté de « Jouer ». À droite, l'activité et
- * les articles, colonne qui défile si la fenêtre manque de hauteur ; fenêtre large (plein écran),
- * deux colonnes : l'activité et les amis, puis les articles et le vote.
- */
-export function HomeScreen({ playerName, look, scene = "forest", skyWeather, skyPlayers = [], onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
-  const skin = useHeroSkin();
+/** Le paysage et les actualités partagent une colonne. Seule la colonne sociale peut défiler. */
+export function HomeScreen({ profileId, loadStats, onSkins, scene, skyWeather, onScene, playerName, look, onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
   const busy = modesBusy ?? play.kind !== "ready";
   const current = instances.find((entry) => entry.id === selectedInstance) ?? instances[0];
 
@@ -202,26 +184,45 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
         </p>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(300px,34%,400px)] gap-2 min-[1600px]:grid-cols-[minmax(0,1fr)_clamp(640px,46%,960px)]">
-        <section aria-label="Jouer à Clover Games" className="tile relative flex min-h-0 min-w-0 flex-col overflow-hidden text-white">
-          <HomeSky scene={scene} players={skyPlayers} skyWeather={skyWeather} />
-
-          {/* Les conteneurs laissent passer la souris jusqu'aux mobs ; les contrôles visibles la reprennent. */}
-          <div ref={skin.stage} className="pointer-events-none relative flex min-h-0 flex-1 items-end justify-center px-4 pt-2">
-            <StandingSkin name={playerName} look={look} height={skin.height} animate={animateSkin} onEmptyClick={clickBehindSkin} style={{ marginBottom: -Math.round(skin.height * BELOW_FEET) }} />
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(308px,34%,440px)] grid-rows-[minmax(0,1fr)_auto] gap-2">
+        <section
+          aria-label="Jouer à Clover Games"
+          className="tile @container/stage relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden text-white"
+          style={{ backgroundColor: SCENES[scene].color }}
+        >
+          <LiveLandscape scene={scene} skyWeather={skyWeather} />
+          <div className="pointer-events-none relative z-10 flex shrink-0 items-start justify-between gap-3 px-5 pt-5 compact-height:px-3 compact-height:pt-3 @min-[600px]/stage:px-6 @min-[600px]/stage:pt-6 [&>*]:pointer-events-auto">
+            <HomeIdentity key={profileId} playerName={playerName} profileId={profileId} loadStats={loadStats} onProfile={onOpenActivity} />
+            <div className="flex shrink-0 gap-2">
+              {onSkins && (
+                <button type="button" className={stageAction} onClick={onSkins} title="Modifier mon skin" aria-label="Modifier mon skin">
+                  <Shirt className="size-[18px]" aria-hidden />
+                </button>
+              )}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button type="button" className={stageAction} title="Changer le fond" aria-label="Changer le fond">
+                    <Palette className="size-[18px]" aria-hidden />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="end" alignOffset={-7} sideOffset={8} aria-label="Fond de l’accueil" className="w-auto p-2">
+                  <SceneChoices compact scene={scene} onChange={onScene} />
+                </PopoverContent>
+              </Popover>
+            </div>
           </div>
-          <div className="pointer-events-none relative flex shrink-0 justify-center px-5 pt-1 pb-5">
-            <div className="pointer-events-auto w-full max-w-[300px] min-[1400px]:max-w-[344px]">
+          <HomeSky look={look} animateSkin={animateSkin} />
+          <div className="relative flex shrink-0 justify-center px-5 pt-1 pb-3 short:pb-1">
+            <div className="pointer-events-auto w-full max-w-[316px] min-[1400px]:max-w-[344px]">
               <PlayButton
-                compact
                 state={play}
                 onPlay={() => onPlay()}
                 onOpenConsole={onOpenConsole}
                 onStop={onStop}
-                version={current ? `${current.name} · ${current.minecraft ?? "…"}${forClover(current) ? "" : " · solo"}` : ""}
+                version={current ? `${current.name} · ${current.minecraft ?? "…"}` : ""}
+                solo={current && !forClover(current)}
                 picker={
                   <VersionPicker
-                    compact
                     instances={instances}
                     selected={selectedInstance}
                     onSelect={onSelectInstance}
@@ -237,34 +238,28 @@ export function HomeScreen({ playerName, look, scene = "forest", skyWeather, sky
           </div>
         </section>
 
-        {/* Étroite, une colonne : les colonnes intérieures s'effacent (`contents`), la carte des amis aussi. */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-none min-[1600px]:flex-row">
-          <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">
-            <section aria-labelledby="home-activity-title" className="tile flex shrink-0 flex-col gap-3 p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <h2 id="home-activity-title" className="font-display text-xl leading-none">Ton activité</h2>
-                <button type="button" onClick={onOpenActivity} className="flex shrink-0 items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
-                  Tout voir
-                  <ArrowRight className="size-3.5" aria-hidden />
-                </button>
-              </div>
-              {sessions === null ? (
-                <p role="status" className="py-8 text-xs text-muted-foreground">Chargement de ton activité…</p>
-              ) : (
-                <RecentActivity sessions={sessions} />
-              )}
-              {sessions?.length === 0 && <p className="text-[10px] leading-relaxed text-muted-foreground">Lance une partie : elle apparaîtra ici une fois terminée.</p>}
-            </section>
-            <div className="hidden min-h-0 flex-1 flex-col min-[1600px]:flex">
-              <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} friendMenu={friendMenu} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
+        <NewsList news={news} minecraft={minecraftNews} onOpen={onReadNews} onOpenMinecraft={onReadMinecraft} onAll={onOpenNews} />
+
+        <aside aria-label="Activité et communauté" className="col-start-2 row-start-1 row-span-2 flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
+          <section aria-labelledby="home-activity-title" className="tile flex shrink-0 flex-col gap-3 p-4 short:gap-2 short:py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <SectionTitle id="home-activity-title" icon={ChartNoAxesColumn}>Ton activité</SectionTitle>
+              <button type="button" onClick={onOpenActivity} className="flex shrink-0 items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground">
+                Tout voir
+                <ArrowRight className="size-3.5" aria-hidden />
+              </button>
             </div>
-          </div>
-          <div className="contents min-[1600px]:flex min-[1600px]:min-w-0 min-[1600px]:flex-1 min-[1600px]:flex-col min-[1600px]:gap-2">
-            <NewsList news={news} minecraft={minecraftNews} onOpen={onReadNews} onOpenMinecraft={onReadMinecraft} onAll={onOpenNews} className="tile min-h-32 flex-1 p-4" />
-            <VoteCard onVote={onVote} />
-            <LauncherRewardsCard />
-          </div>
-        </div>
+            {sessions === null ? (
+              <p role="status" className="py-8 text-xs text-muted-foreground">Chargement de ton activité…</p>
+            ) : (
+              <RecentActivity sessions={sessions} />
+            )}
+            {sessions?.length === 0 && <p className="text-[10px] leading-relaxed text-muted-foreground">Lance une partie : elle apparaîtra ici une fois terminée.</p>}
+          </section>
+          <FriendsCard friends={friends} modes={modes} busy={busy} onPlay={onPlay} onJoinFriend={onJoinFriend} onWrite={onWrite} onOpenPlayer={onOpenPlayer} friendMenu={friendMenu} onOpenFriends={onOpenFriends} onOpenLeaderboard={onOpenLeaderboard} />
+          <VoteCard onVote={onVote} />
+          <LauncherRewardsCard />
+        </aside>
       </div>
     </main>
   );

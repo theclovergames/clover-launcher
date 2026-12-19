@@ -145,7 +145,7 @@ export function NotificationBell({ items, onOpen, onRead, onReadAll, error, defa
               // Type ajouté par une version plus récente du site : affiché comme une annonce.
               const { Icon, color } = KINDS[item.kind] ?? KINDS.announcement;
               return (
-                <li key={item.id} className={cn("group/item relative flex items-start transition-colors", item.read ? "hover:bg-secondary/60" : "bg-[#221e18] hover:bg-[#2a251d]")}>
+                <li key={item.id} className={cn("group/item relative flex items-start transition-colors", item.read ? "hover:bg-secondary/60" : "bg-selection hover:bg-secondary")}>
                   {/* Bouton étiré : toute la ligne ouvre la notification, le bouton « Lue » passe au-dessus. */}
                   <button
                     type="button"

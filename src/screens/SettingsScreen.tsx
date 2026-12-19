@@ -1,7 +1,10 @@
-import { Check, FolderInput, FolderOpen, Gamepad2, HardDrive, Info, Palette, Plug, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Check, FolderInput, FolderOpen, Gamepad2, HardDrive, Info, Palette, Plug, Plus, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
+import { SearchField } from "@/components/SearchField";
+import { SceneChoices } from "@/components/SceneChoices";
+import { SettingRow } from "@/components/SettingRow";
 import { RemoveAccountButton } from "@/components/AccountMenu";
 import { SegmentBar } from "@/components/SegmentBar";
 import { DiscordLogo } from "@/components/DiscordLogo";
@@ -10,8 +13,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import type { UpdateState } from "@/components/UpdateToast";
-import { ScenePreview } from "@/components/SkyScenes";
-import { ACCENTS, type Accent, accent, SCENES, type Scene, sceneOf } from "@/lib/appearance";
+import { ACCENTS, type Accent, accent, sceneOf } from "@/lib/appearance";
 import { navItem, primaryButton, secondaryButton, slidingSegment } from "@/lib/buttons";
 import { DISCORD_URL } from "@/lib/site";
 import { cn, fold } from "@/lib/utils";
@@ -36,12 +38,12 @@ export type Settings = {
   animatedSkin: boolean;
   /** Clé de `ACCENTS` : boutons, sélections et barres. */
   accent: string;
-  /** Clé de `SCENES` : bandeau de l'accueil. */
+  /** Fond uni du personnage à l’accueil. */
   hero: string;
   corners: "rounded" | "square";
   /** Boutons en relief, cadres et cases façon Minecraft, ou style Mira de shadcn/ui. */
   uiStyle: "minecraft" | "mira";
-  /** Météo réelle chez le joueur dans le ciel ; désactivée, le relais n'est plus appelé. */
+  /** Préférence historique sans effet sur les fonds unis. */
   skyWeather: boolean;
   // Jeu
   memoryAuto: boolean;
@@ -133,18 +135,6 @@ export function formatBytes(bytes: number) {
   return `${number.format(bytes / 1024)} Ko`;
 }
 
-function Row({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <section className="grid grid-cols-[210px_1fr] gap-8 border-b border-border py-6 first:pt-2 last:border-b-0">
-      <div className="flex flex-col gap-1.5">
-        <h2 className="text-sm font-bold">{title}</h2>
-        {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
-      </div>
-      <div className="flex min-w-0 flex-col gap-3">{children}</div>
-    </section>
-  );
-}
-
 function Toggle({ id, checked, onChange, children, hint }: { id: string; checked: boolean; onChange: (value: boolean) => void; children: ReactNode; hint?: string }) {
   return (
     <div className="flex items-start gap-3">
@@ -168,7 +158,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
           role="radio"
           aria-checked={value === option.value}
           onClick={() => onChange(option.value)}
-          className={slidingSegment(value === option.value)}
+          className={cn(slidingSegment(value === option.value), "flex-auto px-2 text-xs")}
         >
           {option.label}
         </button>
@@ -214,19 +204,9 @@ export function SettingsScreen(props: Props) {
 
   return (
     <main className="flex min-h-0 flex-1">
-      <aside className="flex w-[220px] shrink-0 flex-col gap-4 border-r border-border px-4 pt-8">
-        <h1 className="px-2 font-display text-[30px] leading-none">Paramètres</h1>
-        <label className="relative block">
-          <span className="sr-only">Rechercher un paramètre</span>
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Rechercher…"
-            className="h-9 w-full rounded-md border border-border bg-sunken pr-2 pl-8 text-[13px] text-foreground outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent"
-          />
-        </label>
+      <aside className="flex w-[clamp(196px,20vw,220px)] shrink-0 flex-col gap-4 overflow-y-auto border-r border-border bg-sunken/50 px-3 py-(--page-y)">
+        <h1 className="page-title px-1">Paramètres</h1>
+        <SearchField label="Rechercher un paramètre" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher…" />
         <nav aria-label="Paramètres" className="flex flex-col gap-0.5">
           {TABS.map(({ id, label, Icon }) => (
             <button
@@ -246,24 +226,23 @@ export function SettingsScreen(props: Props) {
         </nav>
       </aside>
 
-      <div className="min-w-0 flex-1 overflow-y-auto px-10 pt-8 pb-10">
+      <div className="min-w-0 flex-1 page-body overflow-y-auto">
         {needle ? (
-          <div key="search" ref={results} className="flex max-w-[780px] flex-col gap-8">
+          <div key="search" ref={results} className="flex max-w-[960px] flex-col gap-8">
             {TABS.map(({ id, label }) => (
               <div key={id} data-label={label}>
-                <h2 className="mb-2 font-display text-2xl leading-none">{label}</h2>
-                {/* Les lignes masquées comptent pour `first:` et `last:` : on vise la première et la dernière visibles. */}
-                <div className="[&>section:not(:has(~section:not([hidden])))]:border-b-0 [&>section:not(section:not([hidden])~section)]:pt-2">{pages[id]}</div>
+                <h2 className="mb-4 font-display text-2xl leading-tight">{label}</h2>
+                <div className="@container/settings flex flex-col gap-3">{pages[id]}</div>
               </div>
             ))}
-            <p data-empty className="text-sm text-muted-foreground">
+            <p data-empty className="text-sm text-muted-foreground wrap-anywhere">
               Aucun paramètre ne correspond à « {query.trim()} ».
             </p>
           </div>
         ) : (
           <>
-            <h2 className="mb-2 font-display text-2xl leading-none">{TABS.find((item) => item.id === tab)?.label}</h2>
-            <div className="max-w-[780px]">{pages[tab]}</div>
+            <h2 className="mb-4 font-display text-2xl leading-tight">{TABS.find((item) => item.id === tab)?.label}</h2>
+            <div className="@container/settings flex max-w-[960px] flex-col gap-3">{pages[tab]}</div>
           </>
         )}
       </div>
@@ -274,12 +253,12 @@ export function SettingsScreen(props: Props) {
 function General({ settings, onChange, system, accounts, accountLock, onUseAccount, onRemoveAccount, onAddAccount, isStaff, hidden = [], about, launcherUpdate }: Props) {
   return (
     <>
-      <Row title="Comptes" hint={accountLock ?? "Chaque compte Microsoft doit posséder Minecraft: Java Edition."}>
+      <SettingRow title="Comptes" hint={accountLock ?? "Chaque compte Microsoft doit posséder Minecraft: Java Edition."}>
         <ul className="flex flex-col gap-2">
           {accounts.map(({ profile, skin, active }) => (
-            <li key={profile.uuid} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5">
+            <li key={profile.uuid} className="flex items-center gap-2.5 rounded-lg border border-border bg-sunken px-3 py-2.5">
               <PlayerHead skin={skin} size={28} />
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{profile.name}</span>
+              <span title={profile.name} className="min-w-0 flex-1 truncate text-sm font-semibold">{profile.name}</span>
               {active ? (
                 <span className="rounded-full bg-primary/15 px-2.5 py-0.5 text-[11px] font-bold text-primary">Compte actif</span>
               ) : !accountLock && (
@@ -295,9 +274,9 @@ function General({ settings, onChange, system, accounts, accountLock, onUseAccou
           <Plus className="size-4" aria-hidden />
           Ajouter un compte
         </button>
-      </Row>
+      </SettingRow>
 
-      <Row title="Démarrage et fermeture" hint="Le launcher reste disponible pour les notifications et les mises à jour, sans fenêtre ouverte.">
+      <SettingRow title="Démarrage et fermeture" hint="Le launcher reste disponible pour les notifications et les mises à jour, sans fenêtre ouverte.">
         {!hidden.includes("startWithSystem") && (
           <Toggle id="start-with-system" checked={settings.startWithSystem} onChange={(startWithSystem) => onChange({ startWithSystem })} hint="Réduit dans la zone de notification.">
             Démarrer avec l'ordinateur
@@ -312,9 +291,9 @@ function General({ settings, onChange, system, accounts, accountLock, onUseAccou
             Ton bureau n'affiche pas d'icône de zone de notification (GNOME sans l'extension AppIndicator) : fermer la fenêtre quitte le launcher.
           </p>
         )}
-      </Row>
+      </SettingRow>
 
-      <Row title="Notifications" hint="Messages, demandes d'amis, achats, niveau gagné, succès, annonces.">
+      <SettingRow title="Notifications" hint="Messages, demandes d'amis, achats, niveau gagné, succès, annonces.">
         {!hidden.includes("desktopNotifications") && (
           <Toggle id="system-notifications" checked={settings.systemNotifications} onChange={(systemNotifications) => onChange({ systemNotifications })} hint="Une bulle du système apparaît quand la fenêtre est fermée ou réduite.">
             Afficher les notifications sur le bureau
@@ -323,9 +302,9 @@ function General({ settings, onChange, system, accounts, accountLock, onUseAccou
         <Toggle id="message-sound" checked={settings.messageSound} onChange={(messageSound) => onChange({ messageSound })} hint="Le même petit son que sur clovergames.fr, pour un message ou une demande d'ami.">
           Jouer un son pour les nouveaux messages
         </Toggle>
-      </Row>
+      </SettingRow>
 
-      <Row title="Mises à jour" hint="Le launcher, Minecraft, Fabric et les mods suivent le serveur.">
+      <SettingRow title="Mises à jour" hint="Le launcher, Minecraft, Fabric et les mods suivent le serveur.">
         {hidden.includes("autoUpdate") ? (
           <p className="text-sm text-muted-foreground">Le Microsoft Store met à jour le launcher. Minecraft, Fabric et les mods se mettent à jour à chaque lancement.</p>
         ) : (
@@ -341,7 +320,7 @@ function General({ settings, onChange, system, accounts, accountLock, onUseAccou
             Canal bêta
           </Toggle>
         )}
-      </Row>
+      </SettingRow>
     </>
   );
 }
@@ -386,7 +365,7 @@ function LauncherUpdateControl({ version, update, onCheck, onInstall }: Props["l
 function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">) {
   return (
     <>
-      <Row title="Taille de l'interface" hint="Agrandit ou réduit les textes et les boutons du launcher.">
+      <SettingRow title="Taille de l'interface" hint="Agrandit ou réduit les textes et les boutons du launcher.">
         <Segmented
           label="Taille de l'interface"
           value={settings.scale}
@@ -398,9 +377,9 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
           ]}
           onChange={(scale) => onChange({ scale })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Couleur principale" hint="Boutons, sélections, barres de progression et cases d'activité.">
+      <SettingRow title="Couleur principale" hint="Boutons, sélections, barres de progression et cases d'activité.">
         <div role="radiogroup" aria-label="Couleur principale" className="flex flex-wrap gap-2">
           {(Object.keys(ACCENTS) as Accent[]).map((id) => {
             const checked = accent(settings.accent) === id;
@@ -413,45 +392,24 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
                 onClick={() => onChange({ accent: id })}
                 className={cn(
                   "flex items-center gap-2 rounded-lg border bg-sunken py-1.5 pr-3 pl-1.5 text-[13px] font-semibold transition-colors",
-                  checked ? "border-[#e9e3d4]/60 text-foreground" : "border-border text-muted-foreground hover:text-foreground",
+                  checked ? "border-foreground/60 text-foreground" : "border-border text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span className="grid size-6 place-items-center rounded-md" style={{ background: ACCENTS[id].color }}>
-                  {checked && <Check className="size-3.5 text-[#14120f]" aria-hidden />}
+                  {checked && <Check className="size-3.5 text-primary-foreground" aria-hidden />}
                 </span>
                 {ACCENTS[id].label}
               </button>
             );
           })}
         </div>
-      </Row>
+      </SettingRow>
 
-      <Row title="Décor de l'accueil" hint="Le paysage derrière ton skin. Dans le monde normal, il suit l'heure et la météo ; le Nether et l'End ont leur propre ciel.">
-        <div role="radiogroup" aria-label="Décor de l'accueil" className="grid grid-cols-5 gap-2">
-          {(Object.keys(SCENES) as Scene[]).map((id) => {
-            const checked = sceneOf(settings.hero) === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={checked}
-                onClick={() => onChange({ hero: id })}
-                className={cn("group flex flex-col gap-1.5 rounded-lg border p-1.5 text-left transition-colors", checked ? "border-[#e9e3d4]/60" : "border-border hover:border-[#4a4237]")}
-              >
-                <span className={cn("relative grid h-14 place-items-end justify-center overflow-hidden rounded-md bg-linear-to-b pb-1.5", SCENES[id].bg)}>
-                  <ScenePreview scene={id} />
-                  <span className="absolute inset-x-0 bottom-0 h-1.5 bg-black/25" />
-                  {checked && <Check className="absolute top-1.5 right-1.5 size-3.5 text-white" aria-hidden />}
-                </span>
-                <span className={cn("px-0.5 text-xs font-semibold", checked ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")}>{SCENES[id].label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </Row>
+      <SettingRow title="Fond de l’accueil" hint="Choisis les couleurs du paysage derrière ton skin 3D.">
+        <SceneChoices scene={sceneOf(settings.hero)} onChange={(hero) => onChange({ hero })} />
+      </SettingRow>
 
-      <Row title="Coins" hint="« Carrés » donne aux cartes et aux boutons des angles plus francs, façon Minecraft.">
+      <SettingRow title="Coins" hint="« Carrés » donne aux cartes et aux boutons des angles plus francs, façon Minecraft.">
         <Segmented
           label="Coins"
           value={settings.corners}
@@ -461,9 +419,9 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
           ]}
           onChange={(corners) => onChange({ corners })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Style" hint="« Moderne » remplace les boutons en relief et les cadres façon Minecraft par un style plus sobre.">
+      <SettingRow title="Style" hint="« Moderne » remplace les boutons en relief et les cadres façon Minecraft par un style plus sobre.">
         <Segmented
           label="Style"
           value={settings.uiStyle}
@@ -473,9 +431,9 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
           ]}
           onChange={(uiStyle) => onChange({ uiStyle })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Animations" hint="« Réduites » fige les effets de défilement, de fondu et le skin animé.">
+      <SettingRow title="Animations" hint="« Réduites » fige les effets de défilement, de fondu et le skin animé.">
         <Segmented
           label="Animations"
           value={settings.animations}
@@ -485,9 +443,9 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
           ]}
           onChange={(animations) => onChange({ animations })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Accueil">
+      <SettingRow title="Accueil">
         <Toggle id="animated-skin" checked={settings.animatedSkin} onChange={(animatedSkin) => onChange({ animatedSkin })} hint="Ton personnage respire, s'impatiente puis se fatigue quand tu ne touches plus au launcher.">
           Skin animé
         </Toggle>
@@ -495,11 +453,11 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
           id="sky-weather"
           checked={settings.skyWeather}
           onChange={(skyWeather) => onChange({ skyWeather })}
-          hint="Pluie, neige, orage ou brouillard dans le ciel, selon le temps qu'il fait chez toi (à une dizaine de kilomètres près). Désactivée, le launcher ne demande plus la météo."
+          hint="Le paysage suit la météo de ta zone, estimée à partir de ton adresse IP. Désactive cette option pour garder uniquement le cycle jour-nuit sans demander la météo."
         >
-          Météo réelle
+          Météo locale
         </Toggle>
-      </Row>
+      </SettingRow>
     </>
   );
 }
@@ -543,7 +501,7 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
   const memory = settings.memoryAuto ? system.autoMemoryGb : settings.memoryGb;
   return (
     <>
-      <Row title="Mémoire allouée" hint={`Ton ordinateur a ${system.totalMemoryGb} Go de mémoire. Trop en donner au jeu ralentit le reste du système.`}>
+      <SettingRow title="Mémoire allouée" hint={`Ton ordinateur a ${system.totalMemoryGb} Go de mémoire. Trop en donner au jeu ralentit le reste du système.`}>
         <div className="flex items-center gap-3">
           <Switch id="memory-auto" checked={settings.memoryAuto} onCheckedChange={(memoryAuto) => onChange({ memoryAuto })} />
           <label htmlFor="memory-auto" className="text-sm">
@@ -560,9 +518,9 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
           disabled={settings.memoryAuto}
           onValueChange={([memoryGb]) => onChange({ memoryGb })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Au lancement du jeu" hint="Ce que devient le launcher quand Minecraft démarre.">
+      <SettingRow title="Au lancement du jeu" hint="Ce que devient le launcher quand Minecraft démarre.">
         <Segmented
           label="Au lancement du jeu"
           value={settings.onLaunch}
@@ -573,16 +531,16 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
           ]}
           onChange={(onLaunch) => onChange({ onLaunch })}
         />
-      </Row>
+      </SettingRow>
 
-      <Row title="Fenêtre du jeu" hint="Taille en pixels à l'ouverture de Minecraft. Vide : celle du jeu, 854 × 480.">
+      <SettingRow title="Fenêtre du jeu" hint="Taille en pixels à l'ouverture de Minecraft. Vide : celle du jeu, 854 × 480.">
         <WindowSize value={settings.resolution} onChange={(resolution) => onChange({ resolution })} />
         <Toggle id="fullscreen" checked={settings.fullscreen} onChange={(fullscreen) => onChange({ fullscreen })} hint="Remplace le réglage du jeu. Désactivé, ton choix en jeu est gardé. Touche F11 en jeu.">
           Lancer en plein écran
         </Toggle>
-      </Row>
+      </SettingRow>
 
-      <Row title="API graphique" hint="Minecraft 26.2 et plus récent ; les versions plus anciennes restent sur OpenGL. « Choix du jeu » garde le réglage fait dans Minecraft.">
+      <SettingRow title="API graphique" hint="Minecraft 26.2 et plus récent ; les versions plus anciennes restent sur OpenGL. « Choix du jeu » garde le réglage fait dans Minecraft.">
         <Segmented
           label="API graphique"
           value={settings.graphicsBackend}
@@ -594,19 +552,19 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
           onChange={(graphicsBackend) => onChange({ graphicsBackend })}
         />
         <p className="text-xs text-muted-foreground">Vulkan est expérimental : si le jeu plante au démarrage, choisis OpenGL.</p>
-      </Row>
+      </SettingRow>
 
       {!hidden.includes("recommended") && (
-      <Row title="Réglages recommandés" hint="Distance d'affichage, graphismes et mods de performance choisis pour ta machine.">
+      <SettingRow title="Réglages recommandés" hint="Distance d'affichage, graphismes et mods de performance choisis pour ta machine.">
         <button type="button" onClick={onResetRecommended} className={`${secondaryButton} self-start`}>
           <RotateCcw className="size-4" aria-hidden />
           Rétablir les réglages recommandés
         </button>
         <p className="text-xs text-muted-foreground">Tes réglages actuels sont remplacés. Ton skin, tes serveurs et tes mondes ne changent pas.</p>
-      </Row>
+      </SettingRow>
       )}
 
-      <Row title="Avancé" hint="À ne modifier que si l'équipe te le demande.">
+      <SettingRow title="Avancé" hint="À ne modifier que si l'équipe te le demande.">
         <p className="text-sm text-muted-foreground">
           {system.java ? (
             <>
@@ -634,7 +592,7 @@ function Game({ settings, onChange, system, onResetRecommended, hidden = [] }: P
             className="h-9 rounded-md border border-border bg-sunken px-3 font-mono text-xs text-foreground select-text"
           />
         </label>
-      </Row>
+      </SettingRow>
     </>
   );
 }
@@ -658,42 +616,42 @@ function Storage({ settings, onChange, storage, onOpenGameDir, onImport, onChang
   const total = storage.parts.reduce((sum, part) => sum + part.bytes, 0);
   return (
     <>
-      <Row title="Espace utilisé" hint="Tout ce que le launcher garde sur ton disque.">
+      <SettingRow title="Espace utilisé" hint="Tout ce que le launcher garde sur ton disque.">
         <p className="font-display text-3xl leading-none">{formatBytes(total)}</p>
         <div role="img" aria-label={storage.parts.map((part) => `${part.label} ${formatBytes(part.bytes)}`).join(", ")} className="flex h-3 gap-0.5 overflow-hidden rounded-full">
           {storage.parts.map((part) => (
-            <span key={part.id} style={{ width: `${(part.bytes / total) * 100}%`, background: part.color }} className="min-w-1" />
+            <span key={part.id} style={{ width: `${(part.bytes / (total || 1)) * 100}%`, background: part.color }} className="min-w-1" />
           ))}
         </div>
-        <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5">
+        <ul className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-x-4 gap-y-2">
           {storage.parts.map((part) => (
-            <li key={part.id} className="flex items-center gap-2 text-sm">
+            <li key={part.id} className="flex items-center gap-2 text-xs">
               <span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: part.color }} />
               <span className="flex-1">{part.label}</span>
-              <span className="font-pixel text-[12px] text-muted-foreground">{formatBytes(part.bytes)}</span>
+              <span className="font-pixel text-[11px] whitespace-nowrap text-muted-foreground">{formatBytes(part.bytes)}</span>
             </li>
           ))}
         </ul>
-      </Row>
+      </SettingRow>
 
-      <Row title="Garder les journaux" hint="Journaux et rapports de plantage de toutes les instances. Passé ce délai, ils sont supprimés au démarrage du launcher. Chaque instance peut aussi vider les siens dans ses paramètres.">
+      <SettingRow title="Garder les journaux" hint="Journaux et rapports de plantage de toutes les instances. Passé ce délai, ils sont supprimés au démarrage du launcher. Chaque instance peut aussi vider les siens dans ses paramètres.">
         <Segmented label="Durée de conservation des journaux" value={settings.logRetentionDays} options={RETENTION} onChange={(logRetentionDays) => onChange({ logRetentionDays })} />
-      </Row>
+      </SettingRow>
 
-      <Row title="Téléchargements simultanés" hint="Fichiers téléchargés en même temps pour le jeu, les mods, les modpacks et les serveurs. Baisse-le si ta connexion est lente ou partagée, monte-le sur la fibre.">
+      <SettingRow title="Téléchargements simultanés" hint="Fichiers téléchargés en même temps pour le jeu, les mods, les modpacks et les serveurs. Baisse-le si ta connexion est lente ou partagée, monte-le sur la fibre.">
         <Segmented label="Téléchargements simultanés" value={settings.parallelDownloads} options={PARALLEL_DOWNLOADS} onChange={(parallelDownloads) => onChange({ parallelDownloads })} />
-      </Row>
+      </SettingRow>
 
-      <Row title="Libérer de l'espace" hint="Journaux plus anciens que le délai choisi, versions de Minecraft et de Java qui ne servent plus. Tes mondes et tes captures ne sont jamais touchés.">
+      <SettingRow title="Libérer de l'espace" hint="Journaux plus anciens que le délai choisi, versions de Minecraft et de Java qui ne servent plus. Tes mondes et tes captures ne sont jamais touchés.">
         <button type="button" onClick={onCleanStorage} disabled={storage.reclaimable === 0} className={`${secondaryButton} self-start`}>
           <Trash2 className="size-4" aria-hidden />
           {storage.reclaimable > 0 ? `Nettoyer (${formatBytes(storage.reclaimable)})` : "Rien à nettoyer"}
         </button>
-      </Row>
+      </SettingRow>
 
-      <Row title="Dossier du jeu" hint="Mondes, captures d'écran, options et journaux. Séparé de ton dossier .minecraft.">
+      <SettingRow title="Dossier du jeu" hint="Mondes, captures d'écran, options et journaux. Séparé de ton dossier .minecraft.">
         <p className="truncate rounded-md border border-border bg-sunken px-3 py-2 font-mono text-xs select-text">{storage.gameDir}</p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button type="button" onClick={onOpenGameDir} className={secondaryButton}>
             <FolderOpen className="size-4" aria-hidden />
             Ouvrir le dossier
@@ -725,13 +683,13 @@ function Storage({ settings, onChange, storage, onOpenGameDir, onImport, onChang
             </p>
           )
         )}
-      </Row>
-      <Row title="Autres launchers" hint="Launcher officiel, Modrinth App, Prism Launcher, MultiMC, CurseForge. Leurs fichiers sont copiés, jamais déplacés.">
+      </SettingRow>
+      <SettingRow title="Autres launchers" hint="Launcher officiel, Modrinth App, Prism Launcher, MultiMC, CurseForge. Leurs fichiers sont copiés, jamais déplacés.">
         <button type="button" onClick={onImport} className={`${secondaryButton} self-start`}>
           <FolderInput className="size-4" aria-hidden />
           Importer des modpacks, instances ou réglages…
         </button>
-      </Row>
+      </SettingRow>
     </>
   );
 }
@@ -747,18 +705,18 @@ const STEAM_TEXT: Record<SteamState, string> = {
 function Integrations({ settings, onChange, steam, hidden = [] }: Props) {
   return (
     <>
-      <Row title="Discord" hint="Tes amis Discord voient que tu joues à Clover Games, depuis quand, et peuvent rejoindre le serveur Discord.">
+      <SettingRow title="Discord" hint="Tes amis Discord voient que tu joues à Clover Games, depuis quand, et peuvent rejoindre le serveur Discord.">
         <Toggle id="discord-presence" checked={settings.discordPresence} onChange={(discordPresence) => onChange({ discordPresence })} hint="Statut « Joue à Clover Games » avec la durée de la partie.">
           Afficher mon activité sur Discord
         </Toggle>
-      </Row>
+      </SettingRow>
 
       {!hidden.includes("steam") && (
-      <Row title="Steam" hint="Lance Clover Games depuis ta bibliothèque Steam, ou depuis le mode Big Picture et la Steam Deck.">
+      <SettingRow title="Steam" hint="Lance Clover Games depuis ta bibliothèque Steam, ou depuis le mode Big Picture et la Steam Deck.">
         <p className={cn("text-sm", steam.state === "added" || steam.state === "listed" ? "text-primary" : "text-muted-foreground")} aria-live="polite">
           {STEAM_TEXT[steam.state]}
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {steam.state === "added" || steam.state === "listed" ? (
             <button type="button" onClick={steam.onRemove} disabled={steam.state === "listed"} className={secondaryButton}>
               Retirer de Steam
@@ -770,14 +728,14 @@ function Integrations({ settings, onChange, steam, hidden = [] }: Props) {
             </button>
           )}
         </div>
-      </Row>
+      </SettingRow>
       )}
 
-      <Row title="Rapports de plantage" hint="Version du launcher, système, message d'erreur et dernières actions dans le launcher. Jamais ton mot de passe, tes jetons de connexion ni ton nom d'utilisateur.">
+      <SettingRow title="Rapports de plantage" hint="Version du launcher, système, message d'erreur et dernières actions dans le launcher. Jamais ton mot de passe, tes jetons de connexion ni ton nom d'utilisateur.">
         <Toggle id="crash-reports" checked={settings.crashReports} onChange={(crashReports) => onChange({ crashReports })}>
           Envoyer les rapports à l'équipe Clover Games
         </Toggle>
-      </Row>
+      </SettingRow>
     </>
   );
 }
@@ -785,23 +743,23 @@ function Integrations({ settings, onChange, steam, hidden = [] }: Props) {
 function About({ about, onOpenLink }: Pick<Props, "about" | "onOpenLink">) {
   return (
     <>
-      <Row title="Versions">
+      <SettingRow title="Versions">
         <p className="text-sm text-muted-foreground">
           Clover Launcher <span className="font-pixel text-[12px] text-foreground">{about.launcher}</span> · Minecraft{" "}
           <span className="font-pixel text-[12px] text-foreground">{about.minecraft}</span> · Fabric <span className="font-pixel text-[12px] text-foreground">{about.fabric}</span>
         </p>
         <p className="text-xs text-muted-foreground">Compilé le {built}</p>
-      </Row>
-      <Row title="Crédits">
+      </SettingRow>
+      <SettingRow title="Météo de l’accueil">
         <p className="text-sm text-muted-foreground">
-          Météo de l'accueil :{" "}
+          Prévisions de{" "}
           <button type="button" onClick={() => onOpenLink("https://api.met.no")} className="font-semibold text-foreground underline-offset-2 hover:underline">
             MET Norway
           </button>
           , sous licence CC BY 4.0.
         </p>
-      </Row>
-      <Row title="Aide" hint="Une question, un plantage, une suggestion.">
+      </SettingRow>
+      <SettingRow title="Aide" hint="Une question, un plantage, une suggestion.">
         <div className="flex flex-wrap gap-2">
           {/* Bleu Discord, comme sur le site (`DISCORD_BLOCK_CLASSES`). */}
           <button type="button" onClick={() => onOpenLink(DISCORD_URL)} className="mc-bevel flex h-9 items-center justify-center gap-2 whitespace-nowrap bg-[#5865F2] px-4 text-[13px] font-bold text-white">
@@ -812,7 +770,7 @@ function About({ about, onOpenLink }: Pick<Props, "about" | "onOpenLink">) {
             clovergames.fr
           </button>
         </div>
-      </Row>
+      </SettingRow>
     </>
   );
 }

@@ -2,7 +2,7 @@ import { Check, ChevronUp } from "lucide-react";
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AVAILABILITIES, type ChosenStatus, DURATIONS } from "@/lib/availability";
-import { headUrl } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
 import { cn } from "@/lib/utils";
 import type { Availability } from "@/types";
 
@@ -48,7 +48,7 @@ export function StatusMenu({ name, status, onChange }: { name: string; status: C
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={`Ton statut : ${current.label}. Changer de statut`} className="group flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/[0.04] data-[state=open]:bg-white/[0.04]">
           <span className="relative shrink-0">
-            <img src={headUrl(name)} alt="" width={32} height={32} draggable={false} className={cn("pixelated size-8 rounded-[4px]", status.availability === "invisible" && "opacity-60 grayscale-[35%]")} />
+            <NetworkHead name={name} size={32} className={status.availability === "invisible" ? "opacity-60 grayscale-[35%]" : undefined} />
             <StatusDot availability={status.availability} />
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

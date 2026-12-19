@@ -1,24 +1,29 @@
 /** Types de contenu de Découvrir : libellés, aide, catégories et tris, en français. */
 import type { InstanceEntry, ModrinthKind, SearchSort } from "@/types";
 
-/** Type de contenu de Découvrir : Modrinth, plus les mondes (CurseForge). */
+/** La recherche et les installations distinguent les catalogues, même dans un onglet commun. */
 export type ContentKind = ModrinthKind | "world" | "curseforge-mod";
+
+export type ContentTab = Exclude<ContentKind, "curseforge-mod">;
+export const contentTab = (kind: ContentKind): ContentTab => kind === "curseforge-mod" ? "mod" : kind;
+export const KIND_ORDER: ContentTab[] = ["mod", "shader", "resourcepack", "datapack", "world", "modpack"];
+
+const MOD_TEXT = {
+  label: "Mods",
+  placeholder: "Minimap, zoom, HUD…",
+  install: "Installer",
+  done: "Installé",
+};
 
 /** Libellés, aide et exemples de recherche de chaque type de contenu. */
 export const CONTENT_KINDS: Record<ContentKind, { label: string; hint: (minecraft: string) => string; placeholder: string; install: string; done: string }> = {
   mod: {
-    label: "Mods Modrinth",
+    ...MOD_TEXT,
     hint: (minecraft) => `Mods pour Minecraft ${minecraft}, non vérifiés par l'équipe Clover Games. Les mods de triche sont interdits sur le serveur.`,
-    placeholder: "Minimap, zoom, HUD…",
-    install: "Installer",
-    done: "Installé",
   },
   "curseforge-mod": {
-    label: "Mods CurseForge",
-    hint: (minecraft) => `Mods CurseForge pour Minecraft ${minecraft} et le chargeur de l’instance. Certains auteurs réservent leurs téléchargements à CurseForge.`,
-    placeholder: "Rechercher un mod CurseForge…",
-    install: "Installer",
-    done: "Installé",
+    ...MOD_TEXT,
+    hint: (minecraft) => `Mods pour Minecraft ${minecraft} et le chargeur de l’instance. Certains auteurs réservent leurs téléchargements à CurseForge.`,
   },
   shader: {
     label: "Shaders",
@@ -61,10 +66,8 @@ export const CONTENT_KINDS: Record<ContentKind, { label: string; hint: (minecraf
 export const installKey = (kind: ContentKind, project: string, instance: string, world?: string | null) =>
   `${instance}:${kind}:${project}${kind === "datapack" ? `:${world}` : ""}`;
 
-export const KIND_ORDER: ContentKind[] = ["mod", "curseforge-mod", "shader", "resourcepack", "datapack", "world", "modpack"];
-
 /** Mods et shaders se chargent par un loader : pas sur une instance Vanilla. */
-export const needsLoader = (kind: ContentKind) => kind === "mod" || kind === "curseforge-mod" || kind === "shader";
+export const needsLoader = (kind: ContentKind) => contentTab(kind) === "mod" || kind === "shader";
 
 /** Le type peut s'installer dans `instance` ; un modpack crée la sienne. */
 export const kindAllowed = (kind: ContentKind, instance: InstanceEntry | undefined) => !needsLoader(kind) || (instance !== undefined && instance.kind !== "vanilla");
@@ -93,8 +96,8 @@ export const LOADER_FILTERS: Partial<Record<ContentKind, [string, string][]>> = 
 export const sortsFor = (kind: ContentKind): [SearchSort, string][] =>
   kind === "world" || kind === "curseforge-mod" ? [["relevance", "Popularité"], ...SORTS.filter(([id]) => id !== "relevance" && id !== "follows")] : SORTS;
 
-/** Groupe de catégories Modrinth : nom de facette et libellé affiché. */
-export type CategoryGroup = { title: string; items: [string, string][] };
+/** Groupe de catégories : identifiant du catalogue et libellé affiché. */
+export type CategoryGroup = { title: string; exclusive?: boolean; items: [string, string][] };
 
 const MOD_CATEGORIES: [string, string][] = [
   ["adventure", "Aventure"],
@@ -121,7 +124,34 @@ const MOD_CATEGORIES: [string, string][] = [
 /** Catégories proposées par type, dans l'ordre affiché. Les datapacks ont celles des mods. */
 export const CATEGORIES: Record<ContentKind, CategoryGroup[]> = {
   mod: [{ title: "Catégories", items: MOD_CATEGORIES }],
-  "curseforge-mod": [],
+  "curseforge-mod": [
+    {
+      title: "Catégories",
+      items: [
+        ["416", "Agriculture"],
+        ["422", "Aventure et RPG"],
+        ["407", "Biomes"],
+        ["421", "Bibliothèques et API"],
+        ["423", "Cartes et informations"],
+        ["6821", "Correctifs"],
+        ["411", "Créatures"],
+        ["424", "Décoration"],
+        ["434", "Équipement et outils"],
+        ["426", "Extensions"],
+        ["406", "Génération du monde"],
+        ["419", "Magie"],
+        ["408", "Minerais et ressources"],
+        ["436", "Nourriture"],
+        ["6814", "Performances"],
+        ["4558", "Redstone"],
+        ["420", "Stockage"],
+        ["412", "Technologie"],
+        ["414", "Transport"],
+        ["5191", "Utilitaires et confort"],
+        ["425", "Divers"],
+      ],
+    },
+  ],
   datapack: [{ title: "Catégories", items: MOD_CATEGORIES.filter(([id]) => id !== "library" && id !== "optimization") }],
   shader: [
     {
@@ -137,6 +167,7 @@ export const CATEGORIES: Record<ContentKind, CategoryGroup[]> = {
     },
     {
       title: "Performances",
+      exclusive: true,
       items: [
         ["potato", "Très léger"],
         ["low", "Léger"],
@@ -177,6 +208,7 @@ export const CATEGORIES: Record<ContentKind, CategoryGroup[]> = {
     },
     {
       title: "Résolution",
+      exclusive: true,
       items: [
         ["8x-", "8x et moins"],
         ["16x", "16x"],

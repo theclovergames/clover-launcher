@@ -584,7 +584,7 @@ export type ShopProduct = {
   credits: number | null;
   /** Prix en pièces ; `null` si le produit ne se paie pas en pièces. */
   pieces: number | null;
-  /** Payable en euros (par Stripe, dans le navigateur). */
+  /** Payable en euros (par Stripe Checkout). */
   euro: boolean;
   type: "one_time" | "subscription";
   interval: "month" | "year" | null;

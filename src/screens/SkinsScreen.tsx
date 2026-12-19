@@ -1,13 +1,18 @@
-import { ArrowRight, BookmarkPlus, Check, CircleAlert, CircleCheck, Download, MoveHorizontal, Pencil, Plus, Search, Shirt, Trash2, Undo2, X } from "lucide-react";
+import { Ellipsis, Flag, Images, Library, ArrowRight, BookmarkPlus, Check, CircleAlert, CircleCheck, Download, MoveHorizontal, MoveVertical, Pencil, Plus, Shirt, Trash2, Undo2, X } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { usePageVisible } from "@/components/PageLayer";
+import { PageHeader, SectionTitle } from "@/components/Page";
 import { CharacterColumn } from "@/components/CharacterColumn";
+import { SearchField } from "@/components/SearchField";
 import { CapeFront } from "@/components/SkinFront";
 import { SkinPose } from "@/components/SkinPose";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tabs } from "@/components/Tabs";
-import { primaryButton, secondaryButton } from "@/lib/buttons";
+import { primaryButton } from "@/lib/buttons";
 import { ownedCapeText } from "@/lib/capes";
+import type { PreviewAction } from "@/lib/skin-preview";
 import { cn } from "@/lib/utils";
 import { CapeDialog, ModelDialog } from "@/screens/Dialogs";
 import { SkinGallery, type Trial } from "@/screens/SkinGallery";
@@ -16,13 +21,16 @@ import type { Cape, SavedSkin, SkinLook, SkinModel } from "@/types";
 /** Application en cours, erreur, ou action faite (annulable si `undo`). */
 export type SkinStatus = { kind: "busy" | "error" | "done"; message: string; undo?: () => void };
 
+/** Les actions du compte indiquent leur succès. La planche locale répond immédiatement. */
+type WearResult = Promise<boolean> | void;
+
 type Props = {
   playerName: string;
   look: SkinLook;
   saved: SavedSkin[];
   activeId: string | null;
   /** Porte un skin de la bibliothèque ; avec `cape`, la cape choisie en même temps (`null` : sans cape). */
-  onSelect: (skin: SavedSkin, cape?: Cape | null) => void;
+  onSelect: (skin: SavedSkin, cape?: Cape | null) => WearResult;
   onAddFile: (file: File) => void;
   onRename: (skin: SavedSkin, name: string) => void;
   /** Retire un skin de la bibliothèque locale, sans toucher au skin porté. */
@@ -34,9 +42,9 @@ type Props = {
   /** Capes possédées par le compte. */
   capes: Cape[];
   /** Skin de la Découverte ou du compte : ajouté à la bibliothèque, porté seulement si `wear`, avec `cape` comme `onSelect`. */
-  onRemoteSkin: (skin: { texture: string; model: SkinModel; name: string }, wear: boolean, cape?: Cape | null) => void;
+  onRemoteSkin: (skin: { texture: string; model: SkinModel; name: string }, wear: boolean, cape?: Cape | null) => WearResult;
   /** Porte une cape du compte, ou l'enlève (`null`), une fois confirmé. */
-  onWearCape: (cape: Cape | null) => void;
+  onWearCape: (cape: Cape | null) => WearResult;
   /** Enregistre un skin en .png là où le joueur le choisit. */
   onExport: (skin: { texture: string; name: string }) => void;
   status?: SkinStatus | null;
@@ -45,8 +53,8 @@ type Props = {
 };
 
 /** Cadre de sélection de la barre d'inventaire, repris pour le skin essayé. */
-const selectedFrame = "outline-[3px] outline-offset-2 outline-[#e9e3d4] [outline-style:solid]";
-const iconButton = cn(secondaryButton, "w-9 px-0");
+const selectedFrame = "outline-[3px] outline-offset-2 outline-foreground [outline-style:solid]";
+const iconButton = "grid size-8 shrink-0 place-items-center rounded-md bg-black/45 text-white/85 hover:bg-black/70 hover:text-white disabled:opacity-50";
 /** Au-delà, un champ permet de filtrer Mes skins par nom. */
 const FILTER_FROM = 9;
 /** Durée d'affichage d'une confirmation (« Skin porté », « Ajouté »…). */
@@ -90,30 +98,13 @@ function Choice<T extends string | boolean>({
           onClick={() => value !== option.value && onChange(option.value)}
           className={cn(
             "rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-60",
-            value === option.value ? "bg-secondary text-foreground" : "text-muted-foreground enabled:hover:text-foreground",
+            value === option.value ? "bg-selection text-foreground" : "text-muted-foreground enabled:hover:text-foreground",
           )}
         >
           {option.label}
         </button>
       ))}
     </div>
-  );
-}
-
-function TileAction({ label, danger, onClick, children }: { label: string; danger?: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className={cn(
-        "grid size-7 place-items-center rounded-md bg-black/65 text-[#e9e3d4] transition-colors hover:bg-secondary [&>svg]:size-3.5",
-        danger ? "hover:text-[#ffb3b0]" : "hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
   );
 }
 
@@ -128,22 +119,22 @@ type TileProps = {
 };
 
 /**
- * Skin de la bibliothèque. Un clic l'essaie dans l'aperçu, rien n'est envoyé au compte ; les actions
- * apparaissent au survol ou au clavier. Le bouton d'essai couvre toute la carte, aperçu et nom passent
- * au-dessus sans capter le clic.
+ * Skin de la bibliothèque. Un clic l'essaie dans l'aperçu, rien n'est envoyé au compte ; le menu
+ * des actions reste accessible en bas de la carte, sans recouvrir le personnage.
  */
 function SkinTile({ skin, worn, tried, onTry, onRename, onExport, onRemove }: TileProps) {
   const [editing, setEditing] = useState(false);
   // Échap abandonne la saisie : le blur qui suit ne doit pas enregistrer.
   const keep = useRef(true);
   return (
-    <li className="group relative flex aspect-[4/5] flex-col">
+    <li className="group relative flex min-w-0 flex-col">
       <button
         type="button"
+        title={skin.name}
         aria-pressed={tried}
         aria-label={`Essayer ${skin.name}${worn ? ", porté actuellement" : ""}`}
         onClick={onTry}
-        className={cn("absolute inset-0 rounded-lg border border-border bg-card transition-colors hover:bg-card-hover", tried && selectedFrame)}
+        className={cn("panel absolute inset-0 transition-colors hover:border-primary/70 hover:bg-card-hover", worn && "border-primary/55 bg-primary/5", tried && selectedFrame)}
       />
       {worn && (
         <span className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-1 rounded-md bg-primary px-1.5 py-0.5 text-[11px] font-bold text-primary-foreground">
@@ -151,23 +142,11 @@ function SkinTile({ skin, worn, tried, onTry, onRename, onExport, onRemove }: Ti
           Porté
         </span>
       )}
-      {!editing && (
-        <div className="absolute top-2 right-2 z-10 flex flex-col gap-1 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
-          <TileAction label={`Renommer ${skin.name}`} onClick={() => setEditing(true)}>
-            <Pencil aria-hidden />
-          </TileAction>
-          <TileAction label={`Exporter ${skin.name} en .png`} onClick={onExport}>
-            <Download aria-hidden />
-          </TileAction>
-          <TileAction label={`Retirer ${skin.name} de mes skins`} danger onClick={onRemove}>
-            <Trash2 aria-hidden />
-          </TileAction>
-        </div>
-      )}
-      <div className="pointer-events-none relative flex min-h-0 flex-1 items-center justify-center pt-3">
-        <SkinPose texture={skin.texture} model={skin.model} className="h-full w-auto drop-shadow-[0_6px_6px_rgb(0_0_0/0.45)]" />
+      <div className="pointer-events-none relative flex h-[clamp(124px,20vh,188px)] items-center justify-center overflow-hidden rounded-t-lg pt-5">
+        <img src={skin.texture} alt="" className="absolute inset-0 size-full scale-150 object-cover opacity-25 blur-2xl saturate-150" />
+        <SkinPose texture={skin.texture} model={skin.model} className="relative h-full w-auto drop-shadow-[0_6px_6px_rgb(0_0_0/0.45)]" />
       </div>
-      <div className="relative flex h-8 items-center gap-1.5 border-t border-border px-2">
+      <div className="pointer-events-none relative flex h-12 items-center gap-1 border-t border-border pr-1.5 pl-2.5">
         {editing ? (
           <input
             autoFocus
@@ -185,35 +164,40 @@ function SkinTile({ skin, worn, tried, onTry, onRename, onExport, onRemove }: Ti
               keep.current = true;
               setEditing(false);
             }}
-            className="h-6 min-w-0 flex-1 rounded-md border border-muted-foreground bg-sunken px-1.5 text-xs font-semibold outline-none"
+            className="pointer-events-auto h-7 min-w-0 flex-1 rounded-md border border-muted-foreground bg-sunken px-1.5 text-xs font-semibold outline-none"
           />
         ) : (
-          <span title={skin.name} className="pointer-events-none min-w-0 flex-1 truncate text-xs font-semibold">
-            {skin.name}
-          </span>
-        )}
-        {!editing && skin.model === "slim" && (
-          <span title="Bras fins (3 pixels)" className="pointer-events-none shrink-0 rounded bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-muted-foreground">
-            Fins
-          </span>
+          <>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-[13px] font-bold">{skin.name}</span>
+              <span className="truncate text-[11px] text-muted-foreground">{skin.model === "slim" ? "Bras fins" : "Bras classiques"}</span>
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label={`Actions pour ${skin.name}`} className="pointer-events-auto grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground">
+                  <Ellipsis className="size-4" aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setEditing(true)}><Pencil aria-hidden />Renommer</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onExport}><Download aria-hidden />Exporter en PNG</DropdownMenuItem>
+                <DropdownMenuItem destructive onSelect={onRemove}><Trash2 aria-hidden />Retirer de mes skins</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
         )}
       </div>
     </li>
   );
 }
 
-function AddSkinTile({ onFile }: { onFile: (file: File) => void }) {
+function AddSkinButton({ onFile }: { onFile: (file: File) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <li>
-      <button
-        type="button"
-        onClick={() => input.current?.click()}
-        className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-border px-3 text-center transition-colors hover:border-muted-foreground hover:bg-white/[0.02]"
-      >
-        <Plus className="size-6" aria-hidden />
-        <span className="text-sm font-semibold">Ajouter un skin</span>
-        <span className="text-[11px] leading-snug text-muted-foreground">Clique ou glisse un fichier .png ici</span>
+    <>
+      <button type="button" onClick={() => input.current?.click()} className={primaryButton}>
+        <Plus className="size-4" aria-hidden />
+        Ajouter un skin
       </button>
       <input
         ref={input}
@@ -226,11 +210,11 @@ function AddSkinTile({ onFile }: { onFile: (file: File) => void }) {
           event.target.value = "";
         }}
       />
-    </li>
+    </>
   );
 }
 
-const grid = "grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-3";
+const grid = "grid grid-cols-[repeat(auto-fill,minmax(125px,1fr))] gap-3";
 
 /** Cape du compte, ou « Aucune » (`cape` absent) ; le choix passe par une confirmation. */
 /** `active` : la cape de l'aperçu (encadrée) ; `worn` : celle du compte (coche). */
@@ -245,17 +229,17 @@ function CapeTile({ cape, active, worn, disabled, onSelect }: { cape?: Cape; act
         title={text ? `${text.name} : ${text.how}` : "Ne porter aucune cape"}
         onClick={onSelect}
         className={cn(
-          "mc-slot relative flex h-[144px] w-full flex-col items-center justify-end gap-2 px-2 pb-2.5 transition-colors enabled:hover:bg-[#1b1813] disabled:opacity-60",
-          active && selectedFrame,
+          "panel relative flex h-32 w-full flex-col items-center justify-end gap-2 px-2 pb-2.5 transition-colors enabled:hover:bg-card-hover enabled:hover:border-primary/60 disabled:opacity-60",
+          active && "border-primary ring-1 ring-primary",
         )}
       >
         {worn && (
-          <span className="absolute top-1.5 right-1.5 grid size-5 place-items-center rounded-full bg-[#e9e3d4] text-background">
+          <span aria-label="Portée" className="absolute top-1.5 right-1.5 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
             <Check className="size-3.5" strokeWidth={3} aria-hidden />
           </span>
         )}
         <span className="grid flex-1 place-items-center">
-          {cape ? <CapeFront texture={cape.texture} scale={5} className="drop-shadow-[0_6px_6px_rgb(0_0_0/0.45)]" /> : <X className="size-6 text-muted-foreground" aria-hidden />}
+          {cape ? <CapeFront texture={cape.texture} scale={4} className="drop-shadow-[0_6px_6px_rgb(0_0_0/0.45)]" /> : <X className="size-6 text-muted-foreground" aria-hidden />}
         </span>
         <span className="line-clamp-2 min-h-[2lh] w-full text-center text-xs leading-tight font-semibold">{text?.name ?? "Aucune"}</span>
       </button>
@@ -270,7 +254,7 @@ function StatusBanner({ status, onDismiss }: { status: SkinStatus; onDismiss: ()
       role={status.kind === "error" ? "alert" : "status"}
       className={cn(
         "mt-4 flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm animate-in fade-in slide-in-from-top-1 duration-200",
-        status.kind === "error" && "border-[#ffb3b0]/25 bg-[#ffb3b0]/[0.07] text-[#ffb3b0]",
+        status.kind === "error" && "border-error/25 bg-error/[0.07] text-error",
         status.kind === "done" && "border-primary/25 bg-primary/[0.09] text-foreground",
         status.kind === "busy" && "border-border bg-card text-muted-foreground",
       )}
@@ -299,6 +283,7 @@ function trialLook(look: SkinLook, trial: Trial): SkinLook {
 }
 
 export function SkinsScreen(props: Props) {
+  const visiblePage = usePageVisible();
   const { playerName, look, saved, activeId, onSelect, onAddFile, onRename, onRemove, onWornModel, onSkinModel, capes, onRemoteSkin, onWearCape, onExport, status, onDismissStatus, animateSkin } =
     props;
   const [view, setView] = useState<"mine" | "discover">("mine");
@@ -315,11 +300,13 @@ export function SkinsScreen(props: Props) {
   const [filter, setFilter] = useState("");
   const [dropping, setDropping] = useState(false);
   const [elytra, setElytra] = useState(false);
+  const [preview, setPreview] = useState<PreviewAction>();
+  const [applying, setApplying] = useState(false);
   const tried = trial ? trialLook(look, trial) : look;
   const shown = modelRequest ? { ...look, model: modelRequest } : capeChoice ? { ...tried, cape: capeChoice.cape } : tried;
   const shownCape = shown.cape?.id ?? null;
   const triedSkin = trial?.kind === "skin" ? trial : null;
-  const busy = status?.kind === "busy";
+  const busy = applying || status?.kind === "busy";
   const show = (id: "mine" | "discover", inside?: "skins" | "capes") => {
     setView(id);
     if (id === "discover") setDiscoverOpened(true);
@@ -335,102 +322,146 @@ export function SkinsScreen(props: Props) {
     return () => window.clearTimeout(timer);
   }, [status]);
 
+  const backKind = elytra ? "elytra" : "cape";
+  const tryItem = (next: Trial) => {
+    setTrial(next);
+    if (next.kind === "cape") setCapeChoice(null);
+    setPreview({ kind: next.kind === "skin" ? "skin" : backKind });
+  };
+
   const reset = () => {
+    setPreview({ kind: "front" });
     setTrial(null);
     setCapeChoice(null);
   };
 
   // Échap quitte l'essai, sauf dans un champ ou pendant la confirmation d'une cape.
   useEffect(() => {
-    if (!trial && !capeChoice) return;
+    if (!visiblePage || (!trial && !capeChoice)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || capeRequest || event.target instanceof HTMLInputElement) return;
-      setTrial(null);
-      setCapeChoice(null);
+      reset();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [trial, capeChoice, capeRequest]);
+  }, [visiblePage, trial, capeChoice, capeRequest]);
 
-  /** Le skin essayé, avec `cape` si une cape a été choisie avec lui : un seul envoi au compte. */
-  const wearSkin = (cape?: Cape | null) => {
-    if (!triedSkin) return;
-    const entry = triedSkin.savedId ? saved.find((skin) => skin.id === triedSkin.savedId) : undefined;
-    if (entry) onSelect({ ...entry, model: triedSkin.model }, cape);
-    else onRemoteSkin(triedSkin, true, cape);
+  // L'essai reste affiché pendant l'envoi. Une réponse tardive laisse intact un nouvel essai.
+  const apply = async (cape?: Cape | null) => {
+    if (busy) return;
+    setApplying(true);
+    try {
+      let result: WearResult;
+      if (triedSkin) {
+        const entry = saved.find((skin) => skin.id === triedSkin.savedId);
+        result = entry ? onSelect({ ...entry, model: triedSkin.model }, cape) : onRemoteSkin(triedSkin, true, cape);
+      } else {
+        result = onWearCape(cape ?? null);
+      }
+      if ((await result) === false) return;
+      setTrial((current) => (current === trial ? null : current));
+      setCapeChoice((current) => (current === capeChoice ? null : current));
+      const kind = cape === undefined ? "skin" : cape ? backKind : "back";
+      setPreview((current) => (current === preview ? { kind } : current));
+    } finally {
+      setApplying(false);
+    }
   };
 
-  /** « Porter » : une cape choisie demande d'abord confirmation et part avec le skin essayé ; un skin seul part tout de suite. */
   const wear = () => {
     if (capeChoice) return setCapeRequest({ cape: capeChoice.cape, skin: triedSkin?.name });
-    wearSkin();
-    setTrial(null);
+    if (triedSkin) void apply();
   };
 
   /** Une cape de Mes capes s'essaie avec le skin affiché ; recliquer celle qu'on porte annule le choix. */
   const pickCape = (cape: Cape | null) => {
+    setPreview({ kind: cape ? backKind : "back" });
     if (trial?.kind === "cape") setTrial(null);
     setCapeChoice((cape?.id ?? null) === (look.cape?.id ?? null) ? null : { cape });
   };
 
   // Bras du skin essayé (gardés pour un skin de la bibliothèque), sinon du skin porté après confirmation.
   const changeModel = (model: SkinModel) => {
+    setPreview({ kind: "skin" });
     if (!triedSkin) return setModelRequest(model);
     setTrial({ ...triedSkin, model });
     const entry = triedSkin.savedId ? saved.find((skin) => skin.id === triedSkin.savedId) : undefined;
     if (entry) onSkinModel(entry, model);
   };
 
-  const needle = filter.trim().toLocaleLowerCase("fr");
+  const needle = saved.length >= FILTER_FROM ? filter.trim().toLocaleLowerCase("fr") : "";
   const visible = needle ? saved.filter((skin) => skin.name.toLocaleLowerCase("fr").includes(needle)) : saved;
 
   return (
     <main className="flex min-h-0 flex-1">
       <CharacterColumn
+        desktopDrag
         label="Aperçu du skin"
-        name={trial?.kind === "cape" ? playerName : (triedSkin?.name ?? playerName)}
+        skinLabel={triedSkin ? `Aperçu 3D du skin essayé, ${triedSkin.name}` : undefined}
         look={shown}
         animate={animateSkin}
         elytra={elytra}
+        preview={preview}
         recenter={false}
-        tints={[
-          ...(look.texture ? [{ id: "worn", src: look.texture }] : []),
-          ...(triedSkin ? [{ id: "trial", src: triedSkin.texture }] : []),
-        ]}
-        tint={triedSkin ? "trial" : "worn"}
-        top={(trial || capeChoice) && <span className="rounded-lg border border-primary/40 bg-black/45 px-3 py-1.5 text-xs font-bold text-primary backdrop-blur-sm">Essai</span>}
-        overlay={shown.cape && <Choice label="Dos du personnage" value={elytra} options={BACK} onChange={setElytra} />}
+        top={
+          <div className="flex w-full items-center gap-1">
+            <span className="mr-auto flex items-center gap-1.5 rounded-md bg-black/45 px-2.5 py-1.5 text-xs font-semibold" role="status">
+              {trial || capeChoice ? "Essai en cours" : <><Check className="size-3.5 text-primary" aria-hidden />Skin porté</>}
+            </span>
+            {!triedSkin?.savedId && (
+              <button
+                type="button"
+                onClick={() => onRemoteSkin(triedSkin ?? { texture: look.texture, model: look.model, name: playerName }, false)}
+                disabled={!shown.texture}
+                title="Ajouter à Mes skins"
+                aria-label="Ajouter à Mes skins"
+                className={iconButton}
+              >
+                <BookmarkPlus className="size-4" aria-hidden />
+              </button>
+            )}
+            <button type="button" onClick={() => onExport(triedSkin ?? { texture: look.texture, name: playerName })} disabled={!shown.texture} title="Exporter en PNG" aria-label="Exporter en PNG" className={iconButton}>
+              <Download className="size-4" aria-hidden />
+            </button>
+          </div>
+        }
       >
-        {/* Hauteur réservée : l'aperçu ne saute pas entre ton skin et un essai. */}
-        <div className="flex min-h-[156px] w-full flex-col items-center justify-start gap-2.5">
-          <p className="flex items-center gap-1.5 text-xs text-white/60">
+        <div className="flex w-full max-w-72 flex-col gap-2">
+          <p className="mb-1 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground compact-height:hidden">
             <MoveHorizontal className="size-3.5" aria-hidden />
-            {animateSkin !== false ? "Fais-le tourner ou attrape-le" : "Glisse pour faire tourner"}
+            <span><span className="sr-only">Glisse de côté pour </span>Tourner</span>
+            {animateSkin !== false && (
+              <span className="ml-3 flex items-center gap-1 motion-reduce:hidden [.reduce-motion_&]:hidden">
+                <MoveVertical className="size-3.5" aria-hidden />
+                <span><span className="sr-only">Glisse vers le haut ou le bas pour </span>Attraper</span>
+              </span>
+            )}
           </p>
           {trial?.kind !== "cape" && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Bras</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">Bras</span>
               <Choice label="Bras" value={triedSkin?.model ?? modelRequest ?? look.model} options={MODELS} disabled={!triedSkin && (busy || !look.texture)} onChange={changeModel} />
             </div>
           )}
+          {shown.cape && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">Dos</span>
+              <Choice
+                label="Dos du personnage"
+                value={elytra}
+                options={BACK}
+                onChange={(next) => {
+                  setElytra(next);
+                  setPreview({ kind: next ? "elytra" : "cape" });
+                }}
+              />
+            </div>
+          )}
           {triedSkin ? (
-            <>
-              <div className="flex gap-2">
-                <button type="button" onClick={wear} disabled={busy} className={primaryButton}>
-                  <Shirt className="size-4" aria-hidden />
-                  {capeChoice ? "Porter le skin et la cape" : "Porter ce skin"}
-                </button>
-                {!triedSkin.savedId && (
-                  <button type="button" onClick={() => onRemoteSkin(triedSkin, false)} title="Ajouter à Mes skins" aria-label="Ajouter à Mes skins" className={iconButton}>
-                    <BookmarkPlus className="size-4" aria-hidden />
-                  </button>
-                )}
-                <button type="button" onClick={() => onExport(triedSkin)} title="Exporter en .png" aria-label="Exporter en .png" className={iconButton}>
-                  <Download className="size-4" aria-hidden />
-                </button>
-              </div>
-              <p className="text-center text-[11px] text-muted-foreground">Rien n'est envoyé à ton compte tant que tu ne le portes pas.</p>
-            </>
+            <button type="button" onClick={wear} disabled={busy} className={primaryButton}>
+              <Shirt className="size-4" aria-hidden />
+              {capeChoice ? "Appliquer l’ensemble" : "Porter ce skin"}
+            </button>
           ) : capeChoice ? (
             <button type="button" onClick={wear} disabled={busy} className={primaryButton}>
               <Shirt className="size-4" aria-hidden />
@@ -449,32 +480,9 @@ export function SkinsScreen(props: Props) {
             ) : (
               <p className="max-w-[240px] text-center text-xs text-muted-foreground">Tu ne possèdes pas cette cape : Minecraft ne permet de porter que les siennes.</p>
             )
-          ) : (
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => onRemoteSkin({ texture: look.texture, model: look.model, name: playerName }, false)}
-                disabled={!look.texture}
-                title="Ajouter à Mes skins"
-                aria-label="Ajouter ce skin à Mes skins"
-                className={iconButton}
-              >
-                <BookmarkPlus className="size-4" aria-hidden />
-              </button>
-              <button
-                type="button"
-                onClick={() => onExport({ texture: look.texture, name: playerName })}
-                disabled={!look.texture}
-                title="Exporter mon skin en .png"
-                aria-label="Exporter mon skin en .png"
-                className={iconButton}
-              >
-                <Download className="size-4" aria-hidden />
-              </button>
-            </div>
-          )}
+          ) : null}
           {(trial || capeChoice) && (
-            <button type="button" onClick={reset} className={secondaryButton}>
+            <button type="button" onClick={reset} className="flex min-h-7 items-center justify-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground">
               <Undo2 className="size-4" aria-hidden />
               Revenir à mon skin
               <kbd className="rounded border border-border px-1 font-sans text-[10px] font-semibold text-muted-foreground">Échap</kbd>
@@ -484,35 +492,29 @@ export function SkinsScreen(props: Props) {
       </CharacterColumn>
 
       <div className="min-w-0 flex-1 overflow-y-auto pb-10">
-        <header className="px-8 pt-7">
-          <h1 className="font-display text-[30px] leading-none">Skins</h1>
-          <p className="mt-2 max-w-[560px] text-sm text-muted-foreground">
-            Le skin choisi s'applique à ton compte Minecraft&nbsp;: les autres joueurs le voient sur Clover Games comme sur tous les serveurs.
-          </p>
-        </header>
+        <div className="px-(--page-x) pt-(--page-y) [&_header>div:first-child]:basis-auto">
+          <PageHeader title="Skins" actions={<AddSkinButton onFile={onAddFile} />} />
+        </div>
         {/* Onglets et messages restent visibles en descendant jusqu'aux capes. */}
-        <div className="sticky top-0 z-10 border-b border-border/70 bg-background px-8 pt-4 pb-3">
+        <div className="sticky top-0 z-10 border-b border-border/70 bg-background px-(--page-x) pt-4 pb-3">
           <Tabs
             label="Skins"
             value={view}
             onChange={show}
             items={[
-              { id: "mine", label: "Mes skins", count: saved.length },
-              { id: "discover", label: "Galerie" },
+              { id: "mine", label: "Ma collection", Icon: Library },
+              { id: "discover", label: "Galerie", Icon: Images },
             ]}
           />
           {status && <StatusBanner status={status} onDismiss={onDismissStatus} />}
         </div>
 
-        <div className="px-8">
+        <div className="px-(--page-x)">
           {discoverOpened && (
             <div hidden={view !== "discover"} className="mt-5">
               <SkinGallery
                 trial={trial}
-                onTrial={(next) => {
-                  setTrial(next);
-                  if (next.kind === "cape") setCapeChoice(null);
-                }}
+                onTrial={tryItem}
                 onSave={(skin) => onRemoteSkin(skin, false)}
                 owned={capes}
                 activeCapeId={look.cape?.id ?? null}
@@ -538,36 +540,28 @@ export function SkinsScreen(props: Props) {
                 setDropping(false);
                 for (const file of event.dataTransfer.files) onAddFile(file);
               }}
-              className={cn("mt-6 flex flex-col gap-3 rounded-xl transition-shadow duration-150", dropping && "ring-2 ring-accent ring-offset-8 ring-offset-background")}
+              className={cn("mt-5 flex flex-col gap-3 rounded-xl transition-shadow duration-150", dropping && "ring-2 ring-accent ring-offset-8 ring-offset-background")}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 id="skins-saved" className="font-display text-xl">
-                  Mes skins
-                </h2>
+                <SectionTitle id="skins-saved" icon={Shirt}>
+                  Mes skins <span className="font-sans text-sm font-semibold text-muted-foreground">{saved.length}</span>
+                </SectionTitle>
                 {saved.length >= FILTER_FROM && (
-                  <label className="relative block w-56">
-                    <span className="sr-only">Filtrer mes skins</span>
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
-                    <input
-                      type="search"
-                      value={filter}
-                      onChange={(event) => setFilter(event.target.value)}
-                      placeholder="Filtrer par nom…"
-                      className="h-8 w-full rounded-md border border-border bg-sunken pr-2 pl-8 text-[13px] outline-none select-text placeholder:text-muted-foreground/70 focus:border-accent"
-                    />
-                  </label>
+                  <SearchField className="w-56" label="Filtrer mes skins" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filtrer par nom…" />
                 )}
               </div>
               <ul className={grid}>
-                <AddSkinTile onFile={onAddFile} />
                 {visible.map((skin) => (
                   <SkinTile
                     key={skin.id}
                     skin={skin}
                     worn={skin.id === activeId}
                     tried={triedSkin?.savedId === skin.id}
-                    onTry={() => setTrial({ kind: "skin", name: skin.name, texture: skin.texture, model: skin.model, cape: null, savedId: skin.id })}
-                    onRename={(name) => onRename(skin, name)}
+                    onTry={() => tryItem({ kind: "skin", name: skin.name, texture: skin.texture, model: skin.model, cape: null, savedId: skin.id })}
+                    onRename={(name) => {
+                      if (triedSkin?.savedId === skin.id) setTrial({ ...triedSkin, name });
+                      onRename(skin, name);
+                    }}
                     onExport={() => onExport(skin)}
                     onRemove={() => {
                       if (triedSkin?.savedId === skin.id) setTrial(null);
@@ -585,17 +579,17 @@ export function SkinsScreen(props: Props) {
                   , Steve et Alex compris.
                 </p>
               ) : needle && visible.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Aucun de tes skins ne s'appelle « {filter.trim()} ».</p>
+                <p className="text-sm text-muted-foreground wrap-anywhere">Aucun de tes skins ne s'appelle « {filter.trim()} ».</p>
               ) : (
-                <p className="text-xs text-muted-foreground">Clique sur un skin pour l'essayer, puis « Porter ce skin » pour l'appliquer à ton compte.</p>
+                <p className="text-xs text-muted-foreground">Clique pour essayer un skin ou glisse un fichier PNG ici pour l’ajouter.</p>
               )}
             </section>
 
-            <section aria-labelledby="skins-capes" className="mt-10 flex flex-col gap-3">
-              <h2 id="skins-capes" className="flex items-baseline gap-2 font-display text-xl">
+            <section aria-labelledby="skins-capes" className="mt-5 flex flex-col gap-3">
+              <SectionTitle id="skins-capes" icon={Flag}>
                 Mes capes
                 {capes.length > 0 && <span className="font-sans text-sm font-semibold text-muted-foreground tabular-nums">{capes.length}</span>}
-              </h2>
+              </SectionTitle>
               {capes.length > 0 ? (
                 <>
                   <ul className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-3">
@@ -604,7 +598,7 @@ export function SkinsScreen(props: Props) {
                       <CapeTile key={cape.id} cape={cape} active={shownCape === cape.id} worn={look.cape?.id === cape.id} disabled={busy} onSelect={() => pickCape(cape)} />
                     ))}
                   </ul>
-                  <p className="text-xs text-muted-foreground">Clique sur une cape pour l'essayer avec le skin affiché, puis « Porter » ; survole-la pour savoir comment elle s'obtient.</p>
+                  <p className="text-xs text-muted-foreground">Clique sur une cape pour l’essayer. Survole-la pour savoir comment l’obtenir.</p>
                 </>
               ) : (
                 <p className="text-sm text-muted-foreground">Ce compte ne possède aucune cape.</p>
@@ -636,9 +630,7 @@ export function SkinsScreen(props: Props) {
         onCancel={() => setCapeRequest(null)}
         onConfirm={(cape) => {
           setCapeRequest(null);
-          if (triedSkin) wearSkin(cape);
-          else onWearCape(cape);
-          reset();
+          void apply(cape);
         }}
       />
     </main>

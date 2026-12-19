@@ -1,7 +1,8 @@
-import { ExternalLink, RotateCcw } from "lucide-react";
+import { FileText, Images, Info as InfoIcon, Link2, ExternalLink, RotateCcw } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
+import { SectionTitle } from "@/components/Page";
 import { LoaderBadges, loaderLabel } from "@/components/LoaderBadges";
 import { ModIcon } from "@/components/ModIcon";
 import { ProjectCredits } from "@/components/ProjectCredits";
@@ -14,7 +15,7 @@ import type { CreatorRef, CreatorSource, ModrinthKind, ModrinthProject } from "@
 
 const number = new Intl.NumberFormat("fr-FR", { notation: "compact", maximumFractionDigits: 1 });
 const day = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
-const card = "min-w-0 rounded-xl border border-border bg-card p-4";
+const card = "panel min-w-0 p-4";
 
 /** Mise en forme des textes longs, reprise de la fiche produit du site. */
 const prose = cn(
@@ -76,7 +77,7 @@ export function ModPage({ project, name, icon, version, summary, notice, actions
         <div className="flex flex-wrap items-center gap-4">
           <ModIcon src={page?.iconUrl ?? icon} className="size-16 [--mc-radius:8px]" />
           <div className="flex min-w-0 flex-1 basis-36 flex-col gap-2">
-            <h1 className="truncate font-display text-[30px] leading-none">{name}</h1>
+            <h1 className="page-title">{name}</h1>
             {(version || loaders?.length) ? (
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 {version && <span className="font-pixel text-[10px]">{version}</span>}
@@ -111,7 +112,7 @@ export function ModPage({ project, name, icon, version, summary, notice, actions
               )}
               {state.kind === "ready" && (
                 <>
-                  <h2 className="mb-3 font-display text-lg">Galerie</h2>
+                  <SectionTitle className="mb-3" icon={Images}>Galerie</SectionTitle>
                   <div className="mx-auto max-w-[720px]">
                     <ProjectGallery key={project} images={state.page.gallery} onOpenLink={onOpenLink} />
                   </div>
@@ -122,7 +123,7 @@ export function ModPage({ project, name, icon, version, summary, notice, actions
 
           {descriptionHtml && (
             <section aria-labelledby="mod-description" className={cn(card, "order-3 flex flex-col gap-3")}>
-              <h2 id="mod-description" className="font-display text-lg">Description</h2>
+              <SectionTitle id="mod-description" icon={FileText}>Description</SectionTitle>
               <div
                 className={cn(prose, "select-text")}
                 // HTML nettoyé côté Rust, puis filtré ici par liste blanche.
@@ -160,7 +161,7 @@ function Details({ page, version, kind, loaders, onOpenLink }: { page: ModrinthP
   return (
     <>
       <section aria-label="Informations du projet" className={cn(card, "order-4")}>
-        <h2 className="mb-3 font-display text-lg">Informations</h2>
+        <SectionTitle className="mb-3" icon={InfoIcon}>Informations</SectionTitle>
         <dl className="flex flex-col gap-3 text-[13px]">
           {version && <Info label="Version installée">{version}</Info>}
           {loaders && loaders.length > 0 && <Info label="Chargeurs">{loaders.map(loaderLabel).join(", ")}</Info>}
@@ -171,7 +172,7 @@ function Details({ page, version, kind, loaders, onOpenLink }: { page: ModrinthP
         </dl>
       </section>
       <section aria-label="Liens du projet" className={cn(card, "order-5")}>
-        <h2 className="mb-3 font-display text-lg">Liens</h2>
+        <SectionTitle className="mb-3" icon={Link2}>Liens</SectionTitle>
         <ul className="flex flex-col gap-1.5">
           {links.map(([label, url]) => url && (
             <li key={label}>

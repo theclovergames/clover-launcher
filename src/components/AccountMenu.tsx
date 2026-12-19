@@ -60,7 +60,7 @@ export function RemoveAccountButton({ name, onClick }: { name: string; onClick: 
       onClick={onClick}
       aria-label={`Retirer ${name}`}
       title="Retirer ce compte"
-      className={cn(secondaryButton, "size-8 shrink-0 px-0 text-muted-foreground [--mc-radius:5px] hover:text-destructive")}
+      className={cn(secondaryButton, "size-8 shrink-0 px-0 text-muted-foreground [--mc-radius:5px] hover:text-error")}
     >
       <X className="size-4" aria-hidden />
     </button>

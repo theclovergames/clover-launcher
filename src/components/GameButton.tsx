@@ -32,7 +32,7 @@ export function GameButton({
           onClick={() => onStop(true)}
           title="Minecraft ne répond pas. Un monde solo ouvert peut perdre ses dernières minutes."
           aria-label={`Forcer la fermeture de ${name}`}
-          className={cn(secondaryButton, "border-destructive/50 text-error hover:text-[#ffb3b0]", className)}
+          className={cn(secondaryButton, "border-destructive/50 text-error hover:text-white", className)}
         >
           <X className="size-4" aria-hidden />
           Forcer
@@ -46,7 +46,7 @@ export function GameButton({
         disabled={state.closing === "asked"}
         title="Ferme Minecraft comme par la croix de sa fenêtre : le monde ouvert est sauvegardé."
         aria-label={`Fermer ${name}`}
-        className={cn(secondaryButton, "text-error hover:text-[#ffb3b0]", className)}
+        className={cn(secondaryButton, "text-error hover:text-white", className)}
       >
         <Square className="size-3.5 fill-current" aria-hidden />
         {state.closing ? "Fermeture…" : "Fermer"}

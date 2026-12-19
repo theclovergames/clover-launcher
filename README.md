@@ -32,8 +32,12 @@ L'historique des versions est dans [CHANGELOG.md](CHANGELOG.md).
 
 ## Compatibilité du mod Clover
 
-Les instances Clover incluent le mod du serveur. Pour une instance Vanilla, Fabric, Forge ou
-NeoForge, **Mod Clover** est désactivé par défaut. Tu peux l'activer à la création ou dans
+Le type **Clover** est disponible à la création pour toutes les versions stables. Sur la version
+exacte du serveur, il suit les mises à jour de Clover Games et son catalogue de mods. Sur les
+autres versions, il garde la version choisie et active le client Clover intégré.
+
+Pour une instance Vanilla, Fabric, Forge ou NeoForge, **Mod Clover** est désactivé par défaut.
+Tu peux l'activer à la création ou dans
 les réglages de l'instance, puis relancer le jeu. Le choix reste propre à cette instance,
 y compris si plusieurs instances partagent le même dossier.
 

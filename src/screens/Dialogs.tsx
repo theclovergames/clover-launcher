@@ -13,14 +13,14 @@ import type { NameAvailability, NameChange } from "@/lib/api";
 import { primaryButton, secondaryButton } from "@/lib/buttons";
 import { CHAT_RULES, RULES_URL } from "@/lib/chat-rules";
 import { ownedCapeText } from "@/lib/capes";
-import { headUrl } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
 import { codePoints, GROUP_MEMBERS_MAX, GROUP_NAME_MAX } from "@/lib/messages";
 import { modpackOptions } from "@/lib/game-versions";
 import { cn } from "@/lib/utils";
 import type { Cape, GroupMember, ModpackLoader, ModpackSelection, ModpackVersion, SkinModel } from "@/types";
 
 const content = "mc-frame gap-5 border-[var(--mc-outline)] bg-card p-6 ring-0 sm:max-w-[560px]";
-const footer = "-mx-6 -mb-6 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4";
+const footer = "-mx-6 -mb-6 rounded-b-[6px] border-border bg-background px-6 py-4";
 
 export function CrashDialog(props: {
   open: boolean;
@@ -43,7 +43,7 @@ export function CrashDialog(props: {
             Le jeu s'est fermé avec le code {props.exitCode ?? "inconnu"}. Si ça recommence, partage le journal et envoie le lien au support sur le Discord.
           </DialogDescription>
         </DialogHeader>
-        <pre className="max-h-44 overflow-auto rounded-md border border-border bg-[#0c0b09] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#cfc8b8] select-text">
+        <pre className="max-h-44 overflow-auto rounded-md border border-border bg-sunken p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground select-text">
           {props.logTail}
         </pre>
         <DialogFooter className={footer}>
@@ -151,7 +151,7 @@ const COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
 type RuleState = "pending" | "checking" | "ok" | "error";
 const RULE_ICON = { pending: Circle, checking: Spinner, ok: Check, error: X };
-const RULE_TONE = { pending: "text-muted-foreground", checking: "text-muted-foreground", ok: "text-primary", error: "text-destructive" };
+const RULE_TONE = { pending: "text-muted-foreground", checking: "text-muted-foreground", ok: "text-primary", error: "text-error" };
 
 /** Changement de pseudo Java du compte actif, depuis le menu du compte. */
 export function NameDialog(props: {
@@ -306,7 +306,7 @@ export function NameDialog(props: {
               })}
             </ul>
             {error && (
-              <p role="alert" className="text-[12px] text-destructive">
+              <p role="alert" className="text-[12px] text-error">
                 {error}
               </p>
             )}
@@ -385,7 +385,7 @@ export function ChatRulesDialog({ open, onAccept, onClose }: { open: boolean; on
           <span>J'ai lu ces règles et je les respecterai.</span>
         </label>
         {error && (
-          <p role="alert" className="text-[13px] text-destructive">
+          <p role="alert" className="text-[13px] text-error">
             {error}
           </p>
         )}
@@ -595,7 +595,7 @@ export function ReportDialog(props: {
             />
           </label>
           {error && (
-            <p role="alert" className="text-[12px] text-destructive">
+            <p role="alert" className="text-[12px] text-error">
               {error}
             </p>
           )}
@@ -723,7 +723,7 @@ export function GroupDialog(props: {
                     <li key={friend.uuid}>
                       <label className={cn("flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[13px]", full ? "opacity-50" : "cursor-pointer hover:bg-white/[0.04]")}>
                         <input type="checkbox" checked={checked} disabled={full || saving} onChange={() => toggle(friend.uuid)} className="size-4 accent-[var(--primary)]" />
-                        <img src={headUrl(friend.name)} alt="" width={24} height={24} draggable={false} className="pixelated size-6 shrink-0 rounded-[3px]" />
+                        <NetworkHead name={friend.name} size={24} />
                         <span className="min-w-0 truncate font-semibold">{friend.name}</span>
                       </label>
                     </li>
@@ -737,7 +737,7 @@ export function GroupDialog(props: {
             )}
           </div>
           {error && (
-            <p role="alert" className="text-[12px] text-destructive">
+            <p role="alert" className="text-[12px] text-error">
               {error}
             </p>
           )}

@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Check, ChevronRight, Plus, Settings2, TriangleAlert } from "lucide-react";
+import { Check, ChevronRight, ChevronUp, Plus, Settings2 } from "lucide-react";
 import { useId, useState } from "react";
 
 import { InstanceArt } from "@/components/InstanceArt";
@@ -20,8 +20,6 @@ type Props = {
   onManage: () => void;
   /** Ouvert d'office (planche des maquettes). */
   defaultOpen?: boolean;
-  /** Dalle réduite, à côté du bouton « Jouer » compact de l'accueil. */
-  compact?: boolean;
   /** Accueil : les modes de Clover Games et les autres serveurs déjà rejoints, au-dessus des instances. */
   games?: Games;
 };
@@ -41,12 +39,12 @@ type Games = {
 type View = "modes" | "instances";
 
 /**
- * Petite dalle à droite du bouton « Jouer ». À l'accueil, deux onglets : les modes et les autres
+ * Chevron du bouton « Jouer ». À l'accueil, deux onglets : les modes et les autres
  * serveurs à lancer d'un clic, puis les instances (celle lancée est écrite sous « Jouer »). Seule
  * une instance Clover rejoint le serveur ; les autres ouvrent le menu du jeu et le disent. La
  * flèche d'une ligne ouvre la page de son instance.
  */
-export function VersionPicker({ instances, selected, onSelect, onOpen, onCreate, onManage, defaultOpen, compact = false, games }: Props) {
+export function VersionPicker({ instances, selected, onSelect, onOpen, onCreate, onManage, defaultOpen, games }: Props) {
   const current = instances.find((entry) => entry.id === selected) ?? instances[0];
   // Une instance personnelle choisie : on vient sûrement en changer, le menu s'ouvre sur les instances.
   const initialView: View = games && (!current || forClover(current)) ? "modes" : "instances";
@@ -70,15 +68,10 @@ export function VersionPicker({ instances, selected, onSelect, onOpen, onCreate,
         <button
           type="button"
           aria-label={`${games ? "Modes, serveurs et instances" : "Changer d'instance"}${current ? `. Instance : ${current.name}` : ""}`}
-          title={games ? "Modes et instances" : "Changer d'instance"}
-          className={cn("play-slab shrink-0 bg-none [background:linear-gradient(180deg,#5b5346,#3e382e)] text-white data-[state=open]:brightness-90", compact ? "h-16 w-14" : "h-[84px] w-[72px]")}
+          title={games ? "Modes, serveurs et instances" : "Changer d'instance"}
+          className="play-picker relative grid w-14 shrink-0 place-items-center"
         >
-          <ArrowLeftRight className={compact ? "size-6" : "size-7"} strokeWidth={2.5} aria-hidden />
-          {current && !forClover(current) && (
-            <span className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border-2 border-[var(--mc-outline)] bg-accent text-accent-foreground">
-              <TriangleAlert className="size-3.5" strokeWidth={2.75} aria-label="Ne rejoint pas Clover Games" />
-            </span>
-          )}
+          <ChevronUp className={cn("size-6", open && "rotate-180")} strokeWidth={2.75} aria-hidden />
         </button>
       </PopoverTrigger>
 
@@ -121,7 +114,7 @@ export function VersionPicker({ instances, selected, onSelect, onOpen, onCreate,
               {instances.map((entry) => {
                 const active = entry.id === current?.id;
                 return (
-                  <li key={entry.id} className={cn("flex items-center rounded-md transition-colors hover:bg-secondary", active && "bg-[#221e18]")}>
+                  <li key={entry.id} className={cn("flex items-center rounded-md transition-colors hover:bg-secondary", active && "bg-selection")}>
                     <button
                       type="button"
                       role="radio"

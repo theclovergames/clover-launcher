@@ -32,6 +32,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { type FormEvent, type KeyboardEvent, type ReactNode, type UIEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { usePageVisible } from "@/components/PageLayer";
 import { EmojiPanel, EmojiPicker } from "@/components/EmojiPicker";
 import { EmptyState } from "@/components/EmptyState";
 import { CONTEXT, type ConversationActions, ConversationMenuItems, DROPDOWN, type MenuParts, RightClickMenu, useFriendActions } from "@/components/FriendMenu";
@@ -49,7 +50,8 @@ import { AVAILABILITIES, type ChosenStatus, shownStatus } from "@/lib/availabili
 import { countBadge, primaryButton, secondaryButton } from "@/lib/buttons";
 import { CHAT_RULES_VERSION } from "@/lib/chat-rules";
 import { QUICK_REACTIONS } from "@/lib/emojis";
-import { findMode, headUrl, joinableMode, presence } from "@/lib/friends";
+import { NetworkHead } from "@/components/PlayerHead";
+import { findMode, joinableMode, presence } from "@/lib/friends";
 import {
   BODY_MAX,
   canEdit,
@@ -194,6 +196,7 @@ function scrollWithin(box: HTMLElement, target: HTMLElement, align: "start" | "c
  * `visible` (même derrière une autre fenêtre) suffit pour la relever.
  */
 function useWindowState() {
+  const visiblePage = usePageVisible();
   const read = () => ({ active: windowActive(), visible: !document.hidden });
   const [state, setState] = useState(read);
   useEffect(() => {
@@ -210,7 +213,7 @@ function useWindowState() {
       document.removeEventListener("visibilitychange", update);
     };
   }, []);
-  return state;
+  return visiblePage ? state : { active: false, visible: false };
 }
 
 function Skeleton({ className }: { className?: string }) {
@@ -222,7 +225,7 @@ function FriendHead({ friend, size }: { friend: ChatFriend; size: number }) {
   const shown = shownStatus(friend);
   return (
     <span className="relative shrink-0">
-      <img src={headUrl(friend.name)} alt="" width={size} height={size} draggable={false} style={{ width: size, height: size }} className={cn("pixelated rounded-[4px]", !shown && "opacity-60 grayscale-[35%]")} />
+      <NetworkHead name={friend.name} size={size} className={!shown ? "opacity-60 grayscale-[35%]" : undefined} />
       <StatusDot availability={shown} />
     </span>
   );
@@ -311,7 +314,7 @@ function GroupAvatar({ members, size }: { members: GroupMember[]; size: number }
   const [front, back] = members;
   const head = Math.round(size * 0.7);
   const image = (member: GroupMember, className: string) => (
-    <img src={headUrl(member.name)} alt="" width={head} height={head} draggable={false} style={{ width: head, height: head }} className={cn("pixelated absolute rounded-[4px]", className)} />
+    <NetworkHead name={member.name} size={head} className={cn("absolute", className)} />
   );
   return (
     <span aria-hidden className="relative shrink-0" style={{ width: size, height: size }}>
@@ -412,7 +415,7 @@ function FriendRequests({ requests, busy, onAnswer, onOpenPlayer }: { requests: 
       }
     >
       <li className="flex items-center gap-3 rounded-lg px-2.5 py-2">
-        <img src={headUrl(request.name)} alt="" width={36} height={36} draggable={false} className="pixelated size-9 shrink-0 rounded-[4px]" />
+        <NetworkHead name={request.name} size={36} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <button type="button" onClick={() => onOpenPlayer(request.name)} title={`Voir le profil de ${request.name}`} className="truncate text-left text-[13px] font-bold underline-offset-2 hover:underline">
             {request.name}
@@ -438,7 +441,7 @@ function FriendRequests({ requests, busy, onAnswer, onOpenPlayer }: { requests: 
   );
   return (
     <section aria-labelledby="friend-requests" className="mb-2 border-b border-border pb-2">
-      <h2 id="friend-requests" className="flex items-center gap-2 px-2.5 pt-1 pb-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+      <h2 id="friend-requests" className="flex items-center gap-2 px-2.5 py-1 font-display text-lg">
         Demandes d'amis
         {requests.incoming.length > 0 && <span className={cn(countBadge, "normal-case")}>{requests.incoming.length}</span>}
       </h2>
@@ -454,13 +457,13 @@ function FriendRequests({ requests, busy, onAnswer, onOpenPlayer }: { requests: 
 function BlockedPlayers({ players, busy, onUnblock, onOpenPlayer }: { players: BlockedPlayer[]; busy: string | null; onUnblock: (player: BlockedPlayer) => void; onOpenPlayer: (name: string) => void }) {
   return (
     <section aria-labelledby="blocked-players" className="mt-2 border-t border-border pt-2">
-      <h2 id="blocked-players" className="px-2.5 pt-1 pb-1 text-[11px] font-bold tracking-wide text-muted-foreground uppercase">
+      <h2 id="blocked-players" className="px-2.5 py-1 font-display text-lg">
         Joueurs bloqués
       </h2>
       <ul className="flex flex-col gap-0.5">
         {players.map((player) => (
           <li key={player.uuid} className="flex items-center gap-3 rounded-lg px-2.5 py-2">
-            <img src={headUrl(player.name)} alt="" width={36} height={36} draggable={false} className="pixelated size-9 shrink-0 rounded-[4px] opacity-60 grayscale-[35%]" />
+            <NetworkHead name={player.name} size={36} className="opacity-60 grayscale-[35%]" />
             <button type="button" onClick={() => onOpenPlayer(player.name)} title={`Voir le profil de ${player.name}`} className="min-w-0 flex-1 truncate text-left text-[13px] font-bold underline-offset-2 hover:underline">
               {player.name}
             </button>
@@ -576,10 +579,10 @@ function ConversationList({
   const requests = inbox?.requests ?? { incoming: [], outgoing: [] };
   const showRequests = view === "all" && !query.trim() && requests.incoming.length + requests.outgoing.length > 0;
   return (
-    <aside aria-label="Conversations" className="flex w-[clamp(260px,32%,340px)] shrink-0 flex-col border-r border-border">
-      <div className="flex flex-col gap-3 px-4 pt-6 pb-3">
+    <aside aria-label="Conversations" className="flex w-[clamp(260px,32%,340px)] shrink-0 flex-col border-r border-border bg-sunken/50">
+      <div className="flex flex-col gap-3 px-4 pt-(--page-y) pb-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-[28px] leading-none">Messages</h1>
+          <h1 className="page-title">Messages</h1>
           <div className="flex items-center gap-1">
             <button type="button" onClick={onNewGroup} aria-label="Nouveau groupe" title="Nouveau groupe" className={ICON_BUTTON}>
               <UsersRound className="size-5" aria-hidden />
@@ -596,7 +599,7 @@ function ConversationList({
           value={view}
           onChange={setView}
         />
-        <SearchField label="Chercher un ami ou un groupe" placeholder="Chercher un ami ou un groupe" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <SearchField label="Chercher un ami ou un groupe" placeholder="Ami ou groupe…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {showRequests && <FriendRequests requests={requests} busy={requestBusy} onAnswer={onAnswer} onOpenPlayer={onOpenPlayer} />}
@@ -918,7 +921,7 @@ function MessageRow(props: {
 
   return (
     <li id={message ? `message-${message.id}` : undefined} className={cn("group/message flex items-end gap-2", mine && "flex-row-reverse", runStart ? "mt-3" : "mt-0.5")}>
-      {!mine && <span className="w-7 shrink-0">{runEnd && <img src={headUrl(friend.name)} alt="" width={28} height={28} draggable={false} className="pixelated size-7 rounded-[4px]" />}</span>}
+      {!mine && <span className="w-7 shrink-0">{runEnd && <NetworkHead name={friend.name} size={28} />}</span>}
       <div className={cn("flex max-w-[min(72%,540px)] min-w-0 flex-col gap-1", mine ? "items-end" : "items-start")}>
         {props.author && runStart && <span className="truncate px-1 text-[11px] font-bold text-muted-foreground">{props.author}</span>}
         <div className={cn("flex max-w-full min-w-0 items-center gap-1", mine && "flex-row-reverse")}>
@@ -1001,7 +1004,7 @@ function MessageRow(props: {
             {pending ? (
               failed ? (
                 <>
-                  <span className="flex items-center gap-1 font-semibold text-destructive">
+                  <span className="flex items-center gap-1 font-semibold text-error">
                     <CircleAlert className="size-3" aria-hidden />
                     Non envoyé{pending.error ? ` : ${pending.error}` : ""}
                   </span>
@@ -1662,7 +1665,7 @@ function ThreadPane(props: {
               className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[14px] leading-snug text-foreground outline-none select-text placeholder:text-muted-foreground/70"
             />
             {length >= COUNTER_FROM && (
-              <span className={cn("shrink-0 self-center px-1 font-pixel text-[11px]", tooLong ? "text-destructive" : "text-muted-foreground")}>
+              <span className={cn("shrink-0 self-center px-1 font-pixel text-[11px]", tooLong ? "text-error" : "text-muted-foreground")}>
                 {length}/{BODY_MAX}
               </span>
             )}
@@ -1676,7 +1679,7 @@ function ThreadPane(props: {
               {saving ? <Spinner className="size-4" aria-hidden /> : <SendHorizontal className="size-4" aria-hidden />}
             </button>
           </div>
-          <p id="messages-composer-help" className={cn("px-1 text-[11px]", composeError || tooLong ? "text-destructive" : "text-muted-foreground")} role={composeError ? "alert" : undefined}>
+          <p id="messages-composer-help" className={cn("px-1 text-[11px]", composeError || tooLong ? "text-error" : "text-muted-foreground")} role={composeError ? "alert" : undefined}>
             {composeError ??
               (tooLong ? (
                 `Message trop long : ${BODY_MAX} caractères au plus.`
@@ -1758,7 +1761,7 @@ function GroupMembers(props: { group: Group; meUuid: string; actions: GroupActio
             return (
               <li key={member.uuid} className="flex items-center gap-2 rounded-md px-1 py-1 hover:bg-white/[0.04]">
                 <button type="button" onClick={closing(() => props.onOpenPlayer(member.name))} title={`Voir le profil de ${member.name}`} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
-                  <img src={headUrl(member.name)} alt="" width={28} height={28} draggable={false} className="pixelated size-7 shrink-0 rounded-[4px]" />
+                  <NetworkHead name={member.name} size={28} />
                   <span className="min-w-0 truncate text-[13px] font-semibold">
                     {member.name}
                     {me && <span className="font-normal text-muted-foreground"> (toi)</span>}
@@ -1771,7 +1774,7 @@ function GroupMembers(props: { group: Group; meUuid: string; actions: GroupActio
                     onClick={closing(() => props.onRemove(member))}
                     aria-label={`Retirer ${member.name} du groupe`}
                     title="Retirer du groupe"
-                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-destructive"
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-error"
                   >
                     <UserMinus className="size-4" aria-hidden />
                   </button>
@@ -1791,7 +1794,7 @@ function GroupMembers(props: { group: Group; meUuid: string; actions: GroupActio
             Notifications
             <Switch id={`group-${group.id}-notifications`} checked={!group.muted} onCheckedChange={actions.onMute} />
           </label>
-          <button type="button" onClick={closing(actions.onLeave)} className="flex items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/10">
+          <button type="button" onClick={closing(actions.onLeave)} className="flex items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] font-semibold text-error transition-colors hover:bg-destructive/10">
             <LogOut className="size-4" aria-hidden />
             Quitter le groupe
           </button>
@@ -2188,7 +2191,7 @@ function GroupPane(props: {
               className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-[14px] leading-snug text-foreground outline-none select-text placeholder:text-muted-foreground/70"
             />
             {length >= COUNTER_FROM && (
-              <span className={cn("shrink-0 self-center px-1 font-pixel text-[11px]", tooLong ? "text-destructive" : "text-muted-foreground")}>
+              <span className={cn("shrink-0 self-center px-1 font-pixel text-[11px]", tooLong ? "text-error" : "text-muted-foreground")}>
                 {length}/{BODY_MAX}
               </span>
             )}
@@ -2202,7 +2205,7 @@ function GroupPane(props: {
               <SendHorizontal className="size-4" aria-hidden />
             </button>
           </div>
-          <p id="messages-composer-help" className={cn("px-1 text-[11px]", tooLong ? "text-destructive" : "text-muted-foreground")}>
+          <p id="messages-composer-help" className={cn("px-1 text-[11px]", tooLong ? "text-error" : "text-muted-foreground")}>
             {tooLong ? `Message trop long : ${BODY_MAX} caractères au plus.` : "Entrée pour envoyer, Maj+Entrée pour aller à la ligne."}
           </p>
         </form>
@@ -2304,7 +2307,9 @@ export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inbo
       void loadBlocked();
     },
   });
+  const visiblePage = usePageVisible();
   useEffect(() => {
+    if (!visiblePage) return;
     let cancelled = false;
     let timer = 0;
     let running = false;
@@ -2328,7 +2333,7 @@ export function MessagesScreen({ friend, onOpen, group, onOpenGroup, inbox, inbo
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [refreshInbox]);
+  }, [refreshInbox, visiblePage]);
 
   const answer = async (request: FriendRequest, action: RequestAction) => {
     setRequestBusy(request.uuid);

@@ -1,10 +1,14 @@
-import { type ComponentProps, type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SkinViewer as Viewer } from "skinview3d";
 import { type Intersection, MathUtils, type Mesh, type MeshStandardMaterial, type Object3D, Plane, Quaternion, Raycaster, Vector2, Vector3 } from "three";
 
 import { cursorPosition, type Gaze, type HitZone, MoodAnimation } from "@/components/SkinMoods";
+import { usePageVisible } from "@/components/PageLayer";
+import { dragLimits } from "@/lib/avatar-drag";
+import { desktopAvatar } from "@/lib/desktop-avatar";
 import { reducedMotion } from "@/lib/appearance";
 import { attachSkinClick } from "@/lib/skin-click";
+import { type PreviewAction, previewTurn } from "@/lib/skin-preview";
 import type { SkinLook } from "@/types";
 
 /** Durée de la teinte rouge, celle du hurtTime de Minecraft (10 ticks). */
@@ -39,7 +43,7 @@ const TURN_S = 0.22;
 const UP = new Vector3(0, 1, 0);
 
 /** Personnage occupé par un coup ou une prise : l'autre geste attend. */
-type Busy = { busy: boolean };
+type Interaction = { busy: boolean; turn: number };
 
 const arc = (p: number) => 4 * p * (1 - p);
 const smoothstep = (p: number) => p * p * (3 - 2 * p);
@@ -53,39 +57,51 @@ function recoil(t: number) {
   return { push: PUSH * push, hop, lean };
 }
 
+function subscribeMotion(change: () => void) {
+  const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+  preference.addEventListener("change", change);
+  return () => preference.removeEventListener("change", change);
+}
+
 /**
- * Aperçu 3D du skin. On le fait seulement tourner sur lui-même en glissant de côté, sur lui comme à
- * côté, et il revient de face une fois relâché (sauf `recenter` à faux) : ni inclinaison, ni zoom, ni déplacement ; glisser vers le haut ou le bas l'attrape pour le
- * soulever. Il change d'humeur quand on ne touche plus
- * au launcher et suit le curseur des yeux tant qu'on s'en sert (`SkinMoods`), et un clic sur le personnage le frappe comme en jeu. Immobile si le système
- * demande moins d'animations : le coup n'est alors qu'une teinte rouge, sans recul.
+ * Un glissement horizontal fait tourner le personnage. Il revient de face au relâchement
+ * sauf si `recenter` est désactivé. Quand les animations sont actives, il suit le curseur
+ * du regard et change d’humeur au repos. Hors accueil, on peut aussi le soulever par
+ * glissement vertical ou le frapper d’un clic.
  */
 export function SkinViewer({
   look,
-  width,
-  height,
+  width = 1,
+  height = 1,
+  home,
   animate = true,
+  desktopDrag = false,
   elytra = false,
+  preview,
   recenter = true,
-  onEmptyClick,
   label = "Aperçu 3D de ton skin",
 }: {
   look: SkinLook;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
+  home?: { sky: RefObject<HTMLDivElement | null>; onUnavailable: (failed: boolean) => void };
   animate?: boolean;
+  desktopDrag?: boolean;
   /** Élytres à la place de la cape (même texture). */
   elytra?: boolean;
+  preview?: PreviewAction;
   /** Revient de face une fois relâché ; sinon il garde l'angle donné (page Skins, pour voir le dos). */
   recenter?: boolean;
-  /** Clic dans une zone transparente : laisse l'écran interagir avec son décor. */
-  onEmptyClick?: (event: MouseEvent) => void;
   label?: string;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const instance = useRef<Viewer | null>(null);
-  /** Lu à la fin du chargement de la cape, qui peut arriver après une bascule. */
-  const equipment = useRef<"cape" | "elytra">("cape");
+  const [scene, setScene] = useState<{ viewer: Viewer; moods: MoodAnimation | null } | null>(null);
+  const sky = home?.sky;
+  const onUnavailable = home?.onUnavailable;
+  const isHome = !!home;
+  const enabled = !!look.texture;
+  const visible = usePageVisible();
+  const reduced = useSyncExternalStore(subscribeMotion, reducedMotion);
   /**
    * Apparition de l'aperçu : le bonjour n'a lieu qu'à ce moment, pas à chaque skin essayé. Une
    * fenêtre d'une seconde plutôt qu'un drapeau, l'effet étant joué deux fois en mode strict.
@@ -93,71 +109,201 @@ export function SkinViewer({
   const appeared = useRef<number | null>(null);
   /** Endormi : où naissent les « zzZ », en pixels de l'aperçu. */
   const [sleep, setSleep] = useState<{ x: number; y: number } | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
+  // L'angle courant et la pose survivent au changement de texture et de taille de la colonne.
   useEffect(() => {
-    if (!canvas.current || !look.texture) return;
-    const viewer = new Viewer({
-      canvas: canvas.current,
-      width,
-      height,
-      skin: look.texture,
-      model: look.model === "slim" ? "slim" : "default",
-      zoom: 0.82,
-      fov: 40,
-    });
-    // Montrée seulement une fois chargée : skinview3d remettrait sinon la cape par-dessus des élytres choisies entre-temps.
-    if (look.cape?.texture) void viewer.loadCape(look.cape.texture, { makeVisible: false }).then(() => (viewer.playerObject.backEquipment = equipment.current));
-    instance.current = viewer;
+    if (!canvas.current || !enabled) return;
+    let viewer: Viewer;
+    try {
+      viewer = new Viewer({
+        canvas: canvas.current,
+        zoom: 0.82,
+        fov: 40,
+        renderPaused: isHome,
+        enableControls: !isHome,
+        pixelRatio: isHome ? Math.min(window.devicePixelRatio, 1.5) : undefined,
+      });
+    } catch (error) {
+      if (!onUnavailable) throw error;
+      onUnavailable(true);
+      return;
+    }
     viewer.controls.enableZoom = false;
     viewer.controls.enablePan = false;
     viewer.controls.minPolarAngle = Math.PI / 2;
     viewer.controls.maxPolarAngle = Math.PI / 2;
-    const reduced = reducedMotion();
     const motion = animate && !reduced;
     // Animé, il part de trois quarts puis suit le curseur ; figé, il reste presque de face, un peu tourné vers la gauche.
     viewer.playerObject.rotation.y = motion ? -0.45 : 0.3;
     appeared.current ??= performance.now();
-    const moods = motion ? new MoodAnimation({ greet: performance.now() - appeared.current < 1000 }) : null;
+    const moods = motion ? new MoodAnimation({ greet: !isHome && performance.now() - appeared.current < 1000 }) : null;
     viewer.animation = moods;
-    const state: Busy = { busy: false };
-    // Figé, il ne réagit pas aux coups : ni recul ni teinte rouge.
-    const detachHit = moods || onEmptyClick ? attachHit(viewer, canvas.current, state, moods, onEmptyClick) : () => {};
-    const detachGrab = moods ? attachGrab(viewer, canvas.current, moods, state) : () => {};
+    setScene({ viewer, moods });
+    const state: Interaction = { busy: false, turn: 0 };
+    let resize: ResizeObserver | undefined;
+    let turnPlayer: ((angle: number) => void) | undefined;
+    const redraw = () => {
+      if (!viewer.disposed && viewer.renderPaused) viewer.render();
+    };
+    const slot = sky?.current;
+    if (slot) {
+      const fit = () => {
+        const { clientWidth: w, clientHeight: h } = slot;
+        if (!w || !h) return;
+        viewer.zoom = Math.min(0.9, 1.24 * w / h);
+        viewer.setSize(w, h);
+        redraw();
+      };
+      viewer.globalLight.intensity = 2.45;
+      viewer.cameraLight.decay = 0;
+      viewer.cameraLight.intensity = 0.74;
+      viewer.cameraLight.position.set(12, 24, 0);
+      viewer.controls.minPolarAngle = viewer.controls.maxPolarAngle = Math.PI / 2 - 0.12;
+      viewer.controls.update();
+      // SkinMoods réinitialise la pose à chaque image. Le glissement s’ajoute à la pose de trois quarts.
+      const pose = () => {
+        viewer.playerObject.rotation.y = 0.42;
+        viewer.playerWrapper.rotation.y += state.turn;
+        const { leftLeg, rightLeg } = viewer.playerObject.skin;
+        leftLeg.rotation.x -= 0.09;
+        rightLeg.rotation.x += 0.09;
+      };
+      if (moods) moods.addAnimation(pose);
+      else pose();
+      turnPlayer = (angle) => {
+        state.turn = angle;
+        if (!moods) {
+          viewer.playerWrapper.rotation.y = angle;
+          redraw();
+        }
+      };
+      fit();
+      resize = new ResizeObserver(fit);
+      resize.observe(slot);
+      viewer.canvas.addEventListener("webglcontextrestored", redraw);
+    }
+    // À l’accueil, le clic simple et le glissement vertical ne déclenchent aucun geste.
+    const detachHit = moods && !isHome ? attachHit(viewer, canvas.current, state, moods) : () => {};
+    const detachGrab = moods && !isHome ? attachGrab(viewer, canvas.current, moods, state, desktopDrag) : () => {};
     // Même figé, il revient de face en douceur ; d'un coup seulement si les animations sont réduites.
-    const detachRecenter = recenter ? attachRecenter(viewer, canvas.current, !reduced) : () => {};
-    moods?.follow(gazeAt(viewer, canvas.current, state));
+    const detachRotation = attachRotation(viewer, canvas.current, !reduced, recenter, turnPlayer);
+    moods?.follow(gazeAt(viewer, canvas.current, state, isHome ? 0.45 : 1.1));
     // Les « zzZ » partent du haut de la tête une fois qu'elle est tombée (la pose se fond en 0,9 s).
     let dozing = 0;
     moods?.onSleep((asleep) => {
       window.clearTimeout(dozing);
       if (!asleep) return setSleep(null);
-      dozing = window.setTimeout(() => setSleep(headTop(viewer, width, height)), 1000);
+      dozing = window.setTimeout(() => setSleep(headTop(viewer, viewer.width, viewer.height)), 1000);
     });
     return () => {
       window.clearTimeout(dozing);
       setSleep(null);
-      instance.current = null;
-      detachRecenter();
+      setScene(null);
+      detachRotation();
       detachGrab();
       detachHit();
+      resize?.disconnect();
+      viewer.canvas.removeEventListener("webglcontextrestored", redraw);
+      viewer.composer.dispose();
+      viewer.fxaaPass.material.dispose();
+      // React peut remonter le rendu sur le même canvas. WebKit refuse les textures 3D
+      // temporaires du prochain rendu si le retournement des textures 2D reste actif.
+      const gl = viewer.renderer.getContext();
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       viewer.dispose();
     };
-  }, [look.texture, look.model, look.cape?.texture, width, height, animate, recenter, onEmptyClick]);
+  }, [enabled, animate, desktopDrag, recenter, isHome, sky, reduced, onUnavailable]);
 
-  // Bascule sans recréer l'aperçu ; `backEquipment` reste nul tant que la cape n'est pas chargée.
+  useEffect(() => {
+    if (!scene || !isHome || scene.viewer.disposed) return;
+    const sync = () => {
+      scene.viewer.renderPaused = !visible || document.hidden || !scene.moods;
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => document.removeEventListener("visibilitychange", sync);
+  }, [scene, isHome, visible]);
+
+  useEffect(() => {
+    if (isHome || !scene || scene.viewer.disposed || canvas.current?.parentElement === document.body) return;
+    scene.viewer.setSize(width, height);
+    if (scene.viewer.playerObject.skin.visible) scene.viewer.render();
+  }, [scene, width, height, isHome]);
+
+  // WebKit suspend parfois la boucle avant la première image. Dessiner dès le chargement.
+  useEffect(() => {
+    if (!scene || scene.viewer.disposed || !look.texture) return;
+    const { viewer } = scene;
+    setUnavailable(false);
+    return loadTexture(look.texture, (image) => {
+      viewer.loadSkin(image, { model: look.model === "slim" ? "slim" : "default" });
+      viewer.render();
+    }, () => {
+      viewer.loadSkin(null);
+      viewer.render();
+      setUnavailable(true);
+    });
+  }, [scene, look.texture, look.model]);
+
+  const capeTexture = look.cape?.texture;
+  const equipment = useRef<"cape" | "elytra">("cape");
+  useEffect(() => {
+    if (!scene || scene.viewer.disposed) return;
+    const { viewer } = scene;
+    const clear = () => {
+      viewer.loadCape(null);
+      if (viewer.playerObject.skin.visible) viewer.render();
+    };
+    if (!capeTexture) return clear();
+    return loadTexture(capeTexture, (image) => {
+      viewer.loadCape(image, { backEquipment: equipment.current });
+      if (viewer.playerObject.skin.visible) viewer.render();
+    }, clear);
+  }, [scene, capeTexture]);
+
   useEffect(() => {
     equipment.current = elytra ? "elytra" : "cape";
-    const player = instance.current?.playerObject;
-    if (player?.backEquipment) player.backEquipment = equipment.current;
-  }, [elytra]);
+    if (!scene || scene.viewer.disposed || !scene.viewer.playerObject.backEquipment) return;
+    scene.viewer.playerObject.backEquipment = equipment.current;
+    scene.viewer.render();
+  }, [scene, elytra]);
+
+  useEffect(() => {
+    if (!scene || scene.viewer.disposed || !preview) return;
+    const { viewer, moods } = scene;
+    const { camera, controls } = viewer;
+    const delta = previewTurn(preview.kind, viewer.playerObject.rotation.y, controls.getAzimuthalAngle());
+    const start = camera.position.clone().sub(controls.target);
+    const turn = (progress: number) => {
+      camera.position.copy(start).applyAxisAngle(UP, delta * progress).add(controls.target);
+    };
+    if (!moods || reducedMotion() || document.hidden) {
+      turn(1);
+      controls.update();
+      viewer.render();
+      return;
+    }
+    const stop = moods.present(preview.kind, turn);
+    // Le premier appui rend la main au joueur, y compris au milieu du demi-tour.
+    viewer.canvas.addEventListener("pointerdown", stop, { capture: true, once: true });
+    return () => {
+      viewer.canvas.removeEventListener("pointerdown", stop, { capture: true });
+      stop();
+    };
+  }, [scene, preview]);
 
   // La place reste réservée quand le personnage en sort (prise en main) ou que le skin est encore
   // inconnu. Le canvas est toujours rendu : React ne le retire jamais pendant qu'il est détaché.
   return (
-    <div className="relative" style={{ width, height }}>
-      <canvas ref={canvas} hidden={!look.texture} aria-label={label} className={onEmptyClick ? "pointer-events-auto block" : "block"} />
+    <div className={home ? "absolute inset-0" : "relative"} style={home ? undefined : { width, height }}>
+      <canvas ref={canvas} hidden={!enabled} aria-label={label} className={home ? "block cursor-grab active:cursor-grabbing" : "block"} />
+      {unavailable && look.texture && (
+        <p role="status" className="absolute inset-x-0 top-1/2 rounded-md bg-black/70 p-2 text-center text-xs text-white">Impossible de charger le skin.</p>
+      )}
       {sleep && (
-        <span aria-hidden className="pointer-events-none absolute font-pixel leading-none text-white/85 [text-shadow:0_2px_0_rgb(0_0_0/0.45)]" style={{ left: sleep.x, top: sleep.y, fontSize: Math.max(12, Math.round(height * 0.035)) }}>
+        <span aria-hidden className="pointer-events-none absolute font-pixel leading-none text-white/85 [text-shadow:0_2px_0_rgb(0_0_0/0.45)]" style={{ left: sleep.x, top: sleep.y, fontSize: Math.max(12, Math.round((scene?.viewer.height ?? height) * 0.035)) }}>
           {["z", "z", "Z"].map((letter, index) => (
             <span key={index} className="sleep-z absolute bottom-0 left-0" style={{ animationDelay: `${index * 0.8}s`, fontSize: `${1 + index * 0.3}em` }}>
               {letter}
@@ -169,31 +315,22 @@ export function SkinViewer({
   );
 }
 
-/** Part vide du rendu sous les pieds ; il y en a environ 8 % au-dessus de la tête. */
-export const BELOW_FEET = 0.09;
-/** Pseudo à l'échelle du personnage, comme en jeu, lisible au plus petit palier. */
-export const nameSize = (height: number) => Math.max(16, Math.round(height * 0.042));
-/** Hauteur prise par le pseudo au-dessus du rendu : sa taille, ses 10 px de marges, moins le vide au-dessus de la tête qu'il occupe. */
-export const nameOverhang = (height: number) => nameSize(height) + 10 - Math.round(height * 0.08 - 6);
-
-/**
- * Le personnage debout, le même partout (accueil, Profil, Skins) : pseudo posé dans le vide
- * au-dessus de la tête, à quelques pixels des cheveux, et ombre sous les pieds. `children` se pose
- * sur le vide sous les pieds ; `style` place l'ensemble.
- */
-export function StandingSkin({ name, height, style, children, ...viewer }: Omit<ComponentProps<typeof SkinViewer>, "width"> & { name: string; style?: CSSProperties; children?: ReactNode }) {
-  return (
-    <div className="relative flex shrink-0 flex-col items-center" style={style}>
-      {name && (
-        <p className="relative z-10 max-w-full truncate bg-black/40 px-2.5 pt-1.5 pb-1 font-pixel leading-none text-white" style={{ fontSize: nameSize(height), marginBottom: -Math.round(height * 0.08 - 6) }}>
-          {name}
-        </p>
-      )}
-      <div aria-hidden className="absolute left-1/2 h-4 w-24 -translate-x-1/2 rounded-[50%] bg-black/60 blur-[6px]" style={{ bottom: Math.round(height * BELOW_FEET) - 6 }} />
-      <SkinViewer {...viewer} width={Math.round(height * 0.78)} height={height} />
-      {children && <div className="absolute bottom-0 left-1/2 -translate-x-1/2">{children}</div>}
-    </div>
-  );
+/** Décoder avant de modifier le modèle. Une réponse tardive ne remplace jamais un choix plus récent. */
+function loadTexture(src: string, apply: (image: HTMLImageElement) => void, failed: () => void) {
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.onload = () => {
+    try {
+      apply(image);
+    } catch {
+      failed();
+    }
+  };
+  image.onerror = failed;
+  image.src = src;
+  return () => {
+    image.onload = image.onerror = null;
+  };
 }
 
 /** Coin haut de la tête, côté écran droit, en pixels de l'aperçu (`width` × `height`). */
@@ -202,26 +339,31 @@ function headTop(viewer: Viewer, width: number, height: number) {
   return { x: ((point.x + 1) / 2) * width, y: ((1 - point.y) / 2) * height };
 }
 
-/**
- * Toujours de face : relâché après l'avoir fait tourner (sur lui ou à côté), le personnage revient
- * en douceur à son angle de départ ; d'un coup si les animations sont réduites. Rend le nettoyage.
- */
-function attachRecenter(viewer: Viewer, canvas: HTMLCanvasElement, motion: boolean) {
+/** Sur l’accueil, le glissement fait pivoter uniquement le joueur. Les aperçus sans décor
+ * gardent les contrôles de caméra de skinview3d. Les deux reviennent par le chemin le plus court. */
+function attachRotation(viewer: Viewer, canvas: HTMLCanvasElement, motion: boolean, recenter: boolean, turnPlayer?: (angle: number) => void) {
+  if (!turnPlayer && !recenter) return () => {};
   const { camera, controls } = viewer;
   const azimuth = () => Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
   const origin = azimuth();
-  const rotate = (angle: number) => {
-    camera.position.sub(controls.target).applyAxisAngle(UP, angle).add(controls.target);
-    controls.update();
+  let turn = 0;
+  const rotate = (delta: number) => {
+    if (turnPlayer) {
+      turn = Math.atan2(Math.sin(turn + delta), Math.cos(turn + delta));
+      turnPlayer(turn);
+    } else {
+      camera.position.sub(controls.target).applyAxisAngle(UP, delta).add(controls.target);
+      controls.update();
+    }
   };
-  let held = false;
+  let pointer: number | null = null;
+  let x = 0;
   let frame = 0;
   let last = 0;
   const step = (now: number) => {
     const dt = Math.min(0.05, Math.max(0, now - last) / 1000);
     last = now;
-    // Par le plus court chemin, même après plusieurs tours.
-    const off = Math.atan2(Math.sin(azimuth() - origin), Math.cos(azimuth() - origin));
+    const off = turnPlayer ? turn : Math.atan2(Math.sin(azimuth() - origin), Math.cos(azimuth() - origin));
     if (!motion || Math.abs(off) < 0.002) {
       rotate(-off);
       frame = 0;
@@ -230,23 +372,38 @@ function attachRecenter(viewer: Viewer, canvas: HTMLCanvasElement, motion: boole
     rotate(-off * (1 - Math.exp(-7 * dt)));
     frame = requestAnimationFrame(step);
   };
-  const hold = () => {
-    held = true;
+  const hold = (event: PointerEvent) => {
+    if (pointer !== null || event.button !== 0) return;
+    pointer = event.pointerId;
+    x = event.clientX;
+    if (turnPlayer) canvas.setPointerCapture(pointer);
     cancelAnimationFrame(frame);
     frame = 0;
   };
-  const release = () => {
-    if (!held) return;
-    held = false;
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointer || !canvas.clientHeight) return;
+    rotate((2 * Math.PI * (event.clientX - x) * controls.rotateSpeed) / canvas.clientHeight);
+    x = event.clientX;
+  };
+  const release = (event: PointerEvent) => {
+    if (event.pointerId !== pointer) return;
+    pointer = null;
+    if (!recenter) return;
     last = performance.now();
     frame = requestAnimationFrame(step);
   };
   canvas.addEventListener("pointerdown", hold, { capture: true });
+  if (turnPlayer) {
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("lostpointercapture", release);
+  }
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
   return () => {
     cancelAnimationFrame(frame);
     canvas.removeEventListener("pointerdown", hold, { capture: true });
+    canvas.removeEventListener("pointermove", move);
+    canvas.removeEventListener("lostpointercapture", release);
     window.removeEventListener("pointerup", release);
     window.removeEventListener("pointercancel", release);
   };
@@ -258,7 +415,7 @@ function attachRecenter(viewer: Viewer, canvas: HTMLCanvasElement, motion: boole
  * corps au repos : `SkinMoods` le fait pivoter quand le cou ne suffit plus. Rien pendant un coup ou une
  * prise, ni si le curseur est hors de la fenêtre ou la caméra passée derrière lui.
  */
-function gazeAt(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy): Gaze {
+function gazeAt(viewer: Viewer, canvas: HTMLCanvasElement, state: Interaction, maxPitch: number): Gaze {
   const { camera, playerWrapper } = viewer;
   const { skin } = viewer.playerObject;
   const raycaster = new Raycaster();
@@ -269,7 +426,7 @@ function gazeAt(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy): Gaze {
   const target = new Vector3();
   const glass = new Plane();
   // Le cou est sur l'axe du pivot : la rotation du corps s'ajoute telle quelle.
-  const yawOf = (local: Vector3) => Math.atan2(local.x, local.z) + playerWrapper.rotation.y;
+  const yawOf = (local: Vector3) => Math.atan2(local.x, local.z) + playerWrapper.rotation.y - state.turn;
   return () => {
     const cursor = cursorPosition();
     if (!cursor || state.busy || !canvas.isConnected) return null;
@@ -286,7 +443,7 @@ function gazeAt(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy): Gaze {
     if (!raycaster.ray.intersectPlane(glass, target)) return null;
     skin.worldToLocal(target);
     // Depuis les yeux, 4 pixels au-dessus du cou.
-    return { yaw: yawOf(target), pitch: MathUtils.clamp(Math.atan2(skin.head.position.y + 4 - target.y, Math.hypot(target.x, target.z)), -1.1, 1.1), near };
+    return { yaw: yawOf(target), pitch: MathUtils.clamp(Math.atan2(skin.head.position.y + 4 - target.y, Math.hypot(target.x, target.z)), -maxPitch, maxPitch), near };
   };
 }
 
@@ -296,7 +453,7 @@ function gazeAt(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy): Gaze {
  * le fait réagir selon la partie touchée (tête, torse, bras, jambe) : saut, rebond à l'atterrissage, puis
  * retour à sa place à pied. Comme en jeu, un coup pendant le précédent ne compte pas. Rend le nettoyage.
  */
-function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy, moods: MoodAnimation | null, onEmptyClick?: (event: MouseEvent) => void) {
+function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Interaction, moods: MoodAnimation) {
   const player = viewer.playerObject;
   const materials = new Set<MeshStandardMaterial>();
   player.traverse((object) => {
@@ -324,13 +481,13 @@ function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy, moods
     // Penché depuis les pieds, pas depuis l'origine du modèle.
     shift.copy(FEET).applyQuaternion(tilt).sub(FEET);
     player.position.copy(dir).multiplyScalar(push).sub(shift).setY(hop - shift.y);
-    if (t >= LAND_MS) moods?.walk((PUSH - push) * STRIDE_PER_UNIT);
+    if (t >= LAND_MS) moods.walk((PUSH - push) * STRIDE_PER_UNIT);
   };
   const step = (now: number) => {
     const t = now - start;
     tint(t < HURT_MS);
     if (t >= KNOCKBACK_MS) {
-      moods?.walk(null);
+      moods.walk(null);
       player.position.set(0, 0, 0);
       player.quaternion.copy(base);
       frame = 0;
@@ -341,12 +498,13 @@ function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy, moods
     frame = requestAnimationFrame(step);
   };
   const strike = (point: Vector3, zone: HitZone) => {
-    if (frame || state.busy || !moods) return;
+    if (frame || state.busy) return;
     state.busy = true;
     dir.copy(viewer.camera.position).setY(0).normalize().negate();
     // Droite de l'écran au sol ; un coup sur le flanc droit pousse vers la gauche.
     side.set(-dir.z, 0, dir.x);
-    const across = MathUtils.clamp(point.dot(side) / 6, -1, 1);
+    const offset = point.clone().sub(player.getWorldPosition(new Vector3()));
+    const across = MathUtils.clamp(offset.dot(side) / 6, -1, 1);
     dir.addScaledVector(side, -0.8 * across).normalize();
     moods.hit(across, zone);
     axis.set(dir.z, 0, -dir.x);
@@ -373,7 +531,7 @@ function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy, moods
     raycaster.setFromCamera(pointer, viewer.camera);
     // Le corps seul : cape, élytres et oreilles existent même masquées.
     const [hit] = raycaster.intersectObject(player.skin);
-    if (!hit) return onEmptyClick?.(event);
+    if (!hit) return;
     // La pièce du modèle qui porte la face touchée (calque compris).
     let part: Object3D | null = hit.object;
     while (part && !parts.has(part)) part = part.parent;
@@ -390,13 +548,13 @@ function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Busy, moods
  * Prise en main : appuyer sur le personnage puis glisser vers le haut ou le bas l'attrape ; de côté,
  * il tourne, comme à côté de lui. L'aperçu sort alors de sa place
  * (déplacé dans `body`, au-dessus de tout le launcher, sans capter la souris) et suit la main dans
- * toute la fenêtre ; le personnage se balance selon la vitesse du geste et se débat (`moods`).
+ * toute la fenêtre, puis sur le bureau depuis la page Skins. Le personnage se balance et se débat (`moods`).
  * Lâché, il garde son élan (on peut le lancer) et retombe jusqu'à la hauteur de sa place, se tasse
  * s'il tombe vraiment, puis rentre à pied, tourné vers sa place ; lâché plus bas, il y remonte d'un
  * saut. Avec des élytres, il plane au lieu de tomber et remonte en volant au lieu de sauter. Arrivé,
  * il se retourne face à l'écran. Rend le nettoyage.
  */
-function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimation, state: Busy) {
+function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimation, state: Interaction, desktopDrag: boolean) {
   const player = viewer.playerObject;
   const parent = player.parent!;
   const raycaster = new Raycaster();
@@ -416,7 +574,8 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
   let pressed: { id: number; x: number; y: number; hit: Intersection; turning: boolean } | null = null;
   /** Place de l'aperçu pendant qu'il en est sorti. */
   let home: { slot: HTMLElement; width: number; height: number } | null = null;
-  /** Point saisi à l'écran : il reste dans la fenêtre. */
+  let desktop: ReturnType<typeof desktopAvatar> = null;
+  /** Point saisi, en pixels CSS de la fenêtre principale. */
   let originX = 0;
   let originY = 0;
   // Décalage de l'aperçu depuis sa place, en pixels d'écran (y vers le bas), et sa vitesse.
@@ -464,6 +623,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
   // Plus grand et décalé d'autant, avec la même projection : le personnage ne bouge pas à l'écran.
   const detach = () => {
     const rect = canvas.getBoundingClientRect();
+    if (desktopDrag) desktop = desktopAvatar(viewer, rect, FLOAT_MARGIN);
     home = { slot: canvas.parentElement!, width: rect.width, height: rect.height };
     document.body.append(canvas);
     Object.assign(canvas.style, { position: "fixed", left: `${rect.left - FLOAT_MARGIN}px`, top: `${rect.top - FLOAT_MARGIN}px`, zIndex: "70", pointerEvents: "none" });
@@ -473,6 +633,8 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
   };
   const reattach = () => {
     if (!home) return;
+    desktop?.dispose();
+    desktop = null;
     const { slot, width, height } = home;
     home = null;
     Object.assign(canvas.style, { position: "", left: "", top: "", zIndex: "", pointerEvents: "", transform: "" });
@@ -480,7 +642,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
     // Place disparue (écran quitté pendant le retour) : l'aperçu part avec elle.
     if (!slot.isConnected) return canvas.remove();
     slot.append(canvas);
-    viewer.setSize(width, height);
+    viewer.setSize(slot.clientWidth || width, slot.clientHeight || height);
   };
 
   /** Tourné vers sa place, de trois quarts pour qu'on voie encore son visage. */
@@ -497,7 +659,9 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
   const startWalk = (now: number) => {
     if (Math.abs(x) < 2) return go("home", now);
     faceHome();
-    walkSpeed = MathUtils.clamp(Math.abs(x) / 1.1, WALK_MIN, WALK_MAX);
+    // Sur un grand bureau, limiter le trajet de retour à 2,8 secondes.
+    const maxSpeed = desktop?.bounds ? Math.max(WALK_MAX, Math.abs(x) / 2.8) : WALK_MAX;
+    walkSpeed = MathUtils.clamp(Math.abs(x) / 1.1, WALK_MIN, maxSpeed);
     walkFrom = x;
     go("walk", now);
   };
@@ -529,10 +693,12 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
     const elapsed = (now - phaseAt) / 1000;
     let bob = 0;
     if (phase === "held") {
-      vx += ((goalX - x) / dt - vx) * 0.3;
-      vy += ((goalY - y) / dt - vy) * 0.3;
-      x = goalX;
-      y = goalY;
+      const nextX = desktop?.bounds ? goalX : MathUtils.clamp(goalX, -originX, window.innerWidth - originX);
+      const nextY = desktop?.bounds ? goalY : MathUtils.clamp(goalY, -originY, window.innerHeight - originY);
+      vx += ((nextX - x) / dt - vx) * 0.3;
+      vy += ((nextY - y) / dt - vy) * 0.3;
+      x = nextX;
+      y = nextY;
     } else if (phase === "fall") {
       // Plané : la montée d'un lancer reste vive, seule la descente ralentit.
       const gliding = winged();
@@ -540,9 +706,10 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
       vy += (gliding && vy > 0 ? GLIDE_GRAVITY : GRAVITY) * dt;
       if (gliding) vy = Math.min(vy, GLIDE_FALL_MAX);
       vx -= vx * Math.min(1, (gliding ? 0.8 : 2.5) * dt);
-      x = MathUtils.clamp(x + vx * dt, -originX, window.innerWidth - originX);
-      y = Math.max(y + vy * dt, -originY);
-      if (y === -originY) vy = Math.max(vy, 0);
+      const limits = dragLimits(originX, originY, window.innerWidth, window.innerHeight, desktop?.bounds);
+      x = MathUtils.clamp(x + vx * dt, limits.left, limits.right);
+      y = Math.max(y + vy * dt, limits.top);
+      if (y === limits.top) vy = Math.max(vy, 0);
       if (y >= 0) {
         // Une chute rapide rebondit un peu avant de se poser.
         if (vy > 700) {
@@ -603,6 +770,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
     player.quaternion.multiplyQuaternions(tilt, heading);
     player.position.copy(grip).sub(rotated.copy(offset).applyQuaternion(tilt));
     canvas.style.transform = `translate(${x}px, ${y - bob}px)`;
+    desktop?.move(x, y - bob);
     frame = requestAnimationFrame(step);
   };
 
@@ -644,22 +812,37 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
         return;
       }
       begin(pressed.hit);
+      // Le canvas change de parent. La racine, elle, garde la prise hors de la fenêtre.
+      if (desktop) {
+        try {
+          document.documentElement.setPointerCapture(pressed.id);
+        } catch {
+          // Pointeur déjà relâché ou capture indisponible.
+        }
+      }
     }
-    goalX = MathUtils.clamp(event.clientX, 0, window.innerWidth) - originX;
-    goalY = MathUtils.clamp(event.clientY, 0, window.innerHeight) - originY;
+    goalX = event.clientX - originX;
+    goalY = event.clientY - originY;
   };
   const stopFollowing = () => {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onUp);
-  };
-  const onUp = (event: PointerEvent) => {
-    if (!pressed || event.pointerId !== pressed.id) return;
-    stopFollowing();
+    document.documentElement.removeEventListener("lostpointercapture", onLost);
+    if (pressed && document.documentElement.hasPointerCapture(pressed.id)) {
+      document.documentElement.releasePointerCapture(pressed.id);
+    }
     pressed = null;
     viewer.controls.enabled = true;
     canvas.style.cursor = "";
     document.documentElement.style.cursor = "";
+  };
+  const onLost = (event: PointerEvent) => {
+    if (event.target === document.documentElement) onUp(event);
+  };
+  const onUp = (event: PointerEvent) => {
+    if (!pressed || event.pointerId !== pressed.id) return;
+    stopFollowing();
     if (!home || phase !== "held") return;
     moods.hold(false);
     const now = performance.now();
@@ -699,6 +882,19 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+    document.documentElement.addEventListener("lostpointercapture", onLost);
+  };
+  const abort = () => {
+    if (!pressed && !home) return;
+    cancelAnimationFrame(frame);
+    stopFollowing();
+    if (home) {
+      moods.hold(false);
+      finish();
+    }
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") abort();
   };
   // Main ouverte au survol du corps ; ailleurs, le curseur de rotation du canvas.
   const onHover = (event: PointerEvent) => {
@@ -706,16 +902,18 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
   };
   canvas.addEventListener("pointerdown", onPointerDown, { capture: true });
   canvas.addEventListener("pointermove", onHover);
+  window.addEventListener("blur", abort);
+  window.addEventListener("pagehide", abort);
+  window.addEventListener("keydown", onKey);
+  document.addEventListener("visibilitychange", abort);
   return () => {
-    cancelAnimationFrame(frame);
-    stopFollowing();
+    abort();
+    window.removeEventListener("blur", abort);
+    window.removeEventListener("pagehide", abort);
+    window.removeEventListener("keydown", onKey);
+    document.removeEventListener("visibilitychange", abort);
     canvas.removeEventListener("pointermove", onHover);
     canvas.style.cursor = "";
-    if (pressed || home) document.documentElement.style.cursor = "";
-    if (home) {
-      player.position.set(0, 0, 0);
-      reattach();
-    }
     canvas.removeEventListener("pointerdown", onPointerDown, { capture: true });
   };
 }

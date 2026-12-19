@@ -231,7 +231,7 @@ fn host(address: &str) -> String {
 }
 
 fn activity(state: State, player: Option<&Player>) -> Activity<'static> {
-    let mut assets = Assets::new().large_image(LOGO_KEY).large_text("Clover Games");
+    let mut assets = Assets::new().large_image(LOGO_KEY).large_text(concat!("Clover Launcher v", env!("CARGO_PKG_VERSION")));
     if let Some(player) = player {
         assets = assets.small_image(format!("{HEAD_URL}/{}/64.png", player.uuid.replace('-', ""))).small_text(player.name.clone());
     }
@@ -268,11 +268,15 @@ mod tests {
     }
 
     #[test]
-    fn builds_every_activity() {
+    fn logo_shows_launcher_version_in_every_activity() {
         let player = Player { uuid: "069a79f4-44e9-4726-a5be-fca90e38aaf5".into(), name: "Notch".into() };
-        let _ = activity(State::Launcher, None);
+        let expected = format!("Clover Launcher v{}", env!("CARGO_PKG_VERSION"));
+        let launcher = serde_json::to_value(activity(State::Launcher, None)).unwrap();
+        assert_eq!(launcher["assets"]["large_text"], expected);
         for place in [Place::Unknown, Place::Menu, Place::Clover, Place::Server("mc.hypixel.net".into()), Place::PrivateServer, Place::World, Place::Realms] {
-            let _ = activity(State::Playing { since: 1_790_000_000, place }, Some(&player));
+            let playing = serde_json::to_value(activity(State::Playing { since: 1_790_000_000, place }, Some(&player))).unwrap();
+            assert_eq!(playing["assets"]["large_text"], expected);
+            assert_eq!(playing["assets"]["small_text"], player.name);
         }
     }
 

@@ -1,4 +1,5 @@
 mod auth;
+mod avatar;
 mod badge;
 mod crash;
 mod discover;
@@ -15,6 +16,7 @@ mod notifications;
 mod player_name;
 mod profile;
 mod presence;
+mod scenery;
 mod servers;
 mod shop;
 mod shortcut;
@@ -1211,11 +1213,17 @@ pub fn run() {
         // fenêtre reste cachée au démarrage avec l'ordinateur.
         .plugin(
             tauri_plugin_window_state::Builder::new()
-                .with_denylist(&["tray-menu", "splash"])
+                .with_denylist(&["tray-menu", "splash", "shop-checkout", avatar::LABEL])
                 .skip_initial_state("main")
                 .with_state_flags(window_geometry::FLAGS)
                 .build(),
         )
+        .manage(avatar::DesktopAvatar::default())
+        .on_page_load(|view, payload| {
+            if view.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let _ = avatar::dismiss(view.app_handle(), None);
+            }
+        })
         .manage(CurrentSession::default())
         .manage(LaunchGate::default())
         .manage(AccountSwitch::default())
@@ -1362,6 +1370,7 @@ pub fn run() {
                 let hide_target = window.clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
+                        let _ = avatar::dismiss(&handle, None);
                         if keeps_in_tray(&handle.state::<AppState>().snapshot().settings) {
                             api.prevent_close();
                             let _ = hide_target.hide();
@@ -1401,7 +1410,13 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            avatar::avatar_open,
+            avatar::avatar_connect,
+            avatar::avatar_frame,
+            avatar::avatar_show,
+            avatar::avatar_close,
             get_stored,
+            scenery::scenery_textures,
             set_tray_state,
             tray_state,
             tray_menu_action,

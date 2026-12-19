@@ -1,7 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
-import { ArchiveRestore, Check, Copy, ExternalLink, File, FileCode, Folder, FolderOpen, Globe, House, KeyRound, LogIn, Play, Plus, Save, Server, Square, Trash2, Upload, Users, X } from "lucide-react";
+import { ArchiveRestore, Check, Copy, ExternalLink, File, FileCode, Folder, FolderOpen, Globe, House, Keyboard, KeyRound, LogIn, Play, Plus, Save, Server, Square, Trash2, Upload, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { EditorShortcuts, helpKeys, saveKeys } from "@/components/EditorShortcuts";
 import { EmptyState } from "@/components/EmptyState";
 import { Page } from "@/components/Page";
 import { SegmentBar } from "@/components/SegmentBar";
@@ -98,7 +99,7 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
         />
       ) : (
         <div className="mt-6 flex min-h-0 flex-1 gap-5">
-          <ul className="flex w-64 shrink-0 flex-col gap-1.5 overflow-y-auto">
+          <ul className="flex w-[clamp(190px,21vw,256px)] shrink-0 flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-sunken p-2">
             {servers.map((entry) => (
               <li key={entry.id}>
                 <button
@@ -109,7 +110,7 @@ export function ServersScreen({ onOpenLink, onNotice, onJoin }: Props) {
                 >
                   <Server className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{entry.name}</span>
+                    <span title={entry.name} className="block truncate text-sm font-semibold">{entry.name}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {kindLabel(entry.kind)} {entry.minecraft}
                     </span>
@@ -248,10 +249,10 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
   const note = routeNote(route);
   const lanAddress = lan && `${lan}:${server.port}`;
   return (
-    <section aria-label={server.name} className="flex min-w-0 flex-1 flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <section aria-label={server.name} className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto scroll-pb-3 pr-1 pb-1">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate font-display text-2xl">{server.name}</h2>
+          <h2 className="font-display text-2xl leading-tight wrap-anywhere">{server.name}</h2>
           <p className="text-sm text-muted-foreground">
             {kindLabel(server.kind)} {server.minecraft}
             {server.loader && server.kind === "paper" && ` · build ${server.loader}`}
@@ -298,7 +299,7 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
         </div>
       </header>
 
-      <dl className="grid gap-2 rounded-lg border border-border bg-sunken px-4 py-3 text-sm">
+      <dl className="panel grid gap-2 px-4 py-3 text-[13px]">
         <div className="flex items-center gap-2">
           <dt className="w-32 shrink-0 text-muted-foreground">Sur ce PC</dt>
           <dd className="min-w-0 truncate font-pixel">{local}</dd>
@@ -340,10 +341,10 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
             )}
           </div>
         )}
-        {note && <p className="pl-34 text-[12px] text-muted-foreground">{note}</p>}
+        {note && <p className="border-t border-border pt-2 text-xs leading-relaxed text-muted-foreground">{note}</p>}
       </dl>
 
-      <SegmentBar role="tablist" aria-label="Sections du serveur" value={section} className="self-start">
+      <SegmentBar role="tablist" aria-label="Sections du serveur" value={section} className="shrink-0 self-start">
         {SECTIONS.map(({ id, label }) => (
           <button key={id} type="button" role="tab" aria-selected={section === id} onClick={() => setSection(id)} className={slidingSegment(section === id)}>
             {label}
@@ -351,11 +352,13 @@ function ServerDetail({ server, lan, onJoin, linked, onLinked, onChanged, onOpen
         ))}
       </SegmentBar>
 
-      {section === "console" && <ServerConsole server={server} onNotice={onNotice} />}
-      {section === "settings" && <ServerSettings server={server} linked={linked} onLinked={onLinked} onSaved={onChanged} onOpenLink={onOpenLink} onNotice={onNotice} />}
-      {section === "properties" && <ServerProperties server={server} onSaved={onChanged} onNotice={onNotice} />}
-      {section === "backups" && <ServerBackups server={server} onNotice={onNotice} />}
-      {section === "files" && <ServerFiles server={server} onNotice={onNotice} />}
+      <div className="flex min-h-44 flex-1 flex-col">
+        {section === "console" && <ServerConsole server={server} onNotice={onNotice} />}
+        {section === "settings" && <ServerSettings server={server} linked={linked} onLinked={onLinked} onSaved={onChanged} onOpenLink={onOpenLink} onNotice={onNotice} />}
+        {section === "properties" && <ServerProperties server={server} onSaved={onChanged} onNotice={onNotice} />}
+        {section === "backups" && <ServerBackups server={server} onNotice={onNotice} />}
+        {section === "files" && <ServerFiles server={server} onNotice={onNotice} />}
+      </div>
     </section>
   );
 }
@@ -464,7 +467,7 @@ function ServerConsole({ server, onNotice }: { server: ServerEntry; onNotice: (m
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <div ref={list} role="log" aria-label="Console du serveur" className="mc-slot min-h-40 flex-1 overflow-y-auto px-3 py-2 font-mono text-[12px] leading-[18px] select-text">
+      <div ref={list} role="log" aria-label="Console du serveur" className="mc-slot min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-[12px] leading-[18px] select-text">
         {entries.length === 0 ? <p className="text-muted-foreground">{server.running ? "Démarrage du serveur…" : "Démarre le serveur pour voir sa console."}</p> : entries.map((entry) => <Line key={entry.id} entry={entry} />)}
       </div>
       <form onSubmit={send} className="relative flex gap-2">
@@ -790,22 +793,24 @@ function ServerFileEditor({ server, path, language, onClose, onNotice }: { serve
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const text = useRef("");
+  const saved = useRef("");
 
   useEffect(() => {
     api
       .readServerText(server.id, path)
-      .then((contents) => { text.current = contents; setInitial(contents); })
+      .then((contents) => { text.current = saved.current = contents; setInitial(contents); })
       .catch((reason) => { onNotice(String(reason)); onClose(); });
   }, [server.id, path]); // eslint-disable-line react-hooks/exhaustive-deps -- recharger seulement pour un autre fichier
 
   const save = () => {
-    if (saving) return;
+    if (saving || text.current === saved.current) return;
     setSaving(true);
     const contents = text.current;
     api
       .writeServerText(server.id, path, contents)
-      .then(() => setDirty(text.current !== contents))
+      .then(() => { saved.current = contents; setDirty(text.current !== contents); })
       .catch((reason) => onNotice(String(reason)))
       .finally(() => setSaving(false));
   };
@@ -819,7 +824,10 @@ function ServerFileEditor({ server, path, language, onClose, onNotice }: { serve
           {dirty && <span className="ml-1 size-2 shrink-0 rounded-full bg-accent" title="Modifications non enregistrées" />}
         </p>
         <div className="flex gap-2">
-          <button type="button" className={primaryButton} disabled={!dirty || saving} title="Ctrl+S ou Cmd+S" onClick={save}>
+          <button type="button" className={secondaryButton} aria-label="Raccourcis de l’éditeur" aria-haspopup="dialog" title={`Raccourcis de l’éditeur (${helpKeys})`} onClick={() => setShortcuts(true)}>
+            <Keyboard className="size-4" aria-hidden />
+          </button>
+          <button type="button" className={primaryButton} disabled={!dirty || saving} title={saveKeys} onClick={save}>
             {saving ? <Spinner className="size-4" /> : <Save className="size-4" aria-hidden />}
             Enregistrer
           </button>
@@ -837,10 +845,17 @@ function ServerFileEditor({ server, path, language, onClose, onNotice }: { serve
           </button>
         </div>
       </div>
+      <EditorShortcuts language={language} open={shortcuts} onOpenChange={setShortcuts} />
       {initial === null ? (
         <Spinner className="size-5" aria-label="Chargement du fichier" />
       ) : (
-        <TextEditor initial={initial} language={language} onChange={(contents) => { text.current = contents; setDirty(contents !== initial); }} onSave={save} />
+        <TextEditor
+          initial={initial}
+          language={language}
+          onChange={(contents) => { text.current = contents; setDirty(contents !== saved.current); }}
+          onSave={save}
+          onShortcuts={() => setShortcuts(true)}
+        />
       )}
     </div>
   );

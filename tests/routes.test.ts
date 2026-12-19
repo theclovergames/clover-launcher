@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { back, canGoBack, type Names, openFromCrumb, type Route, toggleConsole, trail } from "../src/lib/routes.ts";
+import { back, canGoBack, type Names, openFromCrumb, type Route, screenLayers, toggleConsole, toggleSettings, trail } from "../src/lib/routes.ts";
 
 const names: Names = {
   tab: (tab) => ({ instances: "Instances", discover: "Découvrir", home: "Accueil", messages: "Messages", profile: "Profil", shop: "Boutique", news: "Actualités" })[tab as string] ?? tab,
@@ -22,6 +22,28 @@ test("le bouton Fermer la console rend exactement la pile de navigation précéd
   assert.deepEqual(opened, [...stack, { tab: "console" }]);
   assert.deepEqual(toggleConsole(opened), stack);
   assert.deepEqual(toggleConsole([{ tab: "console" }]), [{ tab: "home" }]);
+});
+
+test("la roue dentée retrouve la même fiche et tout le chemin pour y arriver", () => {
+  const page: Route = { tab: "discover", kind: "mod", target: "x", page: 4, project: { id: "p", title: "P", icon: null } };
+  const stack: Route[] = [{ tab: "instances", instance: "x", section: "settings" }, page];
+  const opened = toggleSettings(stack);
+  assert.deepEqual(opened, [...stack, { tab: "settings" }]);
+  assert.equal(screenLayers(opened).page, page);
+  assert.deepEqual(toggleSettings(opened), stack);
+  assert.deepEqual(toggleSettings([{ tab: "settings" }]), [{ tab: "home" }]);
+});
+
+test("la console et les paramètres conservent la page et se referment dans les deux sens", () => {
+  const page: Route = { tab: "skins" };
+  for (const [first, second] of [[toggleConsole, toggleSettings], [toggleSettings, toggleConsole]]) {
+    const opened = first([page]);
+    const both = second(opened);
+    assert.deepEqual(screenLayers(both), { page, settings: true, console: true });
+    assert.deepEqual(second(both), opened);
+    assert.deepEqual(first(both), opened);
+    assert.deepEqual(first(second(both)), [page]);
+  }
 });
 
 test("une fiche ouverte depuis les projets d'un créateur retrouve son filtre au retour", () => {

@@ -1,6 +1,7 @@
 import { Check, FolderOpen, Lock, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { SettingRow } from "@/components/SettingRow";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ClientModSwitch } from "@/components/ClientModSwitch";
 import { api } from "@/lib/api";
@@ -17,19 +18,6 @@ const MEMORY = [2, 3, 4, 6, 8, 12, 16];
 const LAUNCHER = "launcher";
 /** Arguments optimisés : « Comme le launcher » (`null`), oui ou non. */
 const optimizedValue = (value: boolean | null | undefined) => (value === true ? "on" : value === false ? "off" : LAUNCHER);
-const card = "rounded-lg border border-border bg-card";
-
-function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <section className="grid grid-cols-[220px_1fr] gap-8 border-b border-border py-5 first:pt-1 last:border-b-0">
-      <div className="flex flex-col gap-1">
-        <h3 className="text-[13px] font-bold">{title}</h3>
-        {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
-      </div>
-      <div className="flex min-w-0 flex-col gap-2">{children}</div>
-    </section>
-  );
-}
 
 /**
  * Réglages propres à une instance, distincts de ceux du launcher : nom (l'instance du serveur
@@ -102,8 +90,9 @@ export function InstanceSettings({
   };
 
   return (
-    <div className={cn(card, "flex flex-col px-5 py-4")}>
-      <Row title="Nom" hint={clover ? "Instance du serveur : elle garde le nom Clover Games." : "Affiché dans la liste des instances et sur l'accueil."}>
+    <div className="@container/settings flex flex-col gap-3">
+      <h2 className="sr-only">Réglages de l’instance</h2>
+      <SettingRow title="Nom" hint={clover ? "Instance du serveur : elle garde le nom Clover Games." : "Affiché dans la liste des instances et sur l'accueil."}>
         <label className="relative block max-w-md">
           <span className="sr-only">Nom de l'instance</span>
           <input
@@ -115,9 +104,9 @@ export function InstanceSettings({
           />
           {clover && <Lock className="pointer-events-none absolute top-1/2 right-3 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />}
         </label>
-      </Row>
+      </SettingRow>
 
-      <Row title="Version" hint={clover ? "Suit le serveur : Minecraft, Fabric et les mods du catalogue se mettent à jour d'eux-mêmes." : undefined}>
+      <SettingRow title="Version" hint={clover ? "Suit le serveur : Minecraft, Fabric et les mods du catalogue se mettent à jour d'eux-mêmes." : undefined}>
         <div className="flex items-center gap-3">
           <span className="rounded-md border border-border bg-sunken px-2.5 py-1.5 font-pixel text-[11px]">{instanceSummary(entry)}</span>
           {onChangeVersion && (
@@ -127,15 +116,15 @@ export function InstanceSettings({
             </button>
           )}
         </div>
-      </Row>
+      </SettingRow>
 
       {!clover && entry.cloverModAvailable && (
-        <Row title="En jeu" hint="Le changement s’applique au prochain lancement de cette instance.">
+        <SettingRow title="En jeu" hint="Le changement s’applique au prochain lancement de cette instance.">
           <ClientModSwitch kind={entry.kind} checked={cloverMod} onChange={setCloverMod} disabled={locked || state === "saving"} />
-        </Row>
+        </SettingRow>
       )}
 
-      <Row title="Mémoire" hint="Mémoire donnée à Minecraft pour cette instance.">
+      <SettingRow title="Mémoire" hint="Mémoire donnée à Minecraft pour cette instance.">
         <Select value={memory} onValueChange={setMemory} disabled={locked}>
           <SelectTrigger aria-label="Mémoire de l'instance" className="h-9 w-64">
             <SelectValue />
@@ -149,9 +138,9 @@ export function InstanceSettings({
             ))}
           </SelectContent>
         </Select>
-      </Row>
+      </SettingRow>
 
-      <Row title="Arguments Java" hint="Optimisés : mémoire libérée par petites touches, pour moins de saccades. Les arguments tapés s'ajoutent à ceux des paramètres du launcher.">
+      <SettingRow title="Arguments Java" hint="Optimisés : mémoire libérée par petites touches, pour moins de saccades. Les arguments tapés s'ajoutent à ceux des paramètres du launcher.">
         <Select value={optimized} onValueChange={(value) => value && setOptimized(value)} disabled={locked}>
           <SelectTrigger aria-label="Arguments Java de l'instance" className="h-9 w-64">
             <SelectValue />
@@ -171,9 +160,9 @@ export function InstanceSettings({
           spellCheck={false}
           className="h-9 w-full max-w-md rounded-md border border-border bg-sunken px-3 font-mono text-xs text-foreground outline-none select-text placeholder:text-muted-foreground/60 focus:border-accent"
         />
-      </Row>
+      </SettingRow>
 
-      <Row
+      <SettingRow
         title="Journaux"
         hint={
           clover || entry.separate
@@ -194,10 +183,10 @@ export function InstanceSettings({
             Supprimer les journaux
           </button>
         </div>
-      </Row>
+      </SettingRow>
 
       {clover && (
-        <Row title="Réglages recommandés" hint="Distance d'affichage, graphismes et touches choisis pour ton ordinateur. Les anciens fichiers sont gardés en .bak.">
+        <SettingRow title="Réglages recommandés" hint="Distance d'affichage, graphismes et touches choisis pour ton ordinateur. Les anciens fichiers sont gardés en .bak.">
           <button
             type="button"
             disabled={locked}
@@ -212,10 +201,10 @@ export function InstanceSettings({
             <RotateCcw className="size-4" aria-hidden />
             Rétablir les réglages recommandés
           </button>
-        </Row>
+        </SettingRow>
       )}
 
-      <div className="flex items-center justify-end gap-3 pt-4">
+      <div className="flex items-center justify-end gap-3 pt-1">
         {error && <p className="mr-auto text-[13px] text-error">{error}</p>}
         {locked && <p className="mr-auto text-xs text-muted-foreground">Ferme Minecraft pour modifier l'instance.</p>}
         <button type="button" onClick={() => void save()} disabled={!changed || locked || state === "saving"} className={primaryButton}>

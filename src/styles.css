@@ -7,13 +7,12 @@
 
 /* Fenêtre haute (800 px et plus) : le bas de l'accueil a la place de grandir sans écraser le lobby. */
 @custom-variant tall (@media (min-height: 800px));
-/* Fenêtre basse (moins de 720 px) : la colonne de navigation se resserre pour garder Profil visible. */
-@custom-variant short (@media (max-height: 719px));
-/* Actualités de l'accueil assez hautes pour le dernier article en grand, bannière entière. */
-@custom-variant news-roomy (@container news (min-height: 340px));
+/* Fenêtre basse (moins de 760 px) : la colonne de navigation se resserre pour garder Profil visible. */
+@custom-variant short (@media (max-height: 759px));
+/* Échelle 125 % à la hauteur minimale de la fenêtre. */
+@custom-variant compact-height (@media (max-height: 639px));
 /* Style « Moderne » (Paramètres → Apparence) : celui de shadcn/ui Mira à la place du relief Minecraft. */
 @custom-variant mira (:root[data-style="mira"] &);
-@custom-variant news-tall (@container news (min-height: 640px) and (min-width: 300px));
 
 /* Chiffres façon jeu (compteurs de joueurs, versions, mémoire). Sous-ensemble latin de Monocraft, OFL. */
 @font-face {
@@ -22,73 +21,65 @@
   font-display: block;
 }
 
-/*
- * Thème « Dark Forest » du site (siteweb/src/lib/theme.ts), seul thème du launcher.
- * Les variables gardent les noms shadcn pour que les composants de src/components/ui s'y branchent.
- */
+/* Dark Forest · bruns chauds, vert trèfle et or. Les surfaces s'éclaircissent à mesure qu'elles se rapprochent. */
 :root {
-  --background: #14120f;
-  --foreground: #f1ece2;
-  --card: #1c1914;
-  --card-foreground: #f1ece2;
-  --popover: #1c1914;
-  --popover-foreground: #f1ece2;
-  --primary: #52a96c;
+  --canvas: #1a1713;
+  --sunken: #221f19;
+  --background: #2b2721;
+  --card: #37322a;
+  --card-hover: #443e34;
+  --popover: var(--card);
+  --secondary: #494338;
+  --muted: var(--secondary);
+  --input: var(--secondary);
+  --border: #5f5749;
+
+  --foreground: #f7f1e6;
+  --muted-foreground: #c9c0af;
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary-foreground: var(--foreground);
+
+  --emerald: #68c584;
+  --diamond: #5dd1dc;
+  --lapis: #96b1ff;
+  --amethyst: #c1a7f6;
+  --cherry: #f09fca;
+  --copper: #f4a36a;
+  --primary: var(--emerald);
   --primary-foreground: #14120f;
-  --secondary: #2c2820;
-  --secondary-foreground: #f1ece2;
-  --muted: #2c2820;
-  --muted-foreground: #8a8477;
-  --accent: #d9a441;
-  --accent-foreground: #14120f;
-  --destructive: #e5534f;
-  --border: #2c2820;
-  --input: #2c2820;
-  --ring: #52a96c;
+  --ring: var(--primary);
+  --accent: #ebb858;
+  --accent-foreground: #3b1905;
+  --destructive: #bf403b;
+  --error: #f6ada7;
+
   --radius: 0.625rem;
+  --page-x: clamp(24px, 2.5vw, 40px);
+  --page-y: clamp(20px, 3.2vh, 32px);
 
-  /* Fond de la fenêtre, sous les panneaux flottants (plus sombre que `--background`). */
-  --canvas: #0a0907;
-  /* Champs, barres d'onglets et cases enfoncés ; survol d'une carte ; texte et cadres d'erreur. */
-  --sunken: #100e0b;
-  --card-hover: #241f19;
-  --error: #f3a19e;
-
-  /* Système « bloc » repris du site */
-  --mc-outline: #050403;
-  --mc-frame: rgba(120, 108, 90, 0.35);
-  --mc-slot: #100e0b;
+  /* Relief des boutons et des cases d'inventaire. */
+  --mc-outline: #130f0a;
+  --mc-frame: rgb(218 195 155 / 0.25);
+  --mc-slot: var(--sunken);
 
   /* Or du logo, pour le bouton « Jouer » : face, dégradé, tranche. */
   --gold-top: #ffd457;
   --gold-bottom: #f59e1b;
   --gold-edge: #8a3f0e;
   --gold-ink: #3b1905;
+  --stop-top: #c6403b;
+  --stop-bottom: #a72626;
 
   color-scheme: dark;
 }
 
 /* Réglages d'apparence (attributs posés par App.tsx) : couleur principale et coins. */
-:root[data-accent="diamond"] {
-  --primary: #4cc3cf;
-  --ring: #4cc3cf;
-}
-:root[data-accent="lapis"] {
-  --primary: #6b8ff0;
-  --ring: #6b8ff0;
-}
-:root[data-accent="amethyst"] {
-  --primary: #a68ae6;
-  --ring: #a68ae6;
-}
-:root[data-accent="cherry"] {
-  --primary: #e88fbd;
-  --ring: #e88fbd;
-}
-:root[data-accent="copper"] {
-  --primary: #e0894f;
-  --ring: #e0894f;
-}
+:root[data-accent="diamond"] { --primary: var(--diamond); }
+:root[data-accent="lapis"] { --primary: var(--lapis); }
+:root[data-accent="amethyst"] { --primary: var(--amethyst); }
+:root[data-accent="cherry"] { --primary: var(--cherry); }
+:root[data-accent="copper"] { --primary: var(--copper); }
 :root[data-corners="square"] {
   --radius: 0.25rem;
   --corner-scale: 0.4;
@@ -102,6 +93,7 @@
   --color-canvas: var(--canvas);
   --color-sunken: var(--sunken);
   --color-card-hover: var(--card-hover);
+  --color-selection: color-mix(in srgb, var(--primary) 21%, var(--background));
   --color-error: var(--error);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -209,29 +201,8 @@
   .sky-flap {
     animation: sky-flap 0.6s steps(1, end) infinite;
   }
-  .sky-bat-wing {
-    transform-origin: 11px 6px;
-    animation: sky-bat-wing 0.26s ease-in-out infinite;
-  }
-  .sky-bat-wing-back {
-    animation-delay: -0.035s;
-  }
-  .sky-allay-wing {
-    transform-origin: 14px 9px;
-    animation: sky-allay-wing 0.7s ease-in-out infinite;
-  }
-  .sky-allay-wing-back {
-    animation-delay: -0.1s;
-  }
   .sky-bob {
     animation: sky-bob 3.2s ease-in-out infinite alternate;
-  }
-  /* Abeilles : aller-retour en zigzag vers `--bee-dir` (1 à droite, -1 à gauche), demi-tour à mi-chemin. */
-  .sky-bee {
-    animation: sky-bee 9s ease-in-out infinite;
-  }
-  .sky-bee-turn {
-    animation: sky-bee-turn 9s steps(1, end) infinite;
   }
   /* Pluie et neige : la tuile glisse d'une hauteur (`--fall`), et de biais pour la neige (`--drift`). */
   .sky-fall {
@@ -245,7 +216,7 @@
   .sky-firefly {
     animation: sky-firefly ease-in-out infinite alternate;
   }
-  /* Décors : fumée, braises et particules qui montent de `--rise`, cristaux de l'End qui tournent, lapins qui sautent. */
+  /* Braises du Nether et cristaux de l’End. */
   .sky-rise {
     opacity: 0.5;
     animation: sky-rise ease-out infinite;
@@ -253,30 +224,17 @@
   .sky-spin {
     animation: sky-spin 4s linear infinite;
   }
-  .sky-hop {
-    animation: sky-hop 2.2s ease-in-out infinite;
-  }
-  /* Téléportation d'un enderman : les particules jaillissent de `--dx`, `--dy` et s'éteignent. */
-  .sky-burst {
-    opacity: 0;
-    animation: sky-burst 0.8s ease-out forwards;
-  }
   @media (prefers-reduced-motion: reduce) {
     .sky-drift,
     .sky-sun,
     .sky-twinkle,
     .sky-flap,
-    .sky-bat-wing,
-    .sky-allay-wing,
     .sky-bob,
-    .sky-bee,
-    .sky-bee-turn,
     .sky-fall,
     .sky-glow,
     .sky-firefly,
     .sky-rise,
-    .sky-spin,
-    .sky-hop {
+    .sky-spin {
       animation: none;
     }
     .sky-flap-alt {
@@ -288,28 +246,15 @@
 .reduce-motion .sky-sun,
 .reduce-motion .sky-twinkle,
 .reduce-motion .sky-flap,
-.reduce-motion .sky-bat-wing,
-.reduce-motion .sky-allay-wing,
 .reduce-motion .sky-bob,
-.reduce-motion .sky-bee,
-.reduce-motion .sky-bee-turn,
 .reduce-motion .sky-fall,
 .reduce-motion .sky-glow,
 .reduce-motion .sky-firefly,
 .reduce-motion .sky-rise,
-.reduce-motion .sky-spin,
-.reduce-motion .sky-hop {
+.reduce-motion .sky-spin {
   animation: none !important;
 }
 /* Personnage endormi : chaque « z » monte en grossissant, puis s'efface. */
-@keyframes sky-bat-wing {
-  0%, 100% { transform: rotate(10deg) scaleY(0.18); }
-  50% { transform: rotate(-12deg) scaleY(1); }
-}
-@keyframes sky-allay-wing {
-  0%, 100% { transform: rotate(-12deg) scaleX(0.45); }
-  50% { transform: rotate(14deg) scaleX(1); }
-}
 @keyframes sleep-z {
   0% {
     opacity: 0;
@@ -357,30 +302,9 @@
     opacity: 0;
   }
 }
-@keyframes sky-burst {
-  from {
-    transform: translate(0, 0);
-    opacity: 1;
-  }
-  to {
-    transform: translate(var(--dx), var(--dy));
-    opacity: 0;
-  }
-}
 @keyframes sky-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@keyframes sky-hop {
-  0%,
-  55%,
-  85%,
-  100% {
-    transform: translateY(0);
-  }
-  70% {
-    transform: translateY(-10px);
   }
 }
 @keyframes sky-glow {
@@ -421,21 +345,7 @@
     transform: translateY(4px);
   }
 }
-@keyframes sky-bee {
-  0%, 100% { transform: translate(0, 0); }
-  12% { transform: translate(calc(var(--bee-dir) * 30px), -12px); }
-  25% { transform: translate(calc(var(--bee-dir) * 62px), 2px); }
-  37% { transform: translate(calc(var(--bee-dir) * 96px), -16px); }
-  50% { transform: translate(calc(var(--bee-dir) * 130px), -4px); }
-  62% { transform: translate(calc(var(--bee-dir) * 98px), -22px); }
-  75% { transform: translate(calc(var(--bee-dir) * 64px), -6px); }
-  87% { transform: translate(calc(var(--bee-dir) * 28px), -18px); }
-}
-@keyframes sky-bee-turn {
-  50% { transform: scaleX(-1); }
-}
-
-/* Contour du jeu : 2 px quasi noirs, liseré intérieur décalé. */
+/* Contour du jeu : 2 px brun chaud, liseré intérieur décalé. */
 @utility mc-frame {
   border: 2px solid var(--mc-outline);
   outline: 2px solid var(--mc-frame);
@@ -470,14 +380,14 @@
   border: 2px solid var(--mc-outline);
   border-radius: calc(var(--mc-radius, 6px) * var(--corner-scale, 1));
   box-shadow:
-    inset 0 2px 0 0 rgb(255 255 255 / 0.22),
-    inset 0 -3px 0 0 rgb(0 0 0 / 0.28);
+    inset 0 2px 0 0 rgb(255 255 255 / 0.17),
+    inset 0 -3px 0 0 rgb(23 16 7 / 0.22);
   transition: filter 150ms, transform 150ms;
   &:hover:not(:disabled) {
     filter: brightness(1.12);
   }
   &:active:not(:disabled) {
-    box-shadow: inset 0 -1px 0 0 rgb(0 0 0 / 0.28);
+    box-shadow: inset 0 -1px 0 0 rgb(23 16 7 / 0.22);
     transform: translateY(1px);
   }
   /* Mira : bord transparent, fond éclairci au survol, anneau au focus, à peine enfoncé au clic. */
@@ -510,7 +420,21 @@
   background-color: var(--background);
   box-shadow:
     inset 0 1px 0 0 rgb(255 255 255 / 0.04),
-    0 12px 28px -16px rgb(0 0 0 / 0.9);
+    0 12px 28px -16px rgb(23 16 7 / 0.48);
+}
+
+@utility page-body {
+  padding: var(--page-y) var(--page-x);
+}
+
+@utility page-title {
+  @apply font-display text-[32px] leading-[1.05] wrap-anywhere;
+}
+
+@utility panel {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+  background-color: var(--card);
 }
 
 /* Ombre portée du texte en jeu. */
@@ -542,9 +466,9 @@ html[data-surface="tray-menu"] #root {
   box-sizing: border-box;
   width: 260px;
   padding: 6px;
-  border: 1px solid #3a352d;
+  border: 1px solid var(--border);
   border-radius: 14px;
-  background: #14120f;
+  background: var(--popover);
   color: var(--foreground);
   font-family: "Segoe UI", sans-serif;
   font-size: 13px;
@@ -558,12 +482,12 @@ html[data-surface="tray-menu"] #root {
   outline: none;
   cursor: default;
 }
-.tray-menu-item[data-highlighted] { background: #2a251e; }
-.tray-menu-item[data-disabled] { color: #8a8477; }
+.tray-menu-item[data-highlighted] { background: var(--secondary); }
+.tray-menu-item[data-disabled] { color: var(--muted-foreground); }
 .tray-menu-separator {
   height: 1px;
   margin: 4px 6px;
-  background: #3a352d;
+  background: var(--border);
 }
 
 @layer base {
@@ -594,7 +518,7 @@ html[data-surface="tray-menu"] #root {
   }
 
   /*
-   * Barres de défilement aux couleurs du site (thème sombre de siteweb/src/app/globals.css).
+   * Barres de défilement aux couleurs du launcher.
    * Pseudo-éléments seulement : WebView2 les ignore dès que `scrollbar-width` ou `scrollbar-color`
    * est défini. La bordure transparente élargit la zone cliquable sans épaissir le trait.
    */
@@ -607,7 +531,7 @@ html[data-surface="tray-menu"] #root {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: var(--secondary) padding-box;
+    background: color-mix(in srgb, var(--muted-foreground) 46%, transparent) padding-box;
     border: 2px solid transparent;
     border-radius: 999px;
   }
@@ -633,62 +557,79 @@ html[data-surface="tray-menu"] #root {
   }
 }
 
-/*
- * Bouton « Jouer » : une dalle dorée en relief, taillée comme les lettres du logo.
- * La tranche (ombre dure sous la face) s'écrase quand on appuie.
- */
+/* Une face dorée commune au lancement et au choix de la partie. */
 @layer components {
   .play-slab {
-    --lift: 7px;
-    position: relative;
-    display: grid;
-    place-items: center;
+    --lift: 4px;
+    display: flex;
+    width: 100%;
+    height: 64px;
     border: 2px solid var(--mc-outline);
-    border-radius: 12px;
+    border-radius: calc(var(--radius) + 2px);
     background: linear-gradient(180deg, var(--gold-top), var(--gold-bottom));
     color: var(--gold-ink);
     box-shadow:
-      inset 0 3px 0 0 rgb(255 255 255 / 0.45),
-      inset 0 -3px 0 0 rgb(138 63 14 / 0.35),
-      0 var(--lift) 0 0 var(--gold-edge),
-      0 var(--lift) 0 2px var(--mc-outline),
-      0 calc(var(--lift) + 14px) 28px rgb(0 0 0 / 0.55);
-    transform: translateY(0);
-    transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 150ms;
+      inset 0 2px rgb(255 255 255 / 0.4),
+      inset 0 -2px rgb(138 63 14 / 0.25),
+      0 var(--lift) var(--gold-edge),
+      0 var(--lift) 0 1px var(--mc-outline),
+      0 12px 22px -6px rgb(0 0 0 / 0.54);
+    transition: transform 90ms ease-out, box-shadow 90ms ease-out;
   }
-  .play-slab:hover:not(:disabled) {
-    filter: brightness(1.06) saturate(1.05);
+  .play-slab > button {
+    border-radius: var(--radius) 0 0 var(--radius);
+    transition: background-color 140ms;
   }
-  .play-slab:active:not(:disabled) {
-    --lift: 2px;
-    transform: translateY(5px);
+  .play-slab > .play-picker {
+    border-radius: 0 var(--radius) var(--radius) 0;
   }
-  .play-slab:disabled {
+  .play-picker::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    height: 60%;
+    width: 1px;
+    background: currentColor;
+    opacity: 0.28;
+  }
+  .play-slab > button:hover:not(:disabled) {
+    background-color: rgb(255 255 255 / 0.15);
+  }
+  .play-slab-stop > button:hover:not(:disabled) {
+    background-color: rgb(0 0 0 / 0.1);
+  }
+  .play-slab > button:focus-visible {
+    outline-color: currentColor;
+    outline-offset: -4px;
+  }
+  .play-slab > button:disabled {
     cursor: default;
   }
-  /* Style Moderne (shadcn/ui Mira) : même face, sans contour ni tranche, posée sur une ombre douce. */
-  :root[data-style="mira"] .play-slab {
-    --lift: 0px;
-    border: 1px solid transparent;
-    background-clip: padding-box;
-    box-shadow: 0 12px 28px -10px rgb(0 0 0 / 0.6);
+  .play-slab > .play-picker[data-state="open"] {
+    background-color: rgb(0 0 0 / 0.1);
   }
-  :root[data-style="mira"] .play-slab:active:not(:disabled) {
+  .play-slab:has(> button:active:not(:disabled)) {
+    --lift: 1px;
+    transform: translateY(3px);
+  }
+  :root[data-style="mira"] .play-slab {
+    border: 0;
+    border-radius: var(--radius);
+    box-shadow: 0 10px 24px -8px rgb(0 0 0 / 0.45);
+  }
+  :root[data-style="mira"] .play-slab:has(> button:active:not(:disabled)) {
     transform: translateY(1px);
   }
-  /* Pendant la partie, la même dalle en rouge ferme le jeu. */
   .play-slab-stop {
-    --gold-top: #ef5b54;
-    --gold-bottom: #c42d2a;
+    --gold-top: var(--stop-top);
+    --gold-bottom: var(--stop-bottom);
     --gold-edge: #6e1513;
     --gold-ink: #fff;
   }
-  /* Avancement de l'installation : la face s'assombrit de gauche à droite. */
   .play-slab-fill {
     position: absolute;
     inset: 0;
-    border-radius: 10px;
-    background: linear-gradient(180deg, rgb(138 63 14 / 0.38), rgb(138 63 14 / 0.52));
+    background: rgb(255 255 255 / 0.32);
     transform-origin: left;
     transition: transform 300ms ease-out;
   }
@@ -701,4 +642,25 @@ html[data-surface="tray-menu"] #root {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+
+/* Le mouvement se limite au ciel. Les reliefs et la caméra restent fixes. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.reduce-motion) .landscape-cloud {
+    animation: landscape-breeze 32s ease-in-out infinite alternate;
+  }
+  :root:not(.reduce-motion) .landscape-cloud-near {
+    animation-duration: 21s;
+    animation-direction: alternate-reverse;
+  }
+  :root:not(.reduce-motion) .landscape-fall {
+    animation: landscape-fall linear infinite;
+  }
+}
+@keyframes landscape-breeze {
+  from { transform: translateX(-4%); }
+  to { transform: translateX(4%); }
+}
+@keyframes landscape-fall {
+  to { transform: translateY(100%); }
 }

@@ -31,10 +31,7 @@ export type CardData = {
   model: SkinModel;
   /** Cape portée, dessinée dans le dos du personnage. */
   cape: string | null;
-  /** Grade en jeu : badge du chat (livré avec le launcher), ou son libellé seul. Prime sur `grade`. */
-  rank: { label: string; badge: string | null } | null;
-  /** Grade du compte du site, quand le grade en jeu manque. */
-  grade: { label: string; color: string } | null;
+  rank: string | null;
   level: { level: number; into: number; needed: number; rank: number | null } | null;
   /** Première venue sur le serveur (millisecondes). */
   since: number | null;
@@ -93,11 +90,10 @@ function storedTheme(): CardTheme {
 export async function drawProfileCard(data: CardData, themeId: CardTheme = "foret"): Promise<Blob> {
   const theme = THEMES[themeId];
   await Promise.all([document.fonts.load('64px "Lilita One"'), document.fonts.load('600 20px "Montserrat Variable"'), document.fonts.load('28px "Monocraft"')]);
-  const [pose, logo, favorite, rankImage] = await Promise.all([
+  const [pose, logo, favorite] = await Promise.all([
     renderLargePose(data.texture, data.model, data.cape, POSE.width * 2, POSE.height * 2).then(loadImage),
     loadImage(launcherLogo),
     data.favorite ? firstImage(data.favorite.art) : null,
-    data.rank?.badge ? loadImage(data.rank.badge).catch(() => null) : null,
   ]);
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH;
@@ -174,36 +170,28 @@ export async function drawProfileCard(data: CardData, themeId: CardTheme = "fore
   context.textBaseline = "alphabetic";
   context.shadowColor = "rgba(0, 0, 0, 0.45)";
   context.shadowOffsetY = 4;
-  context.fillText(data.name, left, 160);
+  context.fillText(data.name, left, 160, nameWidth);
   context.shadowColor = "transparent";
   context.shadowOffsetY = 0;
 
-  // Grade, puis ancienneté sur la même ligne : le badge du chat agrandi trois fois, pixels nets, sinon
-  // une pastille avec son libellé.
-  let after = left;
-  const chip = data.rank && !rankImage ? { label: data.rank.label, color: "#e9e3d4" } : data.rank ? null : data.grade;
-  if (rankImage) {
-    context.imageSmoothingEnabled = false;
-    context.drawImage(rankImage, left, 182, rankImage.width * 3, rankImage.height * 3);
-    context.imageSmoothingEnabled = true;
-    after = left + rankImage.width * 3 + 16;
-  } else if (chip) {
-    context.font = '700 20px "Montserrat Variable"';
-    const width = context.measureText(chip.label).width + 28;
-    roundRect(context, left, 182, width, 34, 8);
-    context.fillStyle = "rgba(0, 0, 0, 0.35)";
+  // Le grade et l'ancienneté restent dans la colonne du pseudo, même à côté du mode favori.
+  let offset = 0;
+  if (data.rank) {
+    context.font = '800 22px "Montserrat Variable"';
+    const width = Math.min(context.measureText(data.rank).width + 32, nameWidth);
+    roundRect(context, left, 178, width, 38, 8);
+    context.fillStyle = "#ebb858";
     context.fill();
-    context.strokeStyle = chip.color;
-    context.lineWidth = 2;
-    context.stroke();
-    context.fillStyle = chip.color;
-    context.fillText(chip.label, left + 14, 206);
-    after = left + width + 16;
+    context.fillStyle = "#3b1905";
+    context.fillText(data.rank, left + 16, 205, width - 32);
+    offset = width + 16;
   }
   if (data.since) {
     context.font = '600 18px "Montserrat Variable"';
     context.fillStyle = "rgba(241, 236, 226, 0.78)";
-    context.fillText(`Sur Clover depuis ${monthYear.format(new Date(data.since))}`, after, 206);
+    const since = `Sur Clover depuis ${monthYear.format(new Date(data.since))}`;
+    const wrap = offset + context.measureText(since).width > nameWidth;
+    context.fillText(since, wrap ? left : left + offset, wrap ? 240 : 204);
   }
 
   // Niveau : chiffre vert cerné de noir et barre d'XP à crans, comme en jeu.
@@ -379,7 +367,7 @@ export function ProfileCardDialog({ data, link, onOpenChange, onSave }: Props) {
             {ready ? (
               <img key={ready.url} src={ready.url} alt={`Carte de profil de ${data?.name ?? ""}`} className="size-full animate-in duration-200 fade-in" />
             ) : card && "error" in card ? (
-              <p className="px-6 text-center text-sm text-[#ffb3b0]">{card.error}</p>
+              <p className="px-6 text-center text-sm text-error">{card.error}</p>
             ) : (
               <Spinner className="size-6 text-muted-foreground" aria-label="Création de la carte" />
             )}
@@ -404,12 +392,12 @@ export function ProfileCardDialog({ data, link, onOpenChange, onSave }: Props) {
             ))}
           </div>
           {state && (
-            <p role={state.kind === "error" ? "alert" : "status"} className={state.kind === "error" ? "text-sm text-[#ffb3b0]" : "truncate text-sm text-muted-foreground"}>
+            <p role={state.kind === "error" ? "alert" : "status"} className={state.kind === "error" ? "text-sm text-error" : "truncate text-sm text-muted-foreground"}>
               {state.message}
             </p>
           )}
         </div>
-        <DialogFooter className="mx-0 mb-0 rounded-b-[6px] border-border bg-[#17150f] px-6 py-4">
+        <DialogFooter className="mx-0 mb-0 rounded-b-[6px] border-border bg-background px-6 py-4">
           <button type="button" onClick={() => void copyLink()} className={secondaryButton}>
             {state?.kind === "linked" ? <Check className="size-4" aria-hidden /> : <Link2 className="size-4" aria-hidden />}
             {state?.kind === "linked" ? "Lien copié" : "Copier le lien"}

@@ -1,6 +1,6 @@
 import { cloverIcon } from "@/components/InstanceArt";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { KINDS } from "@/lib/instances";
+import { instanceType, KINDS } from "@/lib/instances";
 import { cn } from "@/lib/utils";
 import type { InstanceEntry } from "@/types";
 
@@ -23,7 +23,7 @@ export function InstancePicker({ instances, value, onChange, label, placeholder,
       </SelectTrigger>
       <SelectContent>
         {instances.map((entry) => {
-          const { Icon } = KINDS[entry.kind];
+          const { Icon } = KINDS[instanceType(entry)];
           return (
             <SelectItem key={entry.id} value={entry.id}>
               <span className="flex min-w-0 items-center gap-2">

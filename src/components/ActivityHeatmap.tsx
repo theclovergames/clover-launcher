@@ -12,7 +12,7 @@ const fullDayFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "
 const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "short" });
 
 /** Teintes des cases, de « pas joué » à « plus de 3 h ». */
-const LEVELS = ["bg-[#24201a]", "bg-primary/25", "bg-primary/50", "bg-primary/75", "bg-primary"];
+const LEVELS = ["bg-secondary", "bg-primary/25", "bg-primary/50", "bg-primary/75", "bg-primary"];
 const LEVEL_HINTS = ["Pas joué", "Moins de 30 min", "Moins d'1 h", "Moins de 3 h", "3 h et plus"];
 const DAY_LABELS = ["lun.", "", "mer.", "", "ven.", "", ""];
 
@@ -160,7 +160,7 @@ export function HeatmapGrid({ days, weeks, label }: { days: Day[]; weeks: number
                   "aspect-square w-full cursor-default rounded-[3px] p-0 transition-[box-shadow]",
                   day.future ? "invisible" : LEVELS[activityLevel(day.seconds)],
                   shownIndex === index && "ring-1 ring-accent",
-                  index === today && shownIndex !== index && "ring-1 ring-[#e9e3d4]/40",
+                  index === today && shownIndex !== index && "ring-1 ring-foreground/40",
                 )}
               />
             );

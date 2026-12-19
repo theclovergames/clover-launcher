@@ -1,11 +1,13 @@
-import { Clock, Coins, Flame, Gem, Medal, Play, Star, Trophy, Vote } from "lucide-react";
+import { type LucideIcon, Clock, Coins, Flame, Gem, Medal, Play, Star, Trophy, Vote } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useState } from "react";
 
+import { SectionTitle } from "@/components/Page";
 import launcherLogo from "@/assets/brand/launcher.png";
 import { primaryButton } from "@/lib/buttons";
 import { findMode } from "@/lib/friends";
 import { modeArt } from "@/lib/mode-art";
 import { formatDuration } from "@/lib/play-history";
+import { rankLabel } from "@/lib/ranks";
 import { cn, fold } from "@/lib/utils";
 import type { ModeStats, PlayerStats } from "@/types";
 
@@ -29,14 +31,45 @@ export type Mode = { id: string; name: string; icon: string | null; quickPlay: b
 export const place = (rank: number) => (rank === 1 ? "1er" : `${rank}e`);
 const kd = (kills: number, deaths: number) => ratio.format(deaths ? kills / deaths : kills);
 
-export function Section({ title, aside, children, className }: { title: string; aside?: ReactNode; children: ReactNode; className?: string }) {
+/** La même jauge à vingt segments sur le profil et sur la scène d'accueil. */
+export function LevelBar({ level, compact = false }: { level: NonNullable<PlayerStats["level"]>; compact?: boolean }) {
+  const { into, needed } = level;
+  if (needed <= 0) return null;
+  const value = Math.max(0, Math.min(into, needed));
+  return (
+    <span
+      role="progressbar"
+      aria-hidden={compact || undefined}
+      aria-label={`Niveau ${level.level}`}
+      aria-valuenow={value}
+      aria-valuemax={needed}
+      aria-valuetext={`${number.format(value)} / ${number.format(needed)} XP`}
+      className={cn("relative block overflow-hidden rounded-sm ring-1", compact ? "h-2 bg-black/55 ring-white/15" : "h-2.5 bg-black/40 ring-white/10")}
+    >
+      <span className="block h-full bg-primary" style={{ width: `${value * 100 / needed}%` }} />
+      <span aria-hidden className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent_0,transparent_calc(5%_-_2px),var(--background)_calc(5%_-_2px),var(--background)_5%)]" />
+    </span>
+  );
+}
+
+export function PlayerRank({ data, compact = false }: { data: PlayerStats | null; compact?: boolean }) {
+  const label = rankLabel(data);
+  return label ? (
+    <span title={label} className={cn(
+      "rounded-md bg-accent px-3 py-1 text-[15px] leading-5 font-extrabold text-accent-foreground shadow-[inset_0_1px_0_rgb(255_255_255/35%)]",
+      compact ? "max-w-[50%] shrink-0 truncate @max-[640px]/stage:px-2 @max-[640px]/stage:text-[13px]" : "max-w-full wrap-anywhere",
+    )}>
+      <span className="sr-only">Grade </span>{label}
+    </span>
+  ) : null;
+}
+
+export function Section({ title, icon, aside, children, className }: { title: string; icon: LucideIcon; aside?: ReactNode; children: ReactNode; className?: string }) {
   const id = `profile-${fold(title).replace(/[^a-z]+/g, "-")}`;
   return (
     <section aria-labelledby={id} className={cn("flex min-w-0 flex-col gap-3", className)}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 id={id} className="font-display text-xl leading-none">
-          {title}
-        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SectionTitle id={id} icon={icon}>{title}</SectionTitle>
         {aside}
       </div>
       {children}
@@ -64,7 +97,7 @@ function XpBar({ level, into, needed }: { level: number; into: number; needed: n
         aria-valuemax={needed}
         aria-valuenow={into}
         aria-valuetext={`${number.format(into)} XP sur ${number.format(needed)}`}
-        className="relative h-3 w-full overflow-hidden rounded-[3px] border-2 border-black bg-[#1d1b17]"
+        className="relative h-3 w-full overflow-hidden rounded-[3px] border-2 border-black bg-sunken"
       >
         <div
           className="absolute inset-y-0 left-0 bg-linear-to-b from-[#a6ff5c] via-[#80ff20] to-[#4f9d14] transition-[width] duration-700 ease-out"
@@ -95,7 +128,7 @@ function Hotbar({ items }: { items: HotbarItem[] }) {
               {item.icon}
             </span>
             {item.count !== null && (
-              <span aria-hidden className="mc-text-shadow absolute right-1 bottom-0.5 font-pixel text-[11px] leading-none text-white">
+              <span aria-hidden className="mc-text-shadow absolute right-0 bottom-0.5 rounded-sm bg-black/70 px-0.5 text-[10px] leading-tight font-bold text-white tabular-nums">
                 {item.count}
               </span>
             )}
@@ -109,8 +142,8 @@ function Hotbar({ items }: { items: HotbarItem[] }) {
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute bottom-full z-10 mb-1.5 flex flex-col gap-0.5 rounded-[3px] border-2 border-[#2b0a66] bg-[#100010]/95 px-2 py-1.5 whitespace-nowrap opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100",
-              index === 0 ? "left-0" : index === items.length - 1 ? "right-0" : "left-1/2 -translate-x-1/2",
+              "pointer-events-none absolute bottom-full z-10 mb-1.5 flex w-max max-w-36 flex-col gap-0.5 rounded-[3px] border-2 border-[#2b0a66] bg-[#100010]/95 px-2 py-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100",
+              index < Math.floor(items.length / 2) ? "left-0" : index > Math.floor(items.length / 2) ? "right-0" : "left-1/2 -translate-x-1/2",
             )}
           >
             <span className="text-[12px] leading-none font-semibold text-white">{item.label}</span>
@@ -131,14 +164,14 @@ function hotbar(data: PlayerStats, own: boolean): HotbarItem[] {
           {
             label: "Crédits",
             icon: <Gem />,
-            tone: "text-[#4cc3cf]",
+            tone: "text-[color:var(--diamond)]",
             count: credits === null ? null : pixel(credits),
             lore: credits === null ? "Indisponible" : `${number.format(credits)}, achetés en euros`,
           },
           {
             label: "Pièces",
             icon: <Coins />,
-            tone: "text-[#e8bc5c]",
+            tone: "text-accent",
             count: coins === null ? null : pixel(coins),
             lore: coins === null ? "Indisponible" : `${number.format(coins)}, gagnées en jeu`,
           },
@@ -154,14 +187,14 @@ function hotbar(data: PlayerStats, own: boolean): HotbarItem[] {
     {
       label: "Série",
       icon: <Flame />,
-      tone: "text-[#f08c4a]",
+      tone: "text-[color:var(--copper)]",
       count: streak ? String(streak.current) : null,
       lore: streak ? `${streak.current} jour${streak.current > 1 ? "s" : ""} de connexion d'affilée, record ${streak.best}` : "Indisponible",
     },
     {
       label: "Succès",
       icon: <Trophy />,
-      tone: "text-[#e8bc5c]",
+      tone: "text-accent",
       count: achievements ? String(achievements.unlocked) : null,
       lore: achievements
         ? `${achievements.unlocked} sur ${achievements.total}, ${number.format(achievements.points)} points`
@@ -180,7 +213,7 @@ function modeNumbers(mode: ModeStats): { key: { value: string; unit: string }; b
       season: true,
       key: { value: pixel(s.wins), unit: s.wins > 1 ? "victoires" : "victoire" },
       badge: (
-        <span title={`${s.stars} étoiles BedWars`} className="flex shrink-0 items-center gap-0.5 rounded bg-[#d9a441]/12 px-1.5 py-px text-[11px] font-bold text-[#e8bc5c]">
+        <span title={`${s.stars} étoiles BedWars`} className="flex shrink-0 items-center gap-0.5 rounded bg-accent/12 px-1.5 py-px text-[11px] font-bold text-accent">
           <Star className="size-3 fill-current" aria-hidden />
           {s.stars}
         </span>
@@ -232,7 +265,7 @@ function RankChip({ rank }: { rank: number | null }) {
     <span
       className={cn(
         "absolute top-1 left-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] leading-none font-bold",
-        rank === null ? "bg-black/55 text-white/60" : rank <= 10 ? "bg-[#d9a441] text-[#3b1905]" : "bg-black/65 text-white",
+        rank === null ? "bg-black/55 text-white/60" : rank <= 10 ? "bg-accent text-accent-foreground" : "bg-black/65 text-white",
       )}
     >
       {rank !== null && <Medal className="size-3" aria-hidden />}
@@ -241,7 +274,7 @@ function RankChip({ rank }: { rank: number | null }) {
   );
 }
 
-function ModeTile({ tile, selected, onSelect }: { tile: Tile; selected: boolean; onSelect: () => void }) {
+function ModeTile({ tile, compact, selected, onSelect }: { tile: Tile; compact: boolean; selected: boolean; onSelect: () => void }) {
   const numbers = tile.stats && modeNumbers(tile.stats);
   return (
     <button
@@ -254,7 +287,7 @@ function ModeTile({ tile, selected, onSelect }: { tile: Tile; selected: boolean;
       onClick={onSelect}
       className={cn(
         "group @container relative flex h-full w-full flex-col items-stretch gap-2 overflow-hidden rounded-lg border bg-card px-1 pt-1 pb-2.5 text-left transition-colors duration-200",
-        selected ? "border-[#e9e3d4]/80 bg-card-hover" : "border-border hover:border-[#e9e3d4]/40",
+        selected ? "border-primary bg-card-hover ring-1 ring-primary" : "border-border hover:border-primary/60",
       )}
     >
       <img
@@ -268,7 +301,7 @@ function ModeTile({ tile, selected, onSelect }: { tile: Tile; selected: boolean;
           !tile.stats && "grayscale",
         )}
       />
-      <span className="relative block aspect-square max-h-[clamp(72px,17vh,150px)] w-full">
+      <span className={cn("relative block aspect-square w-full", compact ? "max-h-[clamp(80px,13vh,126px)]" : "max-h-[clamp(72px,17vh,150px)]")}>
         {tile.art ? (
           <img src={tile.art} alt="" draggable={false} className={cn("size-full object-contain transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5", !tile.stats && "opacity-70 grayscale")} />
         ) : (
@@ -280,14 +313,14 @@ function ModeTile({ tile, selected, onSelect }: { tile: Tile; selected: boolean;
         {tile.stats && <RankChip rank={tile.stats.rank} />}
       </span>
       <span className="sr-only">{tile.name}</span>
-      <span className="relative flex min-w-0 items-baseline justify-center gap-1.5 px-1">
+      <span className="relative flex min-w-0 flex-wrap items-baseline justify-center gap-x-1.5 gap-y-1 px-1 @max-[105px]:flex-col @max-[105px]:items-center">
         {numbers ? (
           <>
             <span className="mc-text-shadow font-pixel text-[15px] leading-none text-white">{numbers.key.value}</span>
-            <span className="truncate text-[11px] font-semibold text-white/75">{numbers.key.unit}</span>
+            <span className="text-center text-[11px] font-semibold text-white/80">{numbers.key.unit}</span>
           </>
         ) : (
-          <span className="truncate text-[11px] font-semibold text-white/60">Pas encore joué</span>
+          <span className="text-center text-[11px] leading-tight font-semibold text-white/70">Pas encore joué</span>
         )}
       </span>
     </button>
@@ -303,14 +336,14 @@ function ModePanel({ tile, own, playBusy, onPlay }: { tile: Tile; own: boolean; 
   const rank = tile.stats?.rank ?? null;
   const canPlay = tile.info?.quickPlay === true;
   return (
-    <div role="tabpanel" id="profile-mode-panel" aria-labelledby={`profile-mode-${tile.id}`} className="flex flex-col gap-4 rounded-lg border border-border bg-sunken px-4 pt-3.5 pb-4">
+    <div role="tabpanel" id="profile-mode-panel" aria-labelledby={`profile-mode-${tile.id}`} className={cn("panel @container flex flex-col gap-3 px-4 py-3.5", own && "short:gap-2 short:py-2")}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
           <h3 className="font-display text-[22px] leading-none">{tile.name}</h3>
           {numbers?.badge}
           {numbers &&
             (rank !== null ? (
-              <span className={cn("flex items-center gap-1 text-xs font-bold", rank <= 10 ? "text-[#e8bc5c]" : "text-muted-foreground")}>
+              <span className={cn("flex items-center gap-1 text-xs font-bold", rank <= 10 ? "text-accent" : "text-muted-foreground")}>
                 <Medal className="size-3.5" aria-hidden />
                 {place(rank)}
                 {numbers.season ? " de la saison" : " du classement"}
@@ -334,12 +367,12 @@ function ModePanel({ tile, own, playBusy, onPlay }: { tile: Tile; own: boolean; 
       </div>
       {numbers ? (
         // Le chiffre clé de la tuile mène, les autres suivent plus petits ; valeurs alignées en haut, libellés sur une ou deux lignes.
-        <dl className="grid grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))] items-end gap-x-4 gap-y-3">
+        <dl className="grid grid-cols-2 items-baseline gap-x-2 gap-y-3 border-t border-border pt-3.5 @min-[475px]:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]">
           {/* Monocraft donne une case entière à chaque espace : « 23h41 » plutôt que « 23 h 41 ». */}
           {[...numbers.stats, { label: "Temps de jeu", value: tile.seconds === null ? "—" : formatDuration(tile.seconds).replace(/\s/g, "") }].map((stat, index) => (
-            <div key={stat.label} className="flex min-w-0 flex-col-reverse justify-end gap-1.5">
-              <dt className="line-clamp-2 min-h-[2lh] text-[11px] leading-tight text-muted-foreground">{stat.label}</dt>
-              <dd className={cn("truncate font-pixel leading-none", index === 0 ? "text-[30px] text-[#e9e3d4]" : "text-[17px]")}>{stat.value}</dd>
+            <div key={stat.label} className={cn("flex min-w-0 flex-col-reverse gap-1.5", index === 0 && "col-span-2 @min-[475px]:col-span-1")}>
+              <dt className="text-xs leading-tight text-muted-foreground">{stat.label}</dt>
+              <dd className={cn("font-pixel leading-none [overflow-wrap:anywhere]", index === 0 ? "text-[26px] text-primary" : "text-base", stat.value.length > 6 && "font-sans text-sm font-bold tabular-nums")}>{stat.value}</dd>
             </div>
           ))}
         </dl>
@@ -404,7 +437,7 @@ export function ModeTiles({
     <>
       <div role="tablist" aria-label="Modes de jeu" onKeyDown={moveSelection} className="grid gap-2" style={{ gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))` }}>
         {tiles.map((tile) => (
-          <ModeTile key={tile.id} tile={tile} selected={tile.id === selected?.id} onSelect={() => onPick(tile.id)} />
+          <ModeTile key={tile.id} tile={tile} compact={own} selected={tile.id === selected?.id} onSelect={() => onPick(tile.id)} />
         ))}
       </div>
       {selected && <ModePanel tile={selected} own={own} playBusy={playBusy} onPlay={onPlay} />}
@@ -433,7 +466,7 @@ export function ModeTilesSkeleton() {
 export function LevelBlock({ data, loading, own }: { data: PlayerStats | null; loading: boolean; own: boolean }) {
   if (loading) {
     return (
-      <div className="flex w-full max-w-[220px] flex-col items-center gap-2.5">
+      <div className="flex w-full max-w-[260px] flex-col items-center gap-2.5">
         <Skeleton className="h-[42px] w-full" />
         <Skeleton className="h-[62px] w-full" />
       </div>
@@ -442,7 +475,7 @@ export function LevelBlock({ data, loading, own }: { data: PlayerStats | null; l
   const items = data && (own ? data.coins !== null || data.credits !== null || data.votes !== null || data.streak !== null || data.achievements !== null : true) ? hotbar(data, own).filter((item) => own || item.count !== null) : [];
   if (!data?.level && items.length === 0) return null;
   return (
-    <div className="flex w-full max-w-[220px] flex-col items-center gap-2.5">
+    <div className="flex w-full max-w-[260px] flex-col items-center gap-2.5">
       {data?.level && <XpBar level={data.level.level} into={data.level.into} needed={data.level.needed} />}
       {items.length > 0 && <Hotbar items={items} />}
       {data?.level && (
@@ -451,7 +484,7 @@ export function LevelBlock({ data, loading, own }: { data: PlayerStats | null; l
             {number.format(data.level.into)} / {number.format(data.level.needed)} XP
           </span>
           {data.level.rank !== null && (
-            <span className={cn("flex items-center gap-1 font-bold", data.level.rank <= 10 ? "text-[#e8bc5c]" : "text-white/70")}>
+            <span className={cn("flex items-center gap-1 font-bold", data.level.rank <= 10 ? "text-accent" : "text-white/70")}>
               <Trophy className="size-3" aria-hidden />
               {place(data.level.rank)} du réseau
             </span>
@@ -484,7 +517,7 @@ export function Playtime({ playtime, modes, selected }: { playtime: NonNullable<
             <span className="truncate font-semibold">{findMode(modes, server.id)?.name ?? server.id}</span>
             <span className="h-2 overflow-hidden rounded-full bg-white/[0.05]">
               <span
-                className={cn("block h-full rounded-full", fold(server.id) === fold(selected?.id ?? "") || fold(server.id) === fold(selected?.name ?? "") ? "bg-[#e9e3d4]" : "bg-primary/70")}
+                className={cn("block h-full rounded-full", fold(server.id) === fold(selected?.id ?? "") || fold(server.id) === fold(selected?.name ?? "") ? "bg-foreground" : "bg-primary/70")}
                 style={{ width: `${Math.max(2, (server.seconds / top) * 100)}%` }}
               />
             </span>

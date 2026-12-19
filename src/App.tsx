@@ -30,13 +30,13 @@ import { Breadcrumb } from "@/components/Breadcrumb";
 import { HomeScreen } from "@/screens/HomeScreen";
 import { InstancePanel, type InstanceDraft, newInstance } from "@/screens/InstancePanel";
 import { InstancesScreen } from "@/screens/InstancesScreen";
-import { ArticleScreen } from "@/screens/ArticleScreen";
 import { NewsScreen } from "@/screens/NewsScreen";
 import { InstanceSettings } from "@/screens/InstanceSettings";
 import { gameActive, loaderSummary, ownLoader } from "@/lib/instances";
 import { Page } from "@/components/Page";
+import { PageLayer } from "@/components/PageLayer";
 import { CONTENT_KINDS, type ContentKind, installKey } from "@/lib/content-kinds";
-import { back, canGoBack, type Names, openFromCrumb, route, type Route, toggleConsole, trail } from "@/lib/routes";
+import { back, canGoBack, type Names, openFromCrumb, route, type Route, screenLayers, toggleConsole, toggleSettings, trail } from "@/lib/routes";
 import { DiscoverScreen } from "@/screens/DiscoverScreen";
 import { sectionLabel } from "@/screens/InstanceDetail";
 import { InstanceMods, ModDetail } from "@/screens/InstanceMods";
@@ -55,13 +55,13 @@ import type { Cape, ConsoleSnapshot, DetectedInstance, GameExited, ImportItem, I
 const STORE_HIDDEN: HiddenSetting[] = ["autoUpdate"];
 
 const STORAGE_COLORS: Record<string, string> = {
-  assets: "#52a96c",
-  java: "#d9a441",
-  minecraft: "#5aafd6",
-  mods: "#a57bc9",
-  worlds: "#e08a4d",
-  screenshots: "#8a8477",
-  logs: "#c96f6f",
+  assets: "var(--emerald)",
+  java: "var(--accent)",
+  minecraft: "var(--diamond)",
+  mods: "var(--amethyst)",
+  worlds: "var(--copper)",
+  screenshots: "var(--muted-foreground)",
+  logs: "var(--error)",
 };
 
 /** Actualités et joueurs par mode : le site les met en cache 30 s à 5 min. */
@@ -171,16 +171,16 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
   const [stack, setStack] = useState<Route[]>([{ tab: "home" }]);
   const activeRoute = stack[stack.length - 1];
   const tab = activeRoute.tab;
-  const consoleOpen = tab === "console";
-  // La page reste montée sous la console pour retrouver sa sélection et son défilement.
-  const current = consoleOpen ? stack[stack.length - 2] ?? route("home") : activeRoute;
+  const layers = screenLayers(stack);
+  const current = layers.page;
+  const panelOpen = layers.console || layers.settings;
   const tabRef = useRef(tab);
   tabRef.current = tab;
   /** Page ouverte, lue par la relève : la conversation affichée n'a pas d'alerte. */
   const routeRef = useRef(activeRoute);
   routeRef.current = activeRoute;
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
-  /** Menu, roue dentée : une pile neuve, sans fil d'Ariane. */
+  /** Menu latéral : une pile neuve, sans fil d'Ariane. */
   const navigate = useCallback((next: NavTab | Route) => {
     const target = typeof next === "string" ? route(next) : next;
     if (target.tab !== "instances") setInstanceDraft(null);
@@ -557,14 +557,6 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
 
   // ── Messages entre amis : liste des conversations, pastille de la colonne, bulles du système ──
   const [inbox, setInbox] = useState<Inbox | null>(null);
-  /** Haut des classements du site, relevé une fois : les joueurs qui passent dans le ciel de l'accueil, après les amis. */
-  const [skyCrowd, setSkyCrowd] = useState<string[]>([]);
-  useEffect(() => {
-    api
-      .leaderboard()
-      .then((boards) => setSkyCrowd([...new Set(boards.flatMap((board) => board.rows.slice(0, 3).map((row) => row.name)))]))
-      .catch(() => {});
-  }, []);
   const [inboxError, setInboxError] = useState<string | null>(null);
   /** Dernier message connu de chaque conversation : seuls les nouveaux font une bulle. `null` avant la première relève. */
   const knownMessages = useRef<Map<string, number> | null>(null);
@@ -973,7 +965,9 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         if (!trayReady) return;
         navigate("home");
         void startGame(selectedInstance, () => api.playInstance(selectedInstance));
-      } else if (payload === "instances" || payload === "settings") {
+      } else if (payload === "settings") {
+        setStack((pages) => pages[pages.length - 1].tab === "settings" ? pages : toggleSettings(pages));
+      } else if (payload === "instances") {
         navigate(payload);
       }
     });
@@ -1399,9 +1393,11 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         message: `« ${skin.name} » est porté sur ton compte.`,
         undo: previous ? () => void restoreSkin(previous, previousId) : undefined,
       });
+      return true;
     } catch (reason) {
       setSelectedSkin(previousId);
       setSkinStatus({ kind: "error", message: String(reason) });
+      return false;
     }
   };
 
@@ -1410,10 +1406,12 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     try {
       const entry = await api.addRemoteSkin(skin.texture, skin.name, skin.model);
       setSkins(await api.listSkins());
-      if (wear) await applySkin(entry, cape);
-      else setSkinStatus({ kind: "done", message: `« ${entry.name} » ajouté à Mes skins.` });
+      if (wear) return applySkin(entry, cape);
+      setSkinStatus({ kind: "done", message: `« ${entry.name} » ajouté à Mes skins.` });
+      return true;
     } catch (reason) {
       setSkinStatus({ kind: "error", message: String(reason) });
+      return false;
     }
   };
 
@@ -1428,8 +1426,10 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
         message: cape ? `Cape « ${ownedCapeText(cape.name).name} » portée.` : "Cape enlevée.",
         undo: undoable ? () => void wearCape(previous, false) : undefined,
       });
+      return true;
     } catch (reason) {
       setSkinStatus({ kind: "error", message: String(reason) });
+      return false;
     }
   };
 
@@ -1623,7 +1623,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
     <div className="flex h-full flex-col overflow-hidden bg-canvas">
       <TitleBar
         {...chrome}
-        session={profile ? { tab, onToggleConsole: () => setStack(toggleConsole), onSettings: () => navigate("settings") } : undefined}
+        session={profile ? { tab, onToggleConsole: () => setStack(toggleConsole), onSettings: () => setStack(toggleSettings) } : undefined}
         playing={running.length > 0}
         account={
           profile && (
@@ -1656,20 +1656,17 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
           unread={unreadMessages}
           requests={inbox?.requests.incoming.length ?? 0}
         />
-        <div hidden={consoleOpen} className={current.tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
-          {!consoleOpen && current.tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
+        <PageLayer hidden={panelOpen} className={current.tab === "home" ? "flex min-h-0 min-w-0 flex-1 flex-col gap-2" : "tile flex min-w-0 flex-1 flex-col overflow-hidden"}>
+          {!panelOpen && current.tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
           {current.tab === "home" && (
             <HomeScreen
-              playerName={profile?.name ?? activeAccount?.name ?? ""}
-              look={look}
               scene={sceneOf(settings.hero)}
               skyWeather={settings.skyWeather}
-              skyPlayers={[
-                ...new Set([
-                  ...[...(inbox?.conversations ?? [])].sort((a, b) => Number(b.friend.online) - Number(a.friend.online)).map((conversation) => conversation.friend.name),
-                  ...skyCrowd,
-                ]),
-              ].filter((name) => name !== profile?.name)}
+              onScene={(hero) => updateSettings({ hero })}
+              profileId={signedIn ? profile?.uuid : undefined}
+              onSkins={profile ? () => push(route("skins")) : undefined}
+              playerName={profile?.name ?? activeAccount?.name ?? ""}
+              look={look}
               animateSkin={settings.animatedSkin && settings.animations !== "reduced"}
               onOpenConsole={() => push(route("console"))}
               play={play}
@@ -1724,13 +1721,9 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
             />
           )}
 
-          {/* Liste gardée sous l'article : filtre, défilement et actualités chargées restent au retour. */}
           {current.tab === "news" && (
-            <div className={current.article ? "hidden" : "contents"}>
-              <NewsScreen onOpenLink={open} onRead={(article) => push({ tab: "news", article })} />
-            </div>
+            <NewsScreen article={current.article} scene={sceneOf(settings.hero)} onOpenLink={open} onRead={(article) => push({ tab: "news", article })} />
           )}
-          {current.tab === "news" && current.article && <ArticleScreen target={current.article} onOpenLink={open} />}
 
           {current.tab === "instances" && current.mod && (
             <Page>
@@ -1891,8 +1884,8 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onWornModel={(model) => void wearModel(model)}
               onSkinModel={(skin, model) => void setSkinModel(skin, model)}
               capes={(profile.capes ?? []).map(toCape)}
-              onRemoteSkin={(skin, wear, cape) => void addRemoteSkin(skin, wear, cape)}
-              onWearCape={(cape) => void wearCape(cape)}
+              onRemoteSkin={addRemoteSkin}
+              onWearCape={wearCape}
               onExport={(skin) => void exportSkin(skin)}
               status={skinStatus}
               onDismissStatus={() => setSkinStatus(null)}
@@ -1982,8 +1975,9 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onStatus={changeStatus}
             />
           )}
-
-          {current.tab === "settings" && (
+        </PageLayer>
+        {layers.settings && (
+          <div hidden={tab !== "settings"} className="tile flex min-w-0 flex-1 flex-col overflow-hidden">
             <SettingsScreen
               accountLock={accountLock}
               hidden={system?.store ? STORE_HIDDEN : []}
@@ -2003,7 +1997,7 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
                   .catch((reason) => setNotice(String(reason)))
               }
               storage={{
-                parts: (storage?.parts ?? []).filter((part) => part.bytes > 0).map((part) => ({ ...part, color: STORAGE_COLORS[part.id] ?? "#8a8477" })),
+                parts: (storage?.parts ?? []).filter((part) => part.bytes > 0).map((part) => ({ ...part, color: STORAGE_COLORS[part.id] ?? "var(--muted-foreground)" })),
                 reclaimable: storage?.reclaimable ?? 0,
                 gameDir: storage?.gameDir ?? "",
               }}
@@ -2025,11 +2019,11 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
               onOpenLink={open}
               launcherUpdate={{ update, onCheck: checkUpdateNow, onInstall: () => void installUpdate() }}
             />
-          )}
-        </div>
-        {consoleOpen && (
-          <div className="tile flex min-w-0 flex-1 flex-col overflow-hidden">
-            {canGoBack(stack) && <Breadcrumb crumbs={trail(activeRoute, names)} onBack={goBack} onOpen={openCrumb} />}
+          </div>
+        )}
+        {layers.console && (
+          <div hidden={tab !== "console"} className="tile flex min-w-0 flex-1 flex-col overflow-hidden">
+            {canGoBack(stack) && <Breadcrumb crumbs={trail(route("console"), names)} onBack={goBack} onOpen={openCrumb} />}
             <ConsoleScreen
               entries={gameLog.entries}
               running={gameLog.running}
