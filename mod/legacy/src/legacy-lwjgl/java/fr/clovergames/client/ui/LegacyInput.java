@@ -8,6 +8,10 @@ public final class LegacyInput {
     private LegacyInput() {}
 
     public static void render() { LegacyApi.render(); }
+    static String keyName(int code) {
+        return code > 0 && code < Keyboard.KEYBOARD_SIZE ? Keyboard.getKeyName(code) : "?";
+    }
+
     static boolean focused() { return Display.isActive(); }
     static boolean hidden() { return GAME.options.hudHidden; }
     static void hide(boolean value) { GAME.options.hudHidden = value; }

@@ -3,7 +3,6 @@ import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { SearchField } from "@/components/SearchField";
-import { SceneChoices } from "@/components/SceneChoices";
 import { SettingRow } from "@/components/SettingRow";
 import { RemoveAccountButton } from "@/components/AccountMenu";
 import { SegmentBar } from "@/components/SegmentBar";
@@ -13,7 +12,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import type { UpdateState } from "@/components/UpdateToast";
-import { ACCENTS, type Accent, accent, sceneOf } from "@/lib/appearance";
+import { ACCENTS, type Accent, accent } from "@/lib/appearance";
 import { navItem, primaryButton, secondaryButton, slidingSegment } from "@/lib/buttons";
 import { DISCORD_URL } from "@/lib/site";
 import { cn, fold } from "@/lib/utils";
@@ -43,8 +42,6 @@ export type Settings = {
   corners: "rounded" | "square";
   /** Boutons en relief, cadres et cases façon Minecraft, ou style Mira de shadcn/ui. */
   uiStyle: "minecraft" | "mira";
-  /** Préférence historique sans effet sur les fonds unis. */
-  skyWeather: boolean;
   // Jeu
   memoryAuto: boolean;
   /** Mémoire allouée au jeu, en Go. */
@@ -405,10 +402,6 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
         </div>
       </SettingRow>
 
-      <SettingRow title="Fond de l’accueil" hint="Choisis les couleurs du paysage derrière ton skin 3D.">
-        <SceneChoices scene={sceneOf(settings.hero)} onChange={(hero) => onChange({ hero })} />
-      </SettingRow>
-
       <SettingRow title="Coins" hint="« Carrés » donne aux cartes et aux boutons des angles plus francs, façon Minecraft.">
         <Segmented
           label="Coins"
@@ -448,14 +441,6 @@ function Appearance({ settings, onChange }: Pick<Props, "settings" | "onChange">
       <SettingRow title="Accueil">
         <Toggle id="animated-skin" checked={settings.animatedSkin} onChange={(animatedSkin) => onChange({ animatedSkin })} hint="Ton personnage respire, s'impatiente puis se fatigue quand tu ne touches plus au launcher.">
           Skin animé
-        </Toggle>
-        <Toggle
-          id="sky-weather"
-          checked={settings.skyWeather}
-          onChange={(skyWeather) => onChange({ skyWeather })}
-          hint="Le paysage suit la météo de ta zone, estimée à partir de ton adresse IP. Désactive cette option pour garder uniquement le cycle jour-nuit sans demander la météo."
-        >
-          Météo locale
         </Toggle>
       </SettingRow>
     </>
@@ -749,15 +734,6 @@ function About({ about, onOpenLink }: Pick<Props, "about" | "onOpenLink">) {
           <span className="font-pixel text-[12px] text-foreground">{about.minecraft}</span> · Fabric <span className="font-pixel text-[12px] text-foreground">{about.fabric}</span>
         </p>
         <p className="text-xs text-muted-foreground">Compilé le {built}</p>
-      </SettingRow>
-      <SettingRow title="Météo de l’accueil">
-        <p className="text-sm text-muted-foreground">
-          Prévisions de{" "}
-          <button type="button" onClick={() => onOpenLink("https://api.met.no")} className="font-semibold text-foreground underline-offset-2 hover:underline">
-            MET Norway
-          </button>
-          , sous licence CC BY 4.0.
-        </p>
       </SettingRow>
       <SettingRow title="Aide" hint="Une question, un plantage, une suggestion.">
         <div className="flex flex-wrap gap-2">

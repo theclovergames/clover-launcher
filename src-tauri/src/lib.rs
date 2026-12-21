@@ -28,7 +28,6 @@ mod steam;
 mod storage;
 mod store;
 mod update; mod vault;
-mod weather;
 mod window_geometry;
 #[cfg(windows)]
 mod tray_popup;
@@ -1479,7 +1478,6 @@ pub fn run() {
             location::pick_game_dir,
             location::move_game_dir,
             steam::steam_status,
-            weather::weather,
             steam::steam_add,
             steam::steam_remove,
             get_catalogue,

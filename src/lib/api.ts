@@ -8,7 +8,7 @@ import type { Instance, InstanceEntry, InstanceInput, InstanceKind, AvailableVer
 import type { Settings, SteamState } from "@/screens/SettingsScreen";
 import type { ChosenStatus } from "@/lib/availability";
 import type { ServerBackup, ServerEntry, ServerFile, ServerInput } from "@/lib/servers";
-import type { BlockedPlayer, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Group, GroupMessage, GroupThread, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid, Weather } from "@/types";
+import type { BlockedPlayer, ConsoleSnapshot, DetectedInstance, ExportedModpack, ExportParts, GameLogFile, LaunchRequest, LogEntry, ImportItem, ImportResult, ImportedModpack, LauncherNotification, LauncherUpdate, ModCategory, ModpackUpdate, ModpackVersion, ModrinthKind, ModrinthPage, ModrinthProject, SearchFilters, BlogArticle, ChangelogArticle, MinecraftArticle, NewsItem, NewsPage, PersonalMod, Profile, RecentServer, SkinModel, SkinOrder, SkinTag, CommunitySkin, CatalogueCape, CapeWearers, PlayerLook, PlayerStats, ChatMessage, GifPage, Group, GroupMessage, GroupThread, Inbox, InboxEvent, LauncherRewards, Thread, LeaderboardBoard, OtherPlayer, RequestSent, ShopAccount, ShopCatalog, ShopProduct, ShopPaid } from "@/types";
 
 export type AccountRef = { uuid: string; name: string; skinUrl: string | null };
 
@@ -264,8 +264,6 @@ export const api = {
   discoverCapes: () => invoke<CatalogueCape[]>("discover_capes"),
   capeWearers: (labyId: string) => invoke<CapeWearers>("cape_wearers", { labyId }),
   playerLook: (name: string) => invoke<PlayerLook | null>("player_look", { name }),
-  /** Temps qu'il fait chez le joueur ; `null` sans relais ni position. */
-  weather: () => invoke<Weather | null>("weather"),
   /** Pseudo du compte actif : Mojang n'en permet qu'un changement tous les 30 jours. */
   nameChangeInfo: () => invoke<NameChange>("name_change_info"),
   /** Statistiques Clover Games du compte actif (`/api/launcher/profile` du site). */

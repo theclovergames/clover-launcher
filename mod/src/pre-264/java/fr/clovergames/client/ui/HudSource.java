@@ -58,6 +58,22 @@ final class HudSource {
                 (int) Math.floor(GAME.player.position().z), System.currentTimeMillis());
     }
 
+    private static String keyName(net.minecraft.client.KeyMapping key) {
+        // Avant la 1.16, le jeu renvoie directement une chaîne.
+        Object label = key.getTranslatedKeyMessage();
+        return label instanceof net.minecraft.network.chat.Component ? ((net.minecraft.network.chat.Component) label).getString() : label.toString();
+    }
+
+    static void bindKeys(Keystrokes keys) {
+        keys.bind(keyName(GAME.options.keyUp), keyName(GAME.options.keyLeft),
+                keyName(GAME.options.keyDown), keyName(GAME.options.keyRight), keyName(GAME.options.keyJump));
+    }
+
+    static void updateKeys(Keystrokes keys) {
+        keys.update(GAME.options.keyUp.isDown(), GAME.options.keyLeft.isDown(),
+                GAME.options.keyDown.isDown(), GAME.options.keyRight.isDown(), GAME.options.keyJump.isDown());
+    }
+
     static String label(Indicator id) {
         switch (id) {
             case XYZ: return PortableHud.coordinates(GAME.player.position().x, GAME.player.position().y, GAME.player.position().z);
@@ -92,9 +108,6 @@ final class HudSource {
                             + (effect.getDuration() < 0 ? "" : " " + PortableHud.duration((effect.getDuration() + 19L) / 20)));
                 }
                 return effects.length() == 0 ? null : effects.toString();
-            case KEYS:
-                return PortableHud.keys(GAME.options.keyUp.isDown(), GAME.options.keyLeft.isDown(),
-                        GAME.options.keyDown.isDown(), GAME.options.keyRight.isDown(), GAME.options.keyJump.isDown());
             case SOCIAL: return social();
             case MEETING:
                 if (meeting == null) return null;

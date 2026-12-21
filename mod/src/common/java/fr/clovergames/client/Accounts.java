@@ -77,6 +77,8 @@ public final class Accounts {
      * Seule cette partie change de compte. Un serveur déjà rejoint garde l'ancienne identité.
      */
     public static void use(Account account) {
+        // Compte déjà en jeu : seul son jeton change (« Session non valide » après un jeton expiré).
+        boolean reload = inGame(account);
         run(account.uuid, () -> {
             JsonObject request = new JsonObject();
             request.addProperty("uuid", account.uuid);
@@ -98,8 +100,10 @@ public final class Accounts {
             minecraft.execute(() -> {
                 try {
                     Session.use(minecraft, name, uuid, token, profile);
-                    Wardrobe.accountChanged();
-                    Friends.accountChanged();
+                    if (!reload) {
+                        Wardrobe.accountChanged();
+                        Friends.accountChanged();
+                    }
                     applied.complete(null);
                 } catch (Throwable e) {
                     applied.completeExceptionally(e);
@@ -111,6 +115,7 @@ public final class Accounts {
                 System.out.println("[cloverclient] changement de compte refusé : " + e.getCause().getClass().getSimpleName());
                 throw new IllegalStateException("Le jeu n'a pas pu changer de compte.");
             }
+            if (reload) return "Session de " + name + " rechargée.";
             // Barre du menu (bouton Compte, sa tête et son pseudo) refaite pour le nouveau compte.
             minecraft.execute(fr.clovergames.client.ui.CloverMenu::accountChanged);
             return minecraft.level != null ? "Tu joues maintenant en " + name + " (dès ta prochaine connexion à un serveur)." : "Tu joues maintenant en " + name + ".";

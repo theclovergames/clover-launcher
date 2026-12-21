@@ -199,7 +199,13 @@ impl Bridge {
     fn prepare(&self, token: &str, session: auth::Session, legacy: bool) -> Result<(), String> {
         let mut games = self.games.lock().expect("bridge");
         let game = games.get_mut(token).ok_or("Partie terminée.")?;
-        if legacy {
+        if game.player.uuid == session.profile.uuid {
+            // Session rechargée : même joueur, son monde partagé et ses invitations restent valides.
+            if let Ok(mut current) = game.player.current.0.try_lock() {
+                *current = Some(session);
+            }
+            game.pending = None;
+        } else if legacy {
             game.player = Player::new(session);
             game.pending = None;
         } else {
@@ -461,6 +467,14 @@ mod tests {
         let token = |id| bridge.env(id, "26.4", &session("a")).unwrap().rsplit(':').next().unwrap().to_owned();
         let first = token("first");
         let other = token("other");
+        // Recharger le compte en jeu garde le même joueur, avec le jeton neuf.
+        let before = bridge.game(&first, None).unwrap().player.current;
+        let mut renewed = session("a");
+        renewed.minecraft_token = "neuf".into();
+        bridge.prepare(&first, renewed, false).unwrap();
+        let reloaded = bridge.game(&first, Some("a")).unwrap().player.current;
+        assert!(Arc::ptr_eq(&before, &reloaded));
+        assert_eq!(reloaded.fresh().await.unwrap().minecraft_token, "neuf");
         bridge.prepare(&first, session("b"), false).unwrap();
         // Échec côté Java ou menu fermé pendant le chargement : A reste utilisable.
         assert_eq!(bridge.game(&first, Some("a")).unwrap().player.uuid, "a");

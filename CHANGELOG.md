@@ -3,6 +3,32 @@
 Ce qui a changé d'une version à l'autre du Clover Launcher. L'historique git du dépôt repart de la
 0.4.4 : ce fichier garde la trace de tout ce qui précède.
 
+## 0.13.0 (21 décembre 2026)
+
+### Clover Client 1.9.0
+
+- Si un serveur affiche « Session non valide », ouvre le menu **Compte** et clique sur ton compte
+  en jeu pour le recharger. Tu peux ensuite te reconnecter sans relancer Minecraft. Disponible
+  à partir de la 1.14.
+- Les réglages du HUD passent en grille, avec un aperçu et une description pour chaque indicateur.
+- La courbe rejoint le compteur **FPS**. **Touches** réunit les déplacements, le saut et les clics
+  par seconde. Tes profils et tes favoris sont conservés.
+- Dans **Modifier le HUD**, essaie les préréglages **PvP Soup**, **Survie** et **Duel**.
+  **Annuler** te rend ta disposition de départ.
+
+### Accueil
+
+- Un fond uni remplace le paysage. Le choix du fond et la météo disparaissent, et le launcher
+  ne demande plus la météo de ta zone.
+- Tu peux attraper ton personnage depuis l’accueil et le faire glisser hors de la fenêtre.
+
+### Corrections
+
+- Sous Windows, ton personnage ne t’échappe plus des mains en sortant de la fenêtre.
+- Sous macOS et Linux, la vérification 3-D Secure de ta banque ne ferme plus la fenêtre de paiement.
+- Quand tu arrêtes de partager un monde ou un serveur, le launcher réessaie de retirer l’annonce si
+  le premier essai échoue.
+
 ## 0.12.0 (20 décembre 2026)
 
 ### Accueil et navigation

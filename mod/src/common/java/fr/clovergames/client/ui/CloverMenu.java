@@ -371,10 +371,11 @@ public final class CloverMenu {
             ui.c.text("Non", no, y + 5, overNo ? Ui.GOLD_TOP : Ui.PAPER, false);
             return;
         }
-        String status = mine ? (inGame ? "" : "…") : inGame ? "En jeu" : null;
         boolean removable = !inGame && !account.active && busy == null;
         boolean overRemove = removable && ui.area(right - 9, y + 3, 12, 12, click(() -> removing = account.uuid));
-        boolean hover = !inGame && busy == null && ui.area(x + 2, y, MENU_W - 4, MENU_ROW, click(() -> Accounts.use(account)));
+        // Sur le compte en jeu, le clic recharge sa session (jeton renouvelé par le launcher).
+        boolean hover = busy == null && ui.area(x + 2, y, MENU_W - 4, MENU_ROW, click(() -> Accounts.use(account)));
+        String status = mine ? (inGame ? "" : "…") : inGame ? (hover ? "Recharger" : "En jeu") : null;
         if (hover) ui.c.fill(x + 2, y, x + MENU_W - 2, y + MENU_ROW, Ui.MOSS);
         ui.head(account.name, x + 7, y + 5, 1, inGame ? Ui.LEAF : 0);
         int nameRoom = MENU_W - 24 - (status != null ? ui.c.width(status) + 8 : removable ? 14 : 0);

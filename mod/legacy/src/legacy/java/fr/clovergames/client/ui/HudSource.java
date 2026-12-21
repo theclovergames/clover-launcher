@@ -39,6 +39,16 @@ final class HudSource {
         return UUID.nameUUIDFromBytes(address.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
+    static void bindKeys(Keystrokes keys) {
+        keys.bind(LegacyApi.keyName(GAME.options.forwardKey), LegacyApi.keyName(GAME.options.leftKey),
+                LegacyApi.keyName(GAME.options.backKey), LegacyApi.keyName(GAME.options.rightKey), LegacyApi.keyName(GAME.options.jumpKey));
+    }
+
+    static void updateKeys(Keystrokes keys) {
+        keys.update(GAME.options.forwardKey.isPressed(), GAME.options.leftKey.isPressed(),
+                GAME.options.backKey.isPressed(), GAME.options.rightKey.isPressed(), GAME.options.jumpKey.isPressed());
+    }
+
     static String label(Indicator id) {
         PlayerEntity player = LegacyApi.player();
         switch (id) {
@@ -49,9 +59,6 @@ final class HudSource {
                 ItemStack stack = player.getMainHandStack();
                 if (stack == null || !stack.isDamageable()) return null;
                 return "Outil " + Indicator.percent(stack.getDamage(), stack.getMaxDamage()) + " %";
-            case KEYS:
-                return PortableHud.keys(GAME.options.forwardKey.isPressed(), GAME.options.leftKey.isPressed(),
-                        GAME.options.backKey.isPressed(), GAME.options.rightKey.isPressed(), GAME.options.jumpKey.isPressed());
             default: return null;
         }
     }

@@ -2,7 +2,7 @@
 //! Un retour n'est pas une preuve d'achat : seul le webhook du site déclenche la livraison.
 use serde::Serialize;
 use tauri::{
-    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::{NewWindowResponse, PageLoadEvent}, AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
@@ -112,6 +112,14 @@ fn navigate(url: &Url, site: &Url, id: &str) -> Result<(), Outcome> {
     Err(Outcome::Unsupported)
 }
 
+/// WebKit (macOS, Linux) soumet aussi les iframes à `on_navigation`, sans les distinguer de la page :
+/// le 3-D Secure d'une banque s'y affiche. La page elle-même est revérifiée à son chargement.
+const FRAMES_FILTERED: bool = !cfg!(windows);
+
+fn maybe_frame(url: &Url, outcome: &Outcome, frames_filtered: bool) -> bool {
+    frames_filtered && *outcome == Outcome::Unsupported && url.scheme() == "https"
+}
+
 fn open_browser(app: &AppHandle, url: &Url) -> Result<Outcome, String> {
     app.opener()
         .open_url(url.as_str(), None::<&str>)
@@ -146,6 +154,8 @@ pub async fn open(app: &AppHandle, url: Url, browser: bool) -> Result<Outcome, S
     let (events, mut receiver) = mpsc::channel(1);
     let navigation = events.clone();
     let popup = events.clone();
+    let loaded = events.clone();
+    let (page_site, page_id) = (site.clone(), id.clone());
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url.clone()))
         .title("Clover · Paiement Stripe")
         .inner_size(1024., 760.)
@@ -162,9 +172,18 @@ pub async fn open(app: &AppHandle, url: Url, browser: bool) -> Result<Outcome, S
         })
         .on_navigation(move |url| match navigate(url, &site, &id) {
             Ok(()) => true,
+            Err(outcome) if maybe_frame(url, &outcome, FRAMES_FILTERED) => true,
             Err(outcome) => {
                 let _ = navigation.try_send(outcome);
                 false
+            }
+        })
+        .on_page_load(move |_, payload| {
+            // Évènement de la page seule, jamais d'une iframe.
+            if FRAMES_FILTERED && payload.event() == PageLoadEvent::Started {
+                if let Err(outcome) = navigate(payload.url(), &page_site, &page_id) {
+                    let _ = loaded.try_send(outcome);
+                }
             }
         })
         .build()
@@ -234,6 +253,33 @@ mod tests {
             "http://checkout.stripe.com/c/pay/cs_test_a1",
         ] {
             assert!(parse(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn bank_frame_does_not_close_the_payment_on_webkit() {
+        let site = Url::parse("https://clovergames.fr").unwrap();
+        let blocked = |value: &str, frames_filtered: bool| {
+            let url = Url::parse(value).unwrap();
+            navigate(&url, &site, "cs_test_a1")
+                .is_err_and(|outcome| !maybe_frame(&url, &outcome, frames_filtered))
+        };
+        for bank in [
+            "https://acs.banque.example/3ds/challenge",
+            "https://acs.banque.example:8443/3ds/challenge",
+        ] {
+            assert!(!blocked(bank, true));
+            // WebView2 ne soumet que la page : la banque y reste refusée.
+            assert!(blocked(bank, false));
+        }
+        for value in [
+            "https://clovergames.fr/shop",
+            "https://clovergames.fr/shop/success?session_id=cs_test_a1",
+            "http://acs.banque.example/",
+            "file:///etc/",
+            "tauri://localhost/",
+        ] {
+            assert!(blocked(value, true));
         }
     }
 

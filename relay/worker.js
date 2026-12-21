@@ -4,7 +4,7 @@
 // la limite de LIMITER par adresse IP et de Quota pour l'ensemble du relais. Aucune réponse
 // n'est mise en cache : les conditions de l'API CurseForge (§ 3.1) l'interdisent.
 //
-// Aussi GET /weather, la météo du ciel de l'accueil (src-tauri/src/weather.rs) : voir `weather`. Et
+// Aussi GET /weather, la météo de l'accueil jusqu'au launcher 0.12.0 : voir `weather`. Et
 // /p2p/, la rencontre des launchers pour les serveurs en pair à pair : voir p2p.js.
 
 import { p2p } from "./p2p.js";

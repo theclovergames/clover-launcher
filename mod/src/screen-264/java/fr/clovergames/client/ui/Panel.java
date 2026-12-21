@@ -6,11 +6,21 @@ import net.minecraft.client.Minecraft;
 final class Panel {
     private Panel() {}
 
-    static void button(Ui ui, int x, int y, int w, String text, boolean selected, Runnable action) {
-        boolean hover = action != null && ui.area(x, y, w, 17, () -> {
+    static boolean press(Ui ui, int x, int y, int w, Runnable action) {
+        return action != null && ui.area(x, y, w, 17, () -> {
             Minecraft.getInstance().getSoundManager().play(UiSound.click());
             action.run();
         });
+    }
+
+    static void hudButton(Ui ui, int x, int y, int w, String text, boolean selected, Runnable action) {
+        boolean hover = press(ui, x, y, w, action);
+        HudStyle.button(ui.c, x, y, w, text, selected, hover, action != null);
+        if (hover && ui.c.width(text) > w - 6) ui.tip(text);
+    }
+
+    static void button(Ui ui, int x, int y, int w, String text, boolean selected, Runnable action) {
+        boolean hover = press(ui, x, y, w, action);
         int fill = selected ? 0xFF245338 : hover ? Ui.ROOT : Ui.BARK;
         ui.panel(x, y, w, 17, fill);
         if (selected || hover) ui.outline(x, y, w, 17, selected ? Ui.LEAF : Ui.LICHEN);

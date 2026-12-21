@@ -28,6 +28,16 @@ final class HudSource extends ClassicGame {
             default: return true;
         }
     }
+    static void bindKeys(Keystrokes keys) {
+        keys.bind(LegacyInput.keyName(GAME.options.forwardKey.code), LegacyInput.keyName(GAME.options.leftKey.code),
+                LegacyInput.keyName(GAME.options.backKey.code), LegacyInput.keyName(GAME.options.rightKey.code), LegacyInput.keyName(GAME.options.jumpKey.code));
+    }
+
+    static void updateKeys(Keystrokes keys) {
+        keys.update(GAME.options.forwardKey.pressed, GAME.options.leftKey.pressed,
+                GAME.options.backKey.pressed, GAME.options.rightKey.pressed, GAME.options.jumpKey.pressed);
+    }
+
     static String label(Indicator id) {
         PlayerEntity player = player();
         switch (id) {
@@ -37,8 +47,6 @@ final class HudSource extends ClassicGame {
                 ItemStack stack = player.getMainHandStack();
                 if (stack == null || !stack.isDamageable()) return null;
                 return "Outil " + Indicator.percent(stack.getDamage(), stack.getMaxDamage()) + " %";
-            case KEYS: return PortableHud.keys(GAME.options.forwardKey.pressed, GAME.options.leftKey.pressed,
-                    GAME.options.backKey.pressed, GAME.options.rightKey.pressed, GAME.options.jumpKey.pressed);
             default: return null;
         }
     }

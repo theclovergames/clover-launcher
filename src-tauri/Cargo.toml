@@ -1,6 +1,6 @@
 [package]
 name = "clover-launcher"
-version = "0.12.0"
+version = "0.13.0"
 description = "Launcher officiel de Clover Games"
 authors = ["Clover Games"]
 edition = "2021"

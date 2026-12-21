@@ -13,7 +13,7 @@ export function dragLimits(x: number, y: number, width: number, height: number,
   return { left: bounds.left - x, right: bounds.right - x, top: bounds.top - y, bottom: bounds.bottom - y };
 }
 
-type Rig = Pick<SkinViewer, "camera" | "playerObject" | "playerWrapper">;
+type Rig = Pick<SkinViewer, "camera" | "playerObject" | "playerWrapper" | "globalLight" | "cameraLight">;
 
 // Un seul moteur d'animation, dans la fenêtre principale. La seconde rejoue les
 // transformations locales, y compris le pivot autour du point saisi.
@@ -25,7 +25,10 @@ function joints(rig: Rig) {
 }
 
 export function avatarPose(rig: Rig) {
+  const { globalLight, cameraLight } = rig;
   const pose: number[] = rig.camera.projectionMatrix.toArray();
+  // L'accueil a son propre éclairage.
+  pose.push(globalLight.intensity, cameraLight.intensity, cameraLight.decay, ...cameraLight.position.toArray());
   for (const joint of joints(rig)) {
     joint.position.toArray(pose, pose.length);
     joint.quaternion.toArray(pose, pose.length);
@@ -35,10 +38,15 @@ export function avatarPose(rig: Rig) {
 }
 
 export function applyAvatarPose(rig: Rig, pose: number[]) {
-  const { camera } = rig;
+  const { camera, globalLight, cameraLight } = rig;
   camera.projectionMatrix.fromArray(pose);
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   let i = camera.projectionMatrix.elements.length;
+  globalLight.intensity = pose[i++];
+  cameraLight.intensity = pose[i++];
+  cameraLight.decay = pose[i++];
+  cameraLight.position.fromArray(pose, i);
+  i += 3;
   for (const joint of joints(rig)) {
     joint.position.fromArray(pose, i);
     joint.quaternion.fromArray(pose, i + 3);

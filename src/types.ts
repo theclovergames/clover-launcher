@@ -536,8 +536,6 @@ export type Thread = {
   archived: boolean;
   muted: boolean;
 };
-/** Temps qu'il fait chez le joueur (relais Clover, MET Norway), pour le ciel de l'accueil. */
-export type Weather = { sky: "clear" | "fair" | "cloudy" | "overcast" | "fog" | "rain" | "storm" | "snow"; heavy: boolean; temperature: number | null };
 /** Lien du compte actif avec un autre joueur : demande `outgoing` envoyée, `incoming` reçue, `blocked` que le compte actif a bloqué. */
 export type Relation = "self" | "friend" | "outgoing" | "incoming" | "blocked" | "none";
 /** Profil d'un autre joueur (`/api/launcher/players`) : sans crédits, pièces ni amis, présence réservée à ses amis. */

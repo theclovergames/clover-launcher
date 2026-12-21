@@ -1660,9 +1660,6 @@ export default function App({ nativeWindowControls }: { nativeWindowControls: bo
           {!panelOpen && current.tab !== "home" && canGoBack(stack) && <Breadcrumb crumbs={trail(current, names)} onBack={goBack} onOpen={openCrumb} />}
           {current.tab === "home" && (
             <HomeScreen
-              scene={sceneOf(settings.hero)}
-              skyWeather={settings.skyWeather}
-              onScene={(hero) => updateSettings({ hero })}
               profileId={signedIn ? profile?.uuid : undefined}
               onSkins={profile ? () => push(route("skins")) : undefined}
               playerName={profile?.name ?? activeAccount?.name ?? ""}

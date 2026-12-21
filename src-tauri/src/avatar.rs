@@ -90,8 +90,8 @@ pub async fn avatar_open(
     let valid_png = |s: &str| s.starts_with("data:image/png;base64,") && s.len() <= 2_000_000;
     if !valid_png(&appearance.skin)
         || appearance.cape.as_deref().is_some_and(|s| !valid_png(s))
-        || !(1.0..=1024.0).contains(&width)
-        || !(1.0..=1024.0).contains(&height)
+        || !(1.0..=2048.0).contains(&width)
+        || !(1.0..=2048.0).contains(&height)
         || !viewport.is_finite()
         || viewport <= 0.0
     {
@@ -202,6 +202,22 @@ pub fn avatar_frame(
     Ok(visible)
 }
 
+/// Tauri active la fenêtre en l'affichant, même sans `focusable` : la fenêtre principale perdrait le
+/// focus, ce qui annule la prise en cours.
+#[cfg(windows)]
+fn show(window: &WebviewWindow) -> Result<(), &'static str> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    let hwnd = window.hwnd().map_err(|_| UNAVAILABLE)?;
+    // SAFETY: la fenêtre vient de Tauri et vit pendant l'appel.
+    unsafe { ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE) };
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn show(window: &WebviewWindow) -> Result<(), &'static str> {
+    window.show().map_err(|_| UNAVAILABLE)
+}
+
 #[tauri::command]
 pub fn avatar_show(
     window: WebviewWindow,
@@ -218,7 +234,7 @@ pub fn avatar_show(
     {
         return Err(UNAVAILABLE);
     }
-    window.show().map_err(|_| UNAVAILABLE)?;
+    show(&window)?;
     if let Some(drag) = state
         .0
         .lock()
