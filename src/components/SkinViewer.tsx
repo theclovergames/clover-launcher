@@ -66,8 +66,8 @@ function subscribeMotion(change: () => void) {
 /**
  * Un glissement horizontal fait tourner le personnage. Il revient de face au relâchement
  * sauf si `recenter` est désactivé. Quand les animations sont actives, il suit le curseur
- * du regard et change d’humeur au repos. Hors accueil, on peut aussi le soulever par
- * glissement vertical ou le frapper d’un clic.
+ * du regard et change d’humeur au repos, et un glissement vertical le soulève. Hors accueil,
+ * un clic le frappe.
  */
 export function SkinViewer({
   look,
@@ -143,6 +143,7 @@ export function SkinViewer({
     const state: Interaction = { busy: false, turn: 0 };
     let resize: ResizeObserver | undefined;
     let turnPlayer: ((angle: number) => void) | undefined;
+    let fitHome: (() => void) | undefined;
     const redraw = () => {
       if (!viewer.disposed && viewer.renderPaused) viewer.render();
     };
@@ -150,7 +151,8 @@ export function SkinViewer({
     if (slot) {
       const fit = () => {
         const { clientWidth: w, clientHeight: h } = slot;
-        if (!w || !h) return;
+        // Pris en main, l'aperçu garde la taille de départ : `attachGrab` le recadre au retour.
+        if (!w || !h || viewer.canvas.parentElement === document.body) return;
         viewer.zoom = Math.min(0.9, 1.24 * w / h);
         viewer.setSize(w, h);
         redraw();
@@ -161,9 +163,11 @@ export function SkinViewer({
       viewer.cameraLight.position.set(12, 24, 0);
       viewer.controls.minPolarAngle = viewer.controls.maxPolarAngle = Math.PI / 2 - 0.12;
       viewer.controls.update();
+      fitHome = fit;
+      // Posé une fois : la prise en main oriente elle-même le joueur à chaque image.
+      viewer.playerObject.rotation.y = 0.42;
       // SkinMoods réinitialise la pose à chaque image. Le glissement s’ajoute à la pose de trois quarts.
       const pose = () => {
-        viewer.playerObject.rotation.y = 0.42;
         viewer.playerWrapper.rotation.y += state.turn;
         const { leftLeg, rightLeg } = viewer.playerObject.skin;
         leftLeg.rotation.x -= 0.09;
@@ -183,11 +187,11 @@ export function SkinViewer({
       resize.observe(slot);
       viewer.canvas.addEventListener("webglcontextrestored", redraw);
     }
-    // À l’accueil, le clic simple et le glissement vertical ne déclenchent aucun geste.
+    // À l’accueil, le clic simple ne déclenche aucun geste.
     const detachHit = moods && !isHome ? attachHit(viewer, canvas.current, state, moods) : () => {};
-    const detachGrab = moods && !isHome ? attachGrab(viewer, canvas.current, moods, state, desktopDrag) : () => {};
+    const detachGrab = moods ? attachGrab(viewer, canvas.current, moods, state, desktopDrag, fitHome) : () => {};
     // Même figé, il revient de face en douceur ; d'un coup seulement si les animations sont réduites.
-    const detachRotation = attachRotation(viewer, canvas.current, !reduced, recenter, turnPlayer);
+    const detachRotation = attachRotation(viewer, canvas.current, state, !reduced, recenter, turnPlayer);
     moods?.follow(gazeAt(viewer, canvas.current, state, isHome ? 0.45 : 1.1));
     // Les « zzZ » partent du haut de la tête une fois qu'elle est tombée (la pose se fond en 0,9 s).
     let dozing = 0;
@@ -341,7 +345,7 @@ function headTop(viewer: Viewer, width: number, height: number) {
 
 /** Sur l’accueil, le glissement fait pivoter uniquement le joueur. Les aperçus sans décor
  * gardent les contrôles de caméra de skinview3d. Les deux reviennent par le chemin le plus court. */
-function attachRotation(viewer: Viewer, canvas: HTMLCanvasElement, motion: boolean, recenter: boolean, turnPlayer?: (angle: number) => void) {
+function attachRotation(viewer: Viewer, canvas: HTMLCanvasElement, state: Interaction, motion: boolean, recenter: boolean, turnPlayer?: (angle: number) => void) {
   if (!turnPlayer && !recenter) return () => {};
   const { camera, controls } = viewer;
   const azimuth = () => Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
@@ -381,7 +385,7 @@ function attachRotation(viewer: Viewer, canvas: HTMLCanvasElement, motion: boole
     frame = 0;
   };
   const move = (event: PointerEvent) => {
-    if (event.pointerId !== pointer || !canvas.clientHeight) return;
+    if (event.pointerId !== pointer || state.busy || !canvas.clientHeight) return;
     rotate((2 * Math.PI * (event.clientX - x) * controls.rotateSpeed) / canvas.clientHeight);
     x = event.clientX;
   };
@@ -552,9 +556,11 @@ function attachHit(viewer: Viewer, canvas: HTMLCanvasElement, state: Interaction
  * Lâché, il garde son élan (on peut le lancer) et retombe jusqu'à la hauteur de sa place, se tasse
  * s'il tombe vraiment, puis rentre à pied, tourné vers sa place ; lâché plus bas, il y remonte d'un
  * saut. Avec des élytres, il plane au lieu de tomber et remonte en volant au lieu de sauter. Arrivé,
- * il se retourne face à l'écran. Rend le nettoyage.
+ * il se retourne face à l'écran. `fitHome` : sur l'accueil, recadre l'aperçu revenu à sa place, et
+ * laisse la rotation à `attachRotation`. Rend le nettoyage.
  */
-function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimation, state: Interaction, desktopDrag: boolean) {
+function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimation, state: Interaction, desktopDrag: boolean, fitHome?: () => void) {
+  const orbit = viewer.controls.enabled;
   const player = viewer.playerObject;
   const parent = player.parent!;
   const raycaster = new Raycaster();
@@ -607,6 +613,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
 
   /** Même vitesse que les contrôles de skinview3d (OrbitControls) : un tour pour un glisser de la hauteur de l'aperçu. */
   const rotateView = (dx: number) => {
+    if (fitHome) return;
     const { camera, controls } = viewer;
     camera.position.sub(controls.target).applyAxisAngle(UP, (-2 * Math.PI * dx * controls.rotateSpeed) / canvas.clientHeight).add(controls.target);
     controls.update();
@@ -643,6 +650,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
     if (!slot.isConnected) return canvas.remove();
     slot.append(canvas);
     viewer.setSize(slot.clientWidth || width, slot.clientHeight || height);
+    fitHome?.();
   };
 
   /** Tourné vers sa place, de trois quarts pour qu'on voie encore son visage. */
@@ -833,7 +841,7 @@ function attachGrab(viewer: Viewer, canvas: HTMLCanvasElement, moods: MoodAnimat
       document.documentElement.releasePointerCapture(pressed.id);
     }
     pressed = null;
-    viewer.controls.enabled = true;
+    viewer.controls.enabled = orbit;
     canvas.style.cursor = "";
     document.documentElement.style.cursor = "";
   };

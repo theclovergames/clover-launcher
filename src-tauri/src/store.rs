@@ -28,8 +28,6 @@ pub struct Settings {
     pub hero: String,
     pub corners: String,
     pub ui_style: String,
-    /// Météo réelle chez le joueur dans le ciel de l'accueil ; désactivée, le relais n'est plus appelé.
-    pub sky_weather: bool,
     pub memory_auto: bool,
     pub memory_gb: u32,
     pub fullscreen: bool,
@@ -72,7 +70,6 @@ impl Default for Settings {
             hero: "forest".into(),
             corners: "rounded".into(),
             ui_style: "minecraft".into(),
-            sky_weather: true,
             memory_auto: true,
             memory_gb: 4,
             fullscreen: false,

@@ -1,13 +1,9 @@
-import { ChartNoAxesColumn, ArrowRight, Palette, Shirt, Trophy, UserPlus, Users, Wrench } from "lucide-react";
+import { ChartNoAxesColumn, ArrowRight, Shirt, Trophy, UserPlus, Users, Wrench } from "lucide-react";
 
-import { SceneChoices } from "@/components/SceneChoices";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SCENES, type Scene } from "@/lib/appearance";
 import { SectionTitle } from "@/components/Page";
 import type { FriendMenuActions } from "@/components/FriendMenu";
 import { FriendRow } from "@/components/FriendRow";
 import { HomeIdentity } from "@/components/HomeIdentity";
-import { LiveLandscape } from "@/components/LiveLandscape";
 import { HomeSky } from "@/components/HomeSky";
 import { NewsList } from "@/components/NewsList";
 import { RecentActivity } from "@/components/RecentActivity";
@@ -27,9 +23,6 @@ type Props = {
   profileId?: string;
   loadStats?: () => Promise<PlayerStats>;
   onSkins?: () => void;
-  scene: Scene;
-  skyWeather: boolean;
-  onScene: (scene: Scene) => void;
   /** Pseudo du compte actif. */
   playerName: string;
   look: SkinLook;
@@ -91,7 +84,7 @@ type Props = {
   onOpenLeaderboard?: () => void;
 };
 
-const stageAction = "grid size-10 place-items-center rounded-lg border border-white/15 bg-black/15 text-white transition-colors hover:bg-black/30 data-[state=open]:bg-black/35";
+const stageAction = "grid size-10 place-items-center rounded-lg border border-white/15 bg-white/5 text-white transition-colors hover:bg-white/10";
 
 /** Amis en ligne d'abord, puis par pseudo. */
 const byPresence = (a: ChatFriend, b: ChatFriend) => Number(Boolean(shownStatus(b))) - Number(Boolean(shownStatus(a))) || a.name.localeCompare(b.name, "fr");
@@ -170,8 +163,8 @@ function FriendsCard({ friends, modes, busy, onPlay, onJoinFriend, onWrite, onOp
   );
 }
 
-/** Le paysage et les actualités partagent une colonne. Seule la colonne sociale peut défiler. */
-export function HomeScreen({ profileId, loadStats, onSkins, scene, skyWeather, onScene, playerName, look, onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
+/** Le personnage et les actualités partagent une colonne. Seule la colonne sociale peut défiler. */
+export function HomeScreen({ profileId, loadStats, onSkins, playerName, look, onOpenConsole, play, modesBusy, onStop, onPlay, instances, selectedInstance, onSelectInstance, onOpenInstance, onCreateInstance, onManageInstances, versionOpen, animateSkin, modes, otherServers, onPlayServer, onRenameServer, onRenameError, news, minecraftNews, sessions, maintenance = false, onOpenNews, onOpenActivity, onReadNews, onReadMinecraft, onVote, friends = null, onWrite, onJoinFriend, onOpenPlayer, friendMenu, onOpenFriends, onOpenLeaderboard }: Props) {
   const busy = modesBusy ?? play.kind !== "ready";
   const current = instances.find((entry) => entry.id === selectedInstance) ?? instances[0];
 
@@ -187,10 +180,8 @@ export function HomeScreen({ profileId, loadStats, onSkins, scene, skyWeather, o
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(308px,34%,440px)] grid-rows-[minmax(0,1fr)_auto] gap-2">
         <section
           aria-label="Jouer à Clover Games"
-          className="tile @container/stage relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden text-white"
-          style={{ backgroundColor: SCENES[scene].color }}
+          className="tile @container/stage relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden bg-sunken bg-[radial-gradient(ellipse_58%_80%_at_50%_48%,rgba(255,255,255,0.15),transparent)] text-white"
         >
-          <LiveLandscape scene={scene} skyWeather={skyWeather} />
           <div className="pointer-events-none relative z-10 flex shrink-0 items-start justify-between gap-3 px-5 pt-5 compact-height:px-3 compact-height:pt-3 @min-[600px]/stage:px-6 @min-[600px]/stage:pt-6 [&>*]:pointer-events-auto">
             <HomeIdentity key={profileId} playerName={playerName} profileId={profileId} loadStats={loadStats} onProfile={onOpenActivity} />
             <div className="flex shrink-0 gap-2">
@@ -199,16 +190,6 @@ export function HomeScreen({ profileId, loadStats, onSkins, scene, skyWeather, o
                   <Shirt className="size-[18px]" aria-hidden />
                 </button>
               )}
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button type="button" className={stageAction} title="Changer le fond" aria-label="Changer le fond">
-                    <Palette className="size-[18px]" aria-hidden />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent align="end" alignOffset={-7} sideOffset={8} aria-label="Fond de l’accueil" className="w-auto p-2">
-                  <SceneChoices compact scene={scene} onChange={onScene} />
-                </PopoverContent>
-              </Popover>
             </div>
           </div>
           <HomeSky look={look} animateSkin={animateSkin} />
