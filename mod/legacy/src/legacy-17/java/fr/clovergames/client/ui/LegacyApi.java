@@ -5,6 +5,7 @@ import net.minecraft.client.util.Window;
 import static fr.clovergames.client.ui.HudSource.GAME;
 
 final class LegacyApi {
+    static String keyName(net.minecraft.client.option.KeyBinding key) { return LegacyInput.keyName(key.getCode()); }
     static final boolean LATENCY = false;
     static PlayerEntity player() { return GAME.field_3805; }
     static boolean reduced() { return false; }

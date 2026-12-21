@@ -6,7 +6,7 @@ import static fr.clovergames.client.ui.Indicator.*;
 enum Profile {
     PERSONAL("Personnel"),
     SURVIVAL("Survie", XYZ, HEADING, BIOME, TOOL, ARMOR),
-    COMPETITIVE("Compétition", FPS, LATENCY, KEYS, CPS, EFFECTS),
+    COMPETITIVE("Compétition", FPS, LATENCY, KEYS, EFFECTS),
     FRIENDS("Entre amis", SOCIAL, MEETING),
     PHOTO("Capture");
 

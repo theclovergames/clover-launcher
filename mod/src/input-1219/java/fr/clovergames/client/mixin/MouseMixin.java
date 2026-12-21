@@ -18,8 +18,8 @@ abstract class MouseMixin {
 
     @Inject(method = "onButton", at = @At("HEAD"))
     private void cloverclient$click(long window, MouseButtonInfo button, int action, CallbackInfo ci) {
-        if (action != InputConstants.PRESS) return;
-        if (button.button() == InputConstants.MOUSE_BUTTON_LEFT) PortableHud.click(true);
-        else if (button.button() == InputConstants.MOUSE_BUTTON_RIGHT) PortableHud.click(false);
+        boolean pressed = action == InputConstants.PRESS;
+        if (button.button() == InputConstants.MOUSE_BUTTON_LEFT) PortableHud.click(true, pressed);
+        else if (button.button() == InputConstants.MOUSE_BUTTON_RIGHT) PortableHud.click(false, pressed);
     }
 }

@@ -4,23 +4,25 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import static fr.clovergames.client.ui.HudPosition.clamp;
+import static fr.clovergames.client.ui.HudStyle.*;
 
 /** Éditeur commun aux écrans GLFW, SDL et LWJGL 2. Les réglages restent locaux jusqu'à Enregistrer. */
 final class PortablePanel {
-    private static final int PAPER = 0xFFF1ECE2, MINT = 0xFF7FD197, MUTED = 0xFFB6AFA2, ROOT = 0xFF2C2820;
     private static final String[] PAGES = {"HUD", "Profils", "Zoom", "Interface"};
     private final ClientSettings draft = PortableHud.settings.copy();
     private final Runnable exit;
     private final List<Hit> hits = new ArrayList<>();
     private boolean quick, editing, mask;
     private int page, offset, visible, rows, left, top, size, mx, my, width, height;
-    private int dx, dy, dragWidth;
+    private HudPresets presets;
+    private int dx, dy, dragWidth, dragHeight;
     private Indicator selected, dragged;
     private HudCanvas c;
     private String error;
 
     PortablePanel(Runnable exit) {
         this.exit = exit;
+        HudSource.bindKeys(PortableHud.HUD.keys);
         quick = PortableHud.picker;
         PortableHud.picker = false;
     }
@@ -33,24 +35,43 @@ final class PortablePanel {
         my = mouseY;
         hits.clear();
         if (editing) { editor(); return; }
-        c.fill(0, 0, w, h, 0x700A0907);
+        c.fill(0, 0, w, h, NIGHT);
         if (quick) { picker(); return; }
         size = Math.min(402, w - 24);
         left = (w - size) / 2;
         int panel = Math.min(310, h - 12);
         int y = (h - panel) / 2, bottom = y + panel - 25;
-        c.fill(left - 6, y, left + size + 6, y + panel, 0xF814120F);
-        c.text("Interface Clover", left + 4, y + 9, PAPER, true);
+        frame(c, left - 6, y, size + 12, panel);
+        logo(c, left, y + 1);
+        c.text("§lClover Client", left + 29, y + 10, PAPER, true);
         String profile = draft.active.label;
-        c.text(profile, left + size - 4 - c.width(profile), y + 9, MINT, true);
+        c.text(profile, left + size - 4 - c.width(profile), y + 10, MUTED, false);
+        c.fill(left, y + 45, left + size, y + 46, EDGE);
         for (int i = 0; i < PAGES.length; i++) {
             int index = i;
-            button(left + size * i / 4, y + 25, size / 4 - 2, PAGES[i], i == page, () -> {
+            Hit hit = new Hit(left + size * i / 4, y + 27, size / 4, 19, () -> {
                 page = index; offset = 0; selected = null;
             });
+            hits.add(hit);
+            tab(c, hit.x, hit.y, hit.width, PAGES[i], i == page, hit.contains(mx, my), 0);
         }
-        top = y + 49;
-        visible = Math.max(1, (bottom - top - 13) / 20);
+        top = y + 52;
+        int fullWidth = size;
+        if (page == 0 && selected != null) {
+            button(left, top, 48, "<  HUD", false, () -> { selected = null; offset = 0; });
+            c.text("§l" + selected.label, left + 55, top + 5, PAPER, true);
+            c.text(HudRenderer.fit(c, selected.description, size - 4), left + 2, top + 21, MUTED, false);
+            top += 36;
+            int preview = Math.min(150, size - 196);
+            size -= preview + 10;
+            HudStyle.preview(c, PortableHud.HUD, left + size + 10, top, preview, Math.min(161, bottom - top - 15), draft.layout(), selected);
+        } else if (page == 3 && HudSource.canReplaceCrosshair()) {
+            HudStyle.backdrop(c, left, top, size, 31);
+            HudRenderer.crosshair(c, left + size / 2, top + 15, draft.layout());
+            top += 35;
+        }
+        int step = page == 0 && selected == null ? 44 : 20;
+        visible = Math.max(1, (bottom - top - 13) / step);
         rows = 0;
         if (page == 0) widgets();
         else if (page == 1) profiles();
@@ -58,35 +79,57 @@ final class PortablePanel {
         else options();
         offset = clamp(offset, 0, Math.max(0, rows - visible));
         if (rows > visible) {
-            int x = left + size + 1, track = 20 * visible;
-            c.fill(x, top, x + 2, top + track, ROOT);
-            c.fill(x, top + track * offset / rows, x + 2, top + track * (offset + visible) / rows, MINT);
+            int x = left + size + 1, track = step * visible;
+            c.fill(x, top, x + 2, top + track, SLOT);
+            c.fill(x, top + track * offset / rows, x + 2, top + track * (offset + visible) / rows, MUTED);
         }
-        String hint = page == 0 ? "Choisis un nom pour régler le module." : page == 1 ? "Ctrl + Maj droite · Profils rapides" : "Maj droite · Interface Clover";
+        size = fullWidth;
+        String hint = page == 0 ? selected == null ? "Choisis un module pour le régler." : "Aperçu des réglages" : page == 1 ? "Ctrl + Maj droite · Profils rapides" : "Maj droite · Interface Clover";
         c.text(error == null ? hint : error, left + 3, bottom - 12, error == null ? MUTED : 0xFFFFA0AB, false);
-        button(left, bottom, 105, "Modifier le HUD", true, () -> { editing = true; mask = false; });
+        button(left, bottom, 105, "Modifier le HUD", false, () -> { presets = new HudPresets(draft); editing = true; mask = false; });
         button(left + size - 146, bottom, 62, "Annuler", false, exit);
         button(left + size - 81, bottom, 81, "Enregistrer", true, this::save);
     }
 
     private void widgets() {
         if (selected == null) {
+            int index = 0, w = size / 2 - 3;
             for (Indicator id : Indicator.ALL) {
                 if (!HudSource.supports(id)) continue;
+                int row = index / 2 - offset, x = left + (index++ % 2) * (w + 5);
+                if (row < 0 || row >= visible) continue;
                 ClientSettings.Widget item = draft.widget(id);
-                int y = row(id.label + "  >", item.enabled, () -> item.enabled = !item.enabled);
-                if (y >= 0) hits.add(new Hit(left, y, size - 103, 17, () -> { selected = id; offset = 0; }));
+                int y = top + row * 44;
+                Hit open = new Hit(x, y, w, 39, () -> { selected = id; offset = 0; });
+                Hit enable = new Hit(x + w - 30, y, 30, 20, () -> item.enabled = !item.enabled);
+                hits.add(open);
+                hits.add(enable);
+                c.surface(x, y, w, 39, open.contains(mx, my) ? HOVER : SLOT, EDGE);
+                toggle(c, x + w - 25, y + 5, item.enabled, enable.contains(mx, my));
+                c.text(id.cardLabel(c, w - 37), x + 6, y + 6, PAPER, true);
+                String description = id.description;
+                int cut = description.length();
+                while (cut > 0 && c.width(description.substring(0, cut)) > w - 12) {
+                    cut = description.lastIndexOf(' ', cut - 1);
+                }
+                if (cut < 1) cut = description.length();
+                c.text(description.substring(0, cut), x + 6, y + 18, MUTED, false);
+                if (cut < description.length()) c.text(HudRenderer.fit(c, description.substring(cut + 1), w - 12), x + 6, y + 28, MUTED, false);
             }
+            rows = (index + 1) / 2;
             return;
         }
         ClientSettings.Widget item = draft.widget(selected);
-        row(selected.label, "Retour", () -> { selected = null; offset = 0; });
+        ClientSettings.Layout layout = draft.layout();
         row("Afficher", item.enabled, () -> item.enabled = !item.enabled);
+        if (selected == Indicator.FPS) row("Courbe de FPS", layout.graph, () -> layout.graph = !layout.graph);
+        if (selected == Indicator.KEYS) row("Clavier", Keystrokes.MODES[layout.keyboard],
+                () -> layout.keyboard = (layout.keyboard + 1) % Keystrokes.MODES.length);
         row("Taille", item.scale + " %", () -> item.scale = item.scale >= 200 ? 75 : Math.min(200, item.scale + 25));
         row("Opacité", item.background + " %", () -> item.background = (item.background + 20) % 120);
         row("Couleur", new String[]{"Ivoire", "Trèfle", "Ciel", "Sable", "Rose"}[item.color],
                 () -> item.color = (item.color + 1) % ClientSettings.COLORS.length);
-        row("Position verrouillée", item.locked, () -> item.locked = !item.locked);
+        row("Verrouiller", item.locked, () -> item.locked = !item.locked);
         if (selected == Indicator.TIMER) {
             row("Chronomètre", PortableHud.running() ? "Pause" : "Démarrer", () -> PortableHud.stopwatch(false));
             row("Chronomètre", "Remise à zéro", () -> PortableHud.stopwatch(true));
@@ -136,8 +179,8 @@ final class PortablePanel {
 
     private void picker() {
         int x = width / 2, y = height / 2;
-        c.fill(x - 145, y - 93, x + 145, y + 93, 0xF814120F);
-        c.text("Profils Clover", x - 36, y - 82, MINT, true);
+        frame(c, x - 145, y - 93, 290, 186);
+        c.text("Profils Clover", x - 36, y - 82, GOLD, true);
         for (Profile profile : Profile.values()) {
             if (!supported(profile)) continue;
             int index = profile.ordinal();
@@ -158,47 +201,70 @@ final class PortablePanel {
         c.fill(0, 0, width, height, 0x5514120F);
         if (dragged != null) {
             ClientSettings.Widget widget = draft.widget(dragged);
-            widget.position.place(mx - dx, my - dy, width, height, dragWidth, Math.round(16 * widget.scale / 100f));
+            widget.position.place(mx - dx, my - dy, width, height, dragWidth, dragHeight);
             c.fill(width / 2, 0, width / 2 + 1, height, 0x507FD197);
             c.fill(0, height / 2, width, height / 2 + 1, 0x507FD197);
         }
         for (Indicator id : Indicator.ALL) {
             ClientSettings.Widget item = draft.widget(id);
             if (!item.enabled || !HudSource.supports(id)) continue;
-            int w = PortableHud.draw(c, width, height, id, item, id.example, selected == id);
-            int h = Math.round(16 * item.scale / 100f);
-            int x = item.position.x(width, w), y = item.position.y(height, h);
-            hits.add(new Hit(x, y, w, h, () -> {
+            HudRenderer.Bounds box = PortableHud.HUD.draw(c, width, height, draft.layout(), id, id.example, selected == id, true);
+            hits.add(new Hit(box.x, box.y, box.width, box.height, () -> {
                 selected = id;
-                if (!item.locked) { dragged = id; dx = mx - x; dy = my - y; dragWidth = w; }
+                if (!item.locked) {
+                    dragged = id;
+                    dx = mx - box.x;
+                    dy = my - box.y;
+                    dragWidth = box.width;
+                    dragHeight = box.height;
+                }
             }));
         }
         if (mask || dragged != null) return;
         int x = width / 2 - 145;
-        c.fill(x - 3, height - 46, x + 293, height - 2, 0xF814120F);
+        int extra = draft.active == Profile.PHOTO ? 0 : 21;
+        frame(c, x - 4, height - 46 - extra, 298, 44 + extra);
+        if (extra != 0) {
+            c.text("Préréglages", x + 2, height - 56, GOLD, true);
+            int px = x + 66;
+            for (HudPresets.Preset preset : HudPresets.ALL) {
+                if (preset == HudPresets.Preset.DUEL && !HudSource.supports(Indicator.EFFECTS)) continue;
+                button(px, height - 61, preset.width, preset.label, presets.active == preset, () -> {
+                    presets.apply(preset);
+                    selected = null;
+                });
+                px += preset.width + 3;
+            }
+            button(px, height - 61, 53, "Annuler", false, presets.active == null ? null : presets::undo);
+        }
         c.text("Aperçu · Glisser · Molette · Tab pour masquer", x + 5, height - 39, MUTED, false);
         button(x + 2, height - 23, 100, "Retour", false, this::close);
         button(x + 188, height - 23, 100, "Enregistrer", true, this::save);
     }
 
-    private int row(String label, boolean on, Runnable action) {
-        return row(label, on ? "Activé" : "Désactivé", action);
+    private void row(String label, boolean on, Runnable action) {
+        int index = rows++ - offset;
+        if (index < 0 || index >= visible) return;
+        int y = top + index * 20;
+        Hit hit = new Hit(left + size - 32, y, 32, 17, action);
+        hits.add(hit);
+        c.text(HudRenderer.fit(c, label, size - 36), left + 4, y + 4, PAPER, true);
+        toggle(c, left + size - 25, y + 3, on, hit.contains(mx, my));
     }
 
-    private int row(String label, String value, Runnable action) {
+    private void row(String label, String value, Runnable action) {
         int index = rows++ - offset;
-        if (index < 0 || index >= visible) return -1;
+        if (index < 0 || index >= visible) return;
         int y = top + index * 20;
-        c.text(label, left + 4, y + 4, PAPER, true);
-        button(left + size - 100, y, 98, value, value.equals("Activé") || value.equals("Actif"), action);
-        return y;
+        int bw = Math.min(100, size * 2 / 5);
+        c.text(HudRenderer.fit(c, label, size - bw - 7), left + 4, y + 4, PAPER, true);
+        button(left + size - bw, y, bw - 2, value, value.equals("Actif"), action);
     }
 
     private void button(int x, int y, int w, String label, boolean on, Runnable action) {
         Hit hit = new Hit(x, y, w, 17, action);
-        hits.add(hit);
-        c.fill(x, y, x + w, y + 17, on ? 0xFF245338 : hit.contains(mx, my) ? 0xFF494137 : ROOT);
-        c.text(label, x + (w - c.width(label)) / 2, y + 5, on ? MINT : PAPER, true);
+        if (action != null) hits.add(hit);
+        HudStyle.button(c, x, y, w, label, on, action != null && hit.contains(mx, my), action != null);
     }
 
     private void save() {

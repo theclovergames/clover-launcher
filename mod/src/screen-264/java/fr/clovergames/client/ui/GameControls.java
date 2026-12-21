@@ -18,6 +18,7 @@ public final class GameControls {
     private static final Zoom ZOOM = new Zoom();
     private static ClientSettings settings = ClientSettings.load();
     private static long lastFrame, indicatorUntil;
+    static final HudRenderer HUD = new HudRenderer();
     static final HudData DATA = new HudData();
     private static Object connection;
     private static String server;
@@ -55,6 +56,7 @@ public final class GameControls {
 
     private static void applyProfile(Minecraft game) {
         DATA.labels.clear();
+        HUD.reset();
         var hud = game.gui.hud;
         if (settings.active == Profile.PHOTO) {
             if (!hud.isHidden()) {
@@ -117,29 +119,18 @@ public final class GameControls {
     }
 
     public static void click(long window, MouseButtonInfo button, int action) {
-        if (action != InputConstants.PRESS || !settings.widget(Indicator.CPS).enabled) return;
+        if (!settings.widget(Indicator.KEYS).enabled) return;
         Minecraft game = Minecraft.getInstance();
-        if (window != game.getWindow().handle() || !playing(game)) return;
+        if (window != game.getWindow().handle() || action == InputConstants.PRESS && !playing(game)) return;
         long now = System.nanoTime() / 1_000_000;
-        if (button.isLeftMouse()) DATA.left.press(now);
-        if (button.isRightMouse()) DATA.right.press(now);
+        if (button.isLeftMouse()) HUD.keys.left.button(action == InputConstants.PRESS, now);
+        if (button.isRightMouse()) HUD.keys.right.button(action == InputConstants.PRESS, now);
     }
 
     public static boolean crosshair(GuiGraphicsExtractor graphics) {
         var layout = settings.layout();
         if (layout.crosshair == 0 || settings.active == Profile.PHOTO) return false;
-        int x = graphics.guiWidth() / 2, y = graphics.guiHeight() / 2;
-        int r = layout.radius, color = ClientSettings.COLORS[layout.tint];
-        if (layout.crosshair == 1) {
-            int d = r / 3;
-            graphics.fill(x - d, y - d, x + d + 1, y + d + 1, color);
-        } else {
-            int gap = layout.crosshair == 2 ? 0 : 2;
-            graphics.fill(x - r, y, x + 1 - gap, y + 1, color);
-            graphics.fill(x + gap, y, x + r + 1, y + 1, color);
-            graphics.fill(x, y - r, x + 1, y + 1 - gap, color);
-            graphics.fill(x, y + gap, x + 1, y + r + 1, color);
-        }
+        HudRenderer.crosshair(CloverScreen.canvas(graphics, Minecraft.getInstance().font), graphics.guiWidth() / 2, graphics.guiHeight() / 2, layout);
         return true;
     }
 
@@ -170,10 +161,13 @@ public final class GameControls {
         Minecraft game = Minecraft.getInstance();
         if (game.player == null || game.gui.hud.isHidden() || game.getDebugOverlay().showDebugScreen()
                 || game.gui.screen() instanceof ControlScreen) return;
+        var canvas = CloverScreen.canvas(graphics, game.font);
         for (Indicator id : Indicator.ALL) {
             var widget = settings.widget(id);
             String label = DATA.labels.get(id);
-            if (widget.enabled && label != null && HudData.visible(id, game, settings)) draw(graphics, id, widget, label, false);
+            if (widget.enabled && label != null && HudData.visible(id, game, settings)) {
+                HUD.draw(canvas, graphics.guiWidth(), graphics.guiHeight(), settings.layout(), id, label, false, false);
+            }
         }
         if (settings.indicator && ZOOM.active() && System.nanoTime() < indicatorUntil) {
             String label = "×" + Math.round(10 * ZOOM.factor()) / 10.0;
@@ -185,43 +179,5 @@ public final class GameControls {
         if (game.player == null || game.showOnlyReducedInfo()) return "X 128  Y 64  Z -32";
         var pos = game.player.blockPosition();
         return "X " + pos.getX() + "  Y " + pos.getY() + "  Z " + pos.getZ();
-    }
-
-    record Bounds(int x, int y, int width, int height) {
-        boolean contains(double mx, double my) {
-            return mx >= x && mx < x + width && my >= y && my < y + height;
-        }
-    }
-
-    static Bounds draw(GuiGraphicsExtractor graphics, Indicator id, ClientSettings.Widget widget, String label, boolean selected) {
-        var font = Minecraft.getInstance().font;
-        float scale = widget.scale / 100f;
-        int extra = id == Indicator.GRAPH ? DATA.samples.length + 4 : 0;
-        int room = (int) ((graphics.guiWidth() - 8) / scale) - 10 - extra;
-        if (font.width(label) > room) label = font.plainSubstrByWidth(label, room - 7) + "…";
-        int w = (int) Math.ceil((font.width(label) + 10 + extra) * scale), h = (int) Math.ceil(16 * scale);
-        int x = widget.position.x(graphics.guiWidth(), w), y = widget.position.y(graphics.guiHeight(), h);
-        if (widget.background > 0) graphics.fill(x, y, x + w, y + h, Ui.alpha(Ui.SOIL, widget.background * 255 / 100));
-        if (selected) {
-            Ui ui = new Ui.Hits().frame(CloverScreen.canvas(graphics, font), 0, 0);
-            ui.outline(x - 1, y - 1, w + 2, h + 2, Ui.LEAF_HI);
-        }
-        graphics.pose().pushMatrix().translate(x, y).scale(scale);
-        graphics.text(font, label, 5, 4, ClientSettings.COLORS[widget.color], true);
-        if (extra != 0) {
-            int peak = 1, start = font.width(label) + 9;
-            for (int sample : DATA.samples) peak = Math.max(peak, sample);
-            int previous = 0;
-            for (int i = 0; i < DATA.samples.length; i++) {
-                int sample = DATA.sample(i);
-                if (sample == 0) continue;
-                int height = Math.max(1, sample * 10 / peak);
-                if (previous == 0) previous = height;
-                graphics.fill(start + i, 12 - Math.max(previous, height), start + i + 1, 14 - Math.min(previous, height), Ui.LEAF_HI);
-                previous = height;
-            }
-        }
-        graphics.pose().popMatrix();
-        return new Bounds(x, y, w, h);
     }
 }

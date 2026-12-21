@@ -22,7 +22,7 @@ abstract class MouseMixin {
 
     @ModifyExpressionValue(method = "tick", at = @At(value = "INVOKE", target = "Lorg/lwjgl/input/Mouse;getEventButton()I", ordinal = 0, remap = false))
     private int cloverclient$click(int button) {
-        if ((button == 0 || button == 1) && Mouse.getEventButtonState()) PortableHud.click(button == 0);
+        if (button == 0 || button == 1) PortableHud.click(button == 0, Mouse.getEventButtonState());
         return button;
     }
 }

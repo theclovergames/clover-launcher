@@ -4,7 +4,7 @@ final class Rotation {
     private Rotation() {}
 
     static float drag(float yaw, double dx) {
-        return (float) Math.IEEEremainder(yaw + dx * 2, 360);
+        return (float) Math.IEEEremainder(yaw - dx * 2, 360);
     }
 
     static float head(float yaw, double dx) {

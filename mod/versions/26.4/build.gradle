@@ -1,4 +1,5 @@
 sourceSets {
+    main.resources.srcDir 'src/main/resources'
     checks {
         compileClasspath += sourceSets.main.runtimeClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath

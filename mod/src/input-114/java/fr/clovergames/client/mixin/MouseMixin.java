@@ -16,6 +16,6 @@ abstract class MouseMixin {
 
     @Inject(method = "onPress", at = @At("HEAD"))
     private void cloverclient$click(long window, int button, int action, int modifiers, CallbackInfo ci) {
-        if (action == 1 && (button == 0 || button == 1)) PortableHud.click(button == 0);
+        if (button == 0 || button == 1) PortableHud.click(button == 0, action == 1);
     }
 }

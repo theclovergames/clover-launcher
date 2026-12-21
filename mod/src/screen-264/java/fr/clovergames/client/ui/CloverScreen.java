@@ -1,6 +1,7 @@
 package fr.clovergames.client.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import fr.clovergames.client.CloverClient;
 import fr.clovergames.client.Friends;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -8,11 +9,15 @@ import net.minecraft.client.gui.components.AbstractWidget;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.Identifier;
 
 /** Écran du menu Clover, Minecraft 26.4 : rendu par `extractRenderState`. */
 public final class CloverScreen extends Screen {
@@ -128,20 +133,53 @@ public final class CloverScreen extends Screen {
 
     /** Toile de dessin sur l'API de rendu de cette version. */
     static Canvas canvas(GuiGraphicsExtractor graphics, Font font) {
+        return canvas(graphics, font, false);
+    }
+
+    private static final Style BODY = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.tryParse("cloverclient:body")));
+    private static final Style HEADING = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.tryParse("cloverclient:heading")));
+    private static final Identifier SURFACE = Identifier.tryParse("cloverclient:hud_surface");
+    private static final Identifier OUTLINE = Identifier.tryParse("cloverclient:hud_outline");
+
+    /** Seuls les contrôles du menu changent de police. La mesure du HUD suit la police du jeu. */
+    static Canvas canvas(GuiGraphicsExtractor graphics, Font font, boolean menu) {
         return new Canvas() {
+            private Component label(String text) {
+                return text.startsWith("§l") ? Component.literal(text.substring(2)).withStyle(HEADING)
+                        : Component.literal(text).withStyle(BODY);
+            }
+
+            @Override
+            public void scaled(String label, int x, int y, int color, float scale, boolean shadow) {
+                graphics.pose().pushMatrix().translate(x, y).scale(scale);
+                text(label, 0, 0, color, shadow);
+                graphics.pose().popMatrix();
+            }
+
             @Override
             public void fill(int x0, int y0, int x1, int y1, int argb) {
                 graphics.fill(x0, y0, x1, y1, argb);
             }
 
             @Override
+            public void surface(int x, int y, int w, int h, int color, int edge) {
+                if (!CloverClient.RESOURCES) {
+                    Canvas.super.surface(x, y, w, h, color, edge);
+                    return;
+                }
+                graphics.blitSprite(GuiPipeline.TEXTURED, SURFACE, x, y, w, h, color);
+                if (edge != 0) graphics.blitSprite(GuiPipeline.TEXTURED, OUTLINE, x, y, w, h, edge);
+            }
+
+            @Override
             public void text(String text, int x, int y, int argb, boolean shadow) {
-                graphics.text(font, text, x, y, argb, shadow);
+                if (menu && CloverClient.RESOURCES) graphics.text(font, label(text), x, y, argb, false);
+                else graphics.text(font, text, x, y, argb, shadow);
             }
 
             @Override
             public int width(String text) {
-                return font.width(text);
+                return menu && CloverClient.RESOURCES ? font.width(label(text)) : font.width(text);
             }
 
             /** Couche au-dessus de tout ce qui précède, texte compris (rendu différé depuis 1.21.6). */

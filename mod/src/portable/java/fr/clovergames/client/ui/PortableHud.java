@@ -10,12 +10,11 @@ import static fr.clovergames.client.ui.Indicator.*;
 /** Moteur Java 8 des versions antérieures à la 26.4. Les adaptateurs fournissent les données du jeu. */
 public final class PortableHud {
     private static final Zoom ZOOM = new Zoom();
-    private static final Clicks LEFT = new Clicks(), RIGHT = new Clicks();
+    static final HudRenderer HUD = new HudRenderer();
     private static final DateTimeFormatter CLOCK_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
     private static final String[] COMPASS = {"Sud", "Sud-ouest", "Ouest", "Nord-ouest", "Nord", "Nord-est", "Est", "Sud-est"};
     private static final EnumMap<Indicator, String> labels = new EnumMap<>(Indicator.class);
-    private static final int[] graph = new int[36];
-    private static int cursor, frames, fps;
+    private static int frames, fps;
     private static long sampleStart, session, timer, elapsed, lastFrame, nextRefresh, showZoom;
     private static Object connection;
     private static Profile beforePhoto;
@@ -32,16 +31,20 @@ public final class PortableHud {
             finishPhoto();
             connection = current;
             session = sampleStart = System.nanoTime();
-            frames = fps = cursor = 0;
+            frames = fps = 0;
             timer = elapsed = nextRefresh = 0;
-            java.util.Arrays.fill(graph, 0);
+            HUD.reset();
             labels.clear();
             ZOOM.reset();
             HudSource.reset();
             settings.enter(current == null ? null : HudSource.server());
         }
         if (restore > 0 && --restore == 0) finishPhoto();
-        if (!HudSource.playing()) ZOOM.reset();
+        if (!HudSource.playing()) {
+            ZOOM.reset();
+            HUD.keys.left.reset();
+            HUD.keys.right.reset();
+        }
     }
 
     static void save(ClientSettings draft) throws IOException {
@@ -59,6 +62,7 @@ public final class PortableHud {
             HudSource.hide(true);
         }
         settings = draft;
+        HUD.reset();
         labels.clear();
         nextRefresh = 0;
         ZOOM.reset();
@@ -98,8 +102,10 @@ public final class PortableHud {
         return true;
     }
 
-    public static void click(boolean left) {
-        if (settings.widget(CPS).enabled && HudSource.playing()) (left ? LEFT : RIGHT).press(System.nanoTime() / 1_000_000);
+    public static void click(boolean left, boolean pressed) {
+        if (settings.widget(KEYS).enabled && (!pressed || HudSource.playing())) {
+            (left ? HUD.keys.left : HUD.keys.right).button(pressed, System.nanoTime() / 1_000_000);
+        }
     }
 
     public static double fov(double base) {
@@ -115,10 +121,6 @@ public final class PortableHud {
         return COMPASS[Math.floorMod(Math.round(yaw / 45), 8)] + " · " + Math.floorMod(Math.round(yaw), 360) + "°";
     }
 
-    static String keys(boolean up, boolean left, boolean down, boolean right, boolean jump) {
-        return (up ? "↑ " : "· ") + (left ? "← " : "· ") + (down ? "↓ " : "· ") + (right ? "→" : "·") + (jump ? " Saut" : "");
-    }
-
     static String coordinates(double x, double y, double z) {
         return "X " + (int) Math.floor(x) + "  Y " + (int) Math.floor(y) + "  Z " + (int) Math.floor(z);
     }
@@ -132,21 +134,6 @@ public final class PortableHud {
     public static boolean customCrosshair() {
         return HudSource.canReplaceCrosshair() && settings.layout().crosshair != 0 && connection != null && !HudSource.hidden() && !HudSource.debug()
                 && HudSource.firstPerson() && HudSource.playing();
-    }
-
-    private static void crosshair(HudCanvas c, int x, int y) {
-        ClientSettings.Layout layout = settings.layout();
-        int r = layout.radius, color = ClientSettings.COLORS[layout.tint];
-        if (layout.crosshair == 1) {
-            int d = r / 3;
-            c.fill(x - d, y - d, x + d + 1, y + d + 1, color);
-        } else {
-            int gap = layout.crosshair == 2 ? 0 : 2;
-            c.fill(x - r, y, x + 1 - gap, y + 1, color);
-            c.fill(x + gap, y, x + r + 1, y + 1, color);
-            c.fill(x, y - r, x + 1, y + 1 - gap, color);
-            c.fill(x, y + gap, x + 1, y + r + 1, color);
-        }
     }
 
     static void stopwatch(boolean clear) {
@@ -167,9 +154,9 @@ public final class PortableHud {
 
     public static void render(HudCanvas canvas, int width, int height) {
         if (connection == null || connection != HudSource.connection() || HudSource.hidden() || HudSource.debug() || settings.active == Profile.PHOTO) return;
-        if (customCrosshair()) crosshair(canvas, width / 2, height / 2);
+        if (customCrosshair()) HudRenderer.crosshair(canvas, width / 2, height / 2, settings.layout());
         long now = System.nanoTime();
-        if (settings.widget(FPS).enabled || settings.widget(GRAPH).enabled) {
+        if (settings.widget(FPS).enabled) {
             frames++;
             if (now - sampleStart >= 1_000_000_000L) {
                 fps = (int) Math.round(frames * 1.0e9 / (now - sampleStart));
@@ -183,52 +170,27 @@ public final class PortableHud {
                 if (!settings.widget(id).enabled || !HudSource.supports(id) || !allowed(id, settings)) { labels.remove(id); continue; }
                 String label;
                 switch (id) {
-                    case GRAPH: graph[cursor++ % graph.length] = fps;
-                    case FPS: label = fps == 0 ? null : fps + " FPS"; break;
+                    case FPS:
+                        if (settings.layout().graph) HUD.sample(fps);
+                        label = fps == 0 ? null : fps + " FPS";
+                        break;
                     case CLOCK: label = LocalTime.now().format(CLOCK_FORMAT); break;
                     case TIMER: label = "Chrono " + duration((elapsed + (running() ? now - timer : 0)) / 1_000_000_000L); break;
                     case SESSION: label = "Partie " + duration((now - session) / 1_000_000_000L); break;
-                    case CPS: label = "CPS " + LEFT.count(now / 1_000_000) + " / " + RIGHT.count(now / 1_000_000); break;
-                    case KEYS: continue;
+                    case KEYS: HudSource.bindKeys(HUD.keys); label = ""; break;
                     default: label = HudSource.label(id);
                 }
                 labels.put(id, label);
             }
         }
-        if (settings.widget(KEYS).enabled) labels.put(KEYS, HudSource.label(KEYS));
+        if (settings.widget(KEYS).enabled) HudSource.updateKeys(HUD.keys);
         for (Indicator id : ALL) {
             String label = labels.get(id);
-            if (label != null && allowed(id, settings)) draw(canvas, width, height, id, settings.widget(id), label, false);
+            if (label != null && allowed(id, settings)) HUD.draw(canvas, width, height, settings.layout(), id, label, false, false);
         }
         if (settings.indicator && ZOOM.active() && now < showZoom) {
             String label = "×" + Math.round(10 * ZOOM.factor()) / 10.0;
             canvas.text(label, (width - canvas.width(label)) / 2, height / 2 + 14, ClientSettings.COLORS[0], true);
         }
-    }
-
-    static int draw(HudCanvas c, int width, int height, Indicator id, ClientSettings.Widget item, String label, boolean selected) {
-        float scale = item.scale / 100f;
-        int extra = id == GRAPH ? graph.length + 4 : 0;
-        int limit = Math.max(10, (int) ((width - 8) / scale) - 10 - extra);
-        if (label.length() > 160) label = label.substring(0, 160);
-        if (c.width(label) > limit) {
-            while (label.length() > 1 && c.width(label) > limit - 8) label = label.substring(0, label.length() - 1);
-            label += "…";
-        }
-        int w = (int) Math.ceil((c.width(label) + 10 + extra) * scale), h = (int) Math.ceil(16 * scale);
-        int x = item.position.x(width, w), y = item.position.y(height, h);
-        if (selected) c.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF34764D);
-        if (item.background != 0) c.fill(x, y, x + w, y + h, item.background * 255 / 100 << 24 | 0x100E0B);
-        c.scaled(label, x + Math.round(5 * scale), y + Math.round(4 * scale), ClientSettings.COLORS[item.color], scale);
-        if (id == GRAPH) {
-            int peak = 1;
-            for (int sample : graph) peak = Math.max(peak, sample);
-            for (int i = 0; i < graph.length; i++) {
-                int px = x + w - Math.round((graph.length + 4 - i) * scale);
-                int py = y + h - Math.round((3 + graph[(cursor + i) % graph.length] * 10 / peak) * scale);
-                c.fill(px, py, px + Math.round(scale), py + 2, ClientSettings.COLORS[1]);
-            }
-        }
-        return w;
     }
 }

@@ -68,9 +68,20 @@ Dans la garde-robe, un clic essaie une apparence et **Appliquer** l'envoie au co
 ## Interface complète sur Minecraft 26.4
 
 Dans une instance personnelle avec le mod Clover, **Maj droite** ouvre les réglages. Clique
-sur le nom d'un indicateur pour régler sa taille, sa couleur et son fond. Dans **Modifier le HUD**,
+sur une carte pour voir son aperçu et régler sa taille, sa couleur et son fond. L’interrupteur
+active ou masque l’indicateur. Survole un réglage pour l’ajouter aux favoris avec le cœur.
+Dans **Modifier le HUD**,
 déplace-le à la souris ou avec les flèches. La molette règle sa taille et Tab masque les commandes.
 **F1** masque le HUD. Les restrictions de débogage du serveur restent prioritaires.
+
+Clique sur **FPS** pour ajouter la courbe au compteur. **Touches** réunit les déplacements, le
+saut et les clics par seconde de chaque bouton de la souris. **Auto** suit tes raccourcis Minecraft.
+Tu peux aussi choisir **ZQSD**, **WASD** ou **Souris seule**. L’aperçu utilise des valeurs
+d’exemple et reflète tes réglages même si l’indicateur est désactivé.
+
+Dans **Modifier le HUD**, essaie **PvP Soup**, **Survie** ou **Duel**. **Annuler** à côté des
+préréglages restaure ta disposition de départ. **Enregistrer** applique la disposition au profil
+ouvert. Le profil temporaire **Capture** garde le HUD masqué.
 
 | Raccourci par défaut | Action |
 | --- | --- |

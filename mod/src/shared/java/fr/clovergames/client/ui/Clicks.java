@@ -4,6 +4,21 @@ package fr.clovergames.client.ui;
 final class Clicks {
     private final long[] times = new long[128];
     private int next, size;
+    private boolean down;
+
+    void button(boolean pressed, long now) {
+        down = pressed;
+        if (pressed) press(now);
+    }
+
+    boolean active(long now) {
+        return down || size > 0 && now - times[(next + times.length - 1) % times.length] < 65;
+    }
+
+    void reset() {
+        size = next = 0;
+        down = false;
+    }
 
     void press(long now) {
         times[next] = now;

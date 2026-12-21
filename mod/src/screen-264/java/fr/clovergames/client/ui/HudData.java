@@ -4,11 +4,9 @@ import fr.clovergames.client.Friends;
 import fr.clovergames.client.Terms;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.Locale;
 import java.util.StringJoiner;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -21,9 +19,6 @@ final class HudData {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
     private static final EquipmentSlot[] SLOTS = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
     final EnumMap<Indicator, String> labels = new EnumMap<>(Indicator.class);
-    final Clicks left = new Clicks(), right = new Clicks();
-    final int[] samples = new int[36];
-    private int next;
     private long started, timer, elapsed, lastUpdate, lastRefresh;
     Meeting meeting;
 
@@ -32,7 +27,6 @@ final class HudData {
         timer = elapsed = lastUpdate = 0;
         meeting = null;
         labels.clear();
-        Arrays.fill(samples, 0);
     }
 
     boolean running() { return timer != 0; }
@@ -72,22 +66,22 @@ final class HudData {
         }
         if (settings.widget(KEYS).enabled) {
             var keys = game.options;
-            StringJoiner line = new StringJoiner(" ");
-            for (KeyMapping key : new KeyMapping[]{keys.keyUp, keys.keyLeft, keys.keyDown, keys.keyRight, keys.keyJump, keys.keyShift, keys.keySprint}) {
-                if (key.isDown()) line.add(key.getTranslatedKeyMessage().getString());
+            var input = GameControls.HUD.keys;
+            input.update(keys.keyUp.isDown(), keys.keyLeft.isDown(), keys.keyDown.isDown(), keys.keyRight.isDown(), keys.keyJump.isDown());
+            if (game.gui.screen() != null || !game.isWindowActive()) {
+                input.left.reset();
+                input.right.reset();
             }
-            labels.put(KEYS, line.length() == 0 ? "Touches ·" : line.toString());
+            labels.put(KEYS, "");
         }
-        if (settings.widget(CPS).enabled) labels.put(CPS, "CPS " + left.count(now / 1_000_000) + " / " + right.count(now / 1_000_000));
         if (now - lastUpdate < 200_000_000L && lastUpdate != 0) return;
         lastUpdate = now;
+        if (settings.widget(KEYS).enabled) bindKeys(game);
         for (Indicator id : ALL) {
-            if (id == KEYS || id == CPS || !settings.widget(id).enabled || !visible(id, game, settings)) continue;
+            if (id == KEYS || !settings.widget(id).enabled || !visible(id, game, settings)) continue;
             String label = switch (id) {
-                case FPS -> game.getFps() + " FPS";
-                case GRAPH -> {
-                    samples[next] = game.getFps();
-                    next = (next + 1) % samples.length;
+                case FPS -> {
+                    if (settings.layout().graph) GameControls.HUD.sample(game.getFps());
                     yield game.getFps() + " FPS";
                 }
                 case XYZ -> GameControls.coordinates(game);
@@ -174,5 +168,10 @@ final class HudData {
         return meeting.guidance(dimension(game), pos.getX(), pos.getY(), pos.getZ(), game.player.getYRot());
     }
 
-    int sample(int index) { return samples[(next + index) % samples.length]; }
+    static void bindKeys(Minecraft game) {
+        var keys = game.options;
+        GameControls.HUD.keys.bind(keys.keyUp.getTranslatedKeyMessage().getString(), keys.keyLeft.getTranslatedKeyMessage().getString(),
+                keys.keyDown.getTranslatedKeyMessage().getString(), keys.keyRight.getTranslatedKeyMessage().getString(),
+                keys.keyJump.getTranslatedKeyMessage().getString());
+    }
 }

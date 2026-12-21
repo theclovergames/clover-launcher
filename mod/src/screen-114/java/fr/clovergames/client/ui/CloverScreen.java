@@ -58,10 +58,10 @@ public final class CloverScreen extends Screen {
     public static Canvas canvas(Font font) {
         return new Canvas() {
             @Override
-            public void scaled(String label, int x, int y, int color, float scale) {
+            public void scaled(String label, int x, int y, int color, float scale, boolean shadow) {
                 org.lwjgl.opengl.GL11.glPushMatrix();
                 org.lwjgl.opengl.GL11.glScalef(scale, scale, 1);
-                text(label, Math.round(x / scale), Math.round(y / scale), color, true);
+                text(label, Math.round(x / scale), Math.round(y / scale), color, shadow);
                 org.lwjgl.opengl.GL11.glPopMatrix();
             }
 
