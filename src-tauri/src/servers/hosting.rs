@@ -37,8 +37,14 @@ pub async fn publish<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String
     if let Some(previous) = announced.as_ref() {
         let same = shared.as_ref().is_some_and(|(_, _, next)| std::ptr::eq(previous.session(&current), next.session(&current)));
         if !same {
-            let previous = announced.take().expect("annonce");
-            site_request(previous.session(&current), &tokens, UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/hosting"))).await?;
+            let withdrawn = site_request(previous.session(&current), &tokens, UNAVAILABLE, |http, base| http.delete(format!("{base}/api/launcher/hosting"))).await;
+            match withdrawn {
+                Ok(_) => *announced = None,
+                // L'annonce reste notée : le prochain passage retente le retrait.
+                Err(error) if shared.is_none() => return Err(error),
+                // Un compte devenu inutilisable ne bloque pas l'annonce du suivant.
+                Err(error) => eprintln!("[serveurs] ancienne annonce non retirée : {error}"),
+            }
         }
     }
     if let Some((code, info, owner)) = shared {
@@ -90,5 +96,20 @@ mod tests {
         assert_eq!(body["loader"], "fabric");
         assert!(body["modpack"].is_null());
         assert_eq!(body["world"], false);
+    }
+
+    #[tokio::test]
+    async fn failed_withdrawal_is_tried_again() {
+        let app = tauri::test::mock_app();
+        app.manage(CurrentSession::default());
+        app.manage(SiteTokens::default());
+        app.manage(Servers::default());
+        let servers = app.state::<Servers>();
+        // Sans session, la demande échoue avant le réseau.
+        *servers.announced.lock().await = Some(Publisher::World(Arc::new(CurrentSession::default())));
+        for _ in 0..2 {
+            assert!(publish(app.handle()).await.is_err());
+        }
+        assert!(servers.announced.lock().await.is_some());
     }
 }
